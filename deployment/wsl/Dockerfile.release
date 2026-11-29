@@ -1,25 +1,34 @@
 # syntax=docker/dockerfile:1.7
 # Production release build; the legacy QA Dockerfile remains independently pinned.
 ARG BASE_IMAGE=ubuntu:24.04
-FROM ${BASE_IMAGE} AS build
+FROM ${BASE_IMAGE} AS dependencies
 ARG DEBIAN_FRONTEND=noninteractive
-ARG BUILD_JOBS=3
 ENV VCPKG_ROOT=/opt/vcpkg VCPKG_MAX_CONCURRENCY=3 VCPKG_BINARY_SOURCES=clear
 RUN apt-get update && apt-get install -y --no-install-recommends build-essential cmake ninja-build git curl ca-certificates zip unzip tar pkg-config autoconf automake libtool python3 perl bison flex linux-libc-dev && rm -rf /var/lib/apt/lists/*
 COPY vcpkg.json /manifest/vcpkg.json
-RUN git init /opt/vcpkg && cd /opt/vcpkg && git remote add origin https://github.com/microsoft/vcpkg.git && git fetch --depth=1 origin 66c0373dc7fca549e5803087b9487edfe3aca0a1 && git checkout FETCH_HEAD && ./bootstrap-vcpkg.sh -disableMetrics
+RUN baseline="$(python3 -c 'import json; print(json.load(open("/manifest/vcpkg.json"))["builtin-baseline"])')" && \
+    git init /opt/vcpkg && cd /opt/vcpkg && git remote add origin https://github.com/microsoft/vcpkg.git && \
+    git fetch --depth=1 origin "$baseline" && git checkout FETCH_HEAD && ./bootstrap-vcpkg.sh -disableMetrics
 RUN --mount=type=cache,target=/opt/vcpkg/downloads --mount=type=cache,target=/root/.cache/vcpkg /opt/vcpkg/vcpkg install --x-manifest-root=/manifest --x-install-root=/opt/installed --triplet=x64-linux
+
+FROM dependencies AS build
+ARG BUILD_JOBS=3
 WORKDIR /source
 ARG SOURCE_REVISION=unknown
-# Keep Git metadata out of image layers, while both native targets see the same
-# complete, read-only source tree and independently supplied local Git context.
-RUN --mount=type=bind,target=/source \
+# Check out the complete tree in tmpfs before compiling. The runtime context
+# can omit tracked files and the Git database stays out of the image layers.
+RUN --mount=type=tmpfs,target=/source \
     --mount=type=bind,from=gitmeta,target=/source-git \
-    export GIT_DIR=/source-git GIT_WORK_TREE=/source && \
-    git config --global --add safe.directory /source && \
+    git -c safe.directory=/source-git clone --quiet --no-local --no-checkout /source-git /source && \
+    git -C /source -c core.autocrlf=false checkout --quiet --detach "$SOURCE_REVISION" && \
+    git -C /source status --porcelain=v1 --untracked-files=all && \
+    cmp /manifest/vcpkg.json vcpkg.json && \
     python3 deployment/wsl/verify-build-source.py --source /source --revision "$SOURCE_REVISION" && \
     cmake -S . -B /build -G Ninja -DCMAKE_TOOLCHAIN_FILE=/opt/vcpkg/scripts/buildsystems/vcpkg.cmake -DVCPKG_INSTALLED_DIR=/opt/installed -DVCPKG_MANIFEST_INSTALL=OFF -DCMAKE_BUILD_TYPE=Release -DTOGGLE_BIN_FOLDER=ON -DCANARY_BUILD_TESTS=OFF -DOPTIONS_ENABLE_IPO=OFF -DOPTIONS_ENABLE_CCACHE=OFF -DOPTIONS_ENABLE_SCCACHE=OFF -DSPEED_UP_BUILD_UNITY=OFF && \
-    cmake --build /build --target canary bot_engine -j ${BUILD_JOBS}
+    cmake --build /build --target canary bot_engine -j "${BUILD_JOBS}" && \
+    mkdir -p /runtime && \
+    cp -a data data-canary data-otservbr-global config.lua.dist key.pem schema.sql /runtime/ && \
+    cp deployment/wsl/game-entrypoint.py /runtime/
 
 FROM ${BASE_IMAGE} AS game
 ARG SOURCE_REVISION=unknown
@@ -27,10 +36,10 @@ LABEL org.opencontainers.image.revision=$SOURCE_REVISION
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates libmariadb3 libluajit-5.1-2 libssl3t64 zlib1g libcurl4t64 libgomp1 curl python3 && rm -rf /var/lib/apt/lists/*
 WORKDIR /canary
 COPY --from=build /build/bin/canary /build/bin/libbot_engine.so ./
-COPY data ./data
-COPY data-canary ./data-canary
-COPY data-otservbr-global ./data-otservbr-global
-COPY config.lua.dist key.pem schema.sql ./
-COPY deployment/wsl/game-entrypoint.py /usr/local/bin/game-entrypoint.py
+COPY --from=build /runtime/data /canary/data
+COPY --from=build /runtime/data-canary /canary/data-canary
+COPY --from=build /runtime/data-otservbr-global /canary/data-otservbr-global
+COPY --from=build /runtime/config.lua.dist /runtime/key.pem /runtime/schema.sql /canary/
+COPY --from=build /runtime/game-entrypoint.py /usr/local/bin/game-entrypoint.py
 ENTRYPOINT ["python3", "/usr/local/bin/game-entrypoint.py"]
 

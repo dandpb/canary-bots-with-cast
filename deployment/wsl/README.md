@@ -104,18 +104,16 @@ docker compose build game
 ```
 
 No comando Docker direto, use `-f deployment/wsl/Dockerfile.release` e
-`--build-context gitmeta="$BUILD_GIT_DIRECTORY"`. O contexto normal continua
-excluindo `.git`; o contexto nomeado fornece os metadados somente durante o
-`RUN` de compilação, em montagem somente leitura. Nenhum `.git` é copiado para
-as imagens. O CMake identifica o mesmo commit e estado limpo para executável e
-biblioteca. Os bytes de cada arquivo são conferidos contra os objetos do commit,
-mesmo quando flags do índice escondem uma alteração. Revisão divergente, árvore alterada ou metadados ausentes interrompem
-o build em vez de gerar um binário com identidade `unknown`.
+`--build-context gitmeta="$BUILD_GIT_DIRECTORY"`. No build AMD64, o vcpkg
+é obtido pelo `builtin-baseline` de `vcpkg.json`. O BuildKit monta o contexto
+Git para leitura e extrai o commit em um tmpfs. A verificação compara os
+arquivos rastreados dessa árvore com os objetos do commit antes de compilar.
+A imagem recebe a mesma revisão no executável, na biblioteca, nos dados e na
+label OCI. O diretório `.git` fica fora das camadas da imagem.
 
-Uma cópia de implantação sem `.git` não é fonte de build: construa as imagens
-num checkout limpo separado e atualize o runtime existente com as imagens
-verificadas, preservando seus arquivos privados e volumes. A label OCI continua
-sendo metadado da imagem e não substitui a identidade nativa verificada.
+Construa as imagens em um checkout Linux limpo e independente. Confira
+`verify-build-source.py` no checkout e valide a identidade nativa e a label OCI
+antes de implantar. Preserve os arquivos privados e os volumes do runtime.
 
 ### Perfil ARM64 (aarch64)
 
@@ -123,9 +121,9 @@ sendo metadado da imagem e não substitui a identidade nativa verificada.
 `linux/arm64`, triplets vcpkg target/host `arm64-linux` e
 `CANARY_TARGET_ARCH=armv8-a` no lugar de `-march=native`, para que binário e
 `libbot_engine.so` usem a mesma linha de base ARMv8-A portável em vez da
-microarquitetura do host de build. Verificador de fonte, `SOURCE_REVISION`,
-targets e estágio de runtime são idênticos ao `Dockerfile.release`, que
-continua sendo o perfil padrão para WSL/x86-64. Há dois modos de execução:
+microarquitetura do host de build. Use o mesmo verificador de fonte,
+`SOURCE_REVISION` e alvo `game`. Para WSL/x86-64, use `Dockerfile.release`.
+Há dois modos de execução:
 
 **Modo 1 — host AArch64 nativo.** Sem emulação; os triplets são coerentes
 por construção. Build direto no clone limpo, como no perfil x86-64:
@@ -192,6 +190,62 @@ ponto de partida seguro sob QEMU), execute apenas o build — nenhum serviço,
 restart ou uso da máquina de produção nesta etapa — e exporte a imagem com
 tag, label e identidade do builder (driver/nó/endpoint) registradas no
 handoff antes de qualquer uso.
+
+## Observatório Canary
+
+Abra o [Observatório Canary](http://127.0.0.1:8092/monitor) para acompanhar o elenco, o uso do Brain, as trajetórias, as gravações e o diretório de casts. O painel aceita conexões do host pela porta local 8092. A supervisão com comandos continua na porta 8091.
+
+```bash
+cd /mnt/e/Development/tibia/canary-bots-with-cast
+canary_monitor_data="$HOME/canary-bots-wsl/deployment/wsl/runtime/monitor"
+python3 deployment/wsl/monitor-population.py --directory "$canary_monitor_data" --prepare
+docker compose -f deployment/wsl/monitor.compose.yaml up -d --build --wait monitor
+install -Dm0644 deployment/wsl/monitor-population.py "$HOME/.local/share/canary-monitor/monitor-population.py"
+install -Dm0644 deployment/wsl/canary-monitor-population.service "$HOME/.config/systemd/user/canary-monitor-population.service"
+systemctl --user daemon-reload
+systemctl --user enable --now canary-monitor-population.service
+```
+
+O serviço de usuário `canary-monitor-population` publica o censo de bots acordados e hibernados a partir dos resumos do jogo. Com o `linger` ativo no Ubuntu, ele sobe quando o WSL inicia e aguarda os containers. O painel lê o resumo, as configurações públicas filtradas pelo comando de preparação, o status nativo e o World Map. O coletor `monitor-snapshot` abre o SQLite do Brain em modo de leitura e publica uma cópia consistente em memória a cada 8 segundos. O painel monta essa cópia e o arquivo de replay somente para leitura. As trajetórias novas são gravadas no volume próprio `monitor-history`, com retenção de 24 horas para o World Map e 4 horas para a telemetria do Brain.
+
+**Verificar ao vivo** consulta a última amostra de cada fonte. O painel verifica as fontes a cada 12 segundos enquanto está visível. Em **Aprendizados**, cada ação abre um diagrama com o contexto, a pontuação e os episódios ainda disponíveis. **Ver cena animada** apresenta uma ilustração com os dados do episódio usado como referência. A cena pode ser parada e baixada em WebP animado. A ficha de dados pode ser exportada em PNG no navegador.
+
+O arquivo de replay configurado é o arquivo histórico existente no volume do Brain. Em outro ambiente, ajuste o argumento `--replay` para o arquivo local disponível. O painel lê gravações existentes e amostra coordenadas sem iniciar uma captura do jogo.
+
+## Telemetria opcional com Lens
+
+Lens recebe e exibe traces. O ClickHouse guarda esses traces. Os dois ficam
+desligados por padrão. O jogo usa MariaDB e o Brain usa o LiteLLM para decisões.
+O Observatório acompanha o jogo e o Brain com o perfil Lens desligado. A tarefa
+de inicialização do Windows chama `~/.local/share/canary-autostart/start.py` no
+WSL. A lista de dependências desse script deve incluir somente os serviços
+necessários à inicialização do Canary.
+
+Para uma coleta solicitada pelo operador, execute no checkout Canary no WSL.
+Use o override versionado com o Compose da instalação do Lens:
+
+```bash
+lens_dir="$HOME/canary-bots-wsl/deployment/lens/deploy/lens"
+lens_override="$(git rev-parse --show-toplevel)/deployment/wsl/lens.opt-in.compose.yaml"
+docker compose -p canary-bots-wsl --env-file "$lens_dir/.env" \
+  -f "$lens_dir/compose.yaml" -f "$lens_override" --profile lens \
+  up -d --wait clickhouse lens
+```
+
+Configure os exportadores que farão a coleta conforme o
+[guia de tracing do Brain](../brain/LENS.md). O override
+`runtime/config/canary-lens-gateway.override.yaml` da instalação WSL é
+opcional para o gateway LiteLLM. Use o override Redis para a operação normal.
+
+Ao encerrar a coleta, retire a configuração de exportação dos serviços que a
+usaram e pare Lens e ClickHouse. O volume ClickHouse fica disponível para outra
+sessão de tracing.
+
+```bash
+docker compose -p canary-bots-wsl --env-file "$lens_dir/.env" \
+  -f "$lens_dir/compose.yaml" -f "$lens_override" --profile lens \
+  stop lens clickhouse
+```
 
 ## Gateway LiteLLM no mesmo projeto
 

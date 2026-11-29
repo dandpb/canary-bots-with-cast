@@ -127,3 +127,44 @@ def test_missing_live_progress_evidence_cannot_report_green(key):
     report = healthy_report()
     del report["grizzle_live"][key]
     assert DIGEST.evaluate(report)["verdict"] == "AMBER"
+
+
+@pytest.mark.parametrize("state", ["created", "exited"])
+def test_lens_off_does_not_degrade_the_core_digest(state):
+    report = healthy_report()
+    report["services"].extend(
+        {"service": name, "state": state, "health": "none", "restarts": 4}
+        for name in ("lens", "clickhouse")
+    )
+    result = DIGEST.evaluate(report)
+    assert result["verdict"] == "GREEN"
+    assert not result["lens_enabled"]
+
+
+def test_enabled_lens_failure_is_a_telemetry_warning():
+    report = healthy_report()
+    report["services"].extend(
+        [
+            {"service": "lens", "state": "running", "health": "healthy"},
+            {"service": "clickhouse", "state": "exited", "health": "none"},
+        ]
+    )
+    result = DIGEST.evaluate(report)
+    assert result["verdict"] == "AMBER"
+    assert result["lens_enabled"]
+    assert any("clickhouse" in action for action in result["next_actions"])
+
+
+def test_historical_restarts_and_party_admission_guard_are_informational():
+    report = healthy_report()
+    report["window_seconds"] = 2700
+    report["services"][0].update(restarts=2, uptime_seconds=86400)
+    report["logs"] = {
+        "game": {
+            "error_lines": 0,
+            "activity": {"capRefused": "35"},
+        }
+    }
+    result = DIGEST.evaluate(report)
+    assert result["verdict"] == "GREEN"
+    assert any("35" in finding and "party" in finding for finding in result["findings"])

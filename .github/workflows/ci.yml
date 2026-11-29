@@ -25,7 +25,7 @@ jobs:
         run: |
           set -euo pipefail
           for lua in lua5.1 luajit; do
-            for t in tests/lua/bot_startup_test.lua tests/lua/global_server_save_test.lua tools/bot_brain/test_startup_batches.lua; do
+            for t in tests/lua/bot_startup_test.lua tests/lua/global_server_save_test.lua tests/lua/npc_delayed_say_test.lua tools/bot_brain/test_startup_batches.lua; do
               echo "== $lua $t"
               "$lua" "$t"
             done

@@ -43,6 +43,7 @@ DEFAULT_HISTORY = (
     "/home/daniel/canary-bots-wsl/deployment/wsl/runtime/monitor-grizzle.jsonl"
 )
 MIN_PLAYERS_ONLINE = 10
+LENS_SERVICES = {"lens", "clickhouse"}
 
 # Canary 15.25 uses year-month-day; older images logged year-day-month.
 APP_TIME_PATTERN = re.compile(r"\[(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}:\d{2})")
@@ -552,10 +553,19 @@ def latest_history_state(rows):
     return None
 
 
+def lens_enabled(services):
+    return any(
+        service["service"] in LENS_SERVICES
+        and service["state"] not in {"created", "exited"}
+        for service in services
+    )
+
+
 def build_digest(args):
     report = {
         "generated_at": datetime.now(UTC).isoformat(),
         "compose_project": PROJECT,
+        "window_seconds": args.window_seconds,
         "warnings": [],
     }
     containers, error = compose_containers()
@@ -596,13 +606,14 @@ def build_digest(args):
     report["endpoints"] = {
         "litellm_liveliness": http_probe("http://127.0.0.1:4000/health/liveliness"),
         "supervision_panel": http_probe("http://127.0.0.1:8091/"),
-        "metrics_ui": http_probe("http://127.0.0.1:4318/"),
         "web": http_probe("http://127.0.0.1:8080/"),
         "game_status_port": {
             "url": f"tcp://127.0.0.1:{args.status_port}",
             "reachable": tcp_probe("127.0.0.1", args.status_port),
         },
     }
+    if lens_enabled(report["services"]):
+        report["endpoints"]["metrics_ui"] = http_probe("http://127.0.0.1:4318/")
     return report
 
 
@@ -623,20 +634,35 @@ def evaluate(report):
         findings.append(f"collector evidence incomplete: {warning}")
         actions.append("resolve the collector warning before certifying release health")
 
+    report["lens_enabled"] = lens_enabled(report["services"])
+    if report["lens_enabled"]:
+        present = {service["service"] for service in report["services"]}
+        for missing in sorted(LENS_SERVICES - present):
+            escalate("amber")
+            findings.append(f"optional service `{missing}` is missing")
+            actions.append(f"check the optional Lens deployment for `{missing}`")
+
     for service in report["services"]:
+        optional = service["service"] in LENS_SERVICES
+        if optional and not report["lens_enabled"]:
+            continue
+
+        level = "amber" if optional else "red"
         if service["state"] != "running":
-            escalate("red")
+            escalate(level)
             findings.append(f"service `{service['service']}` is {service['state']}")
             actions.append(f"inspect `{service['service']}` before anything else")
         elif service["health"] == "unhealthy":
-            escalate("red")
+            escalate(level)
             findings.append(f"service `{service['service']}` reports unhealthy")
             actions.append(f"review the `{service['service']}` healthcheck output")
         elif service["health"] == "starting":
             escalate("amber")
             findings.append(f"service `{service['service']}` is still starting")
         restarts = service.get("restarts")
-        if restarts:
+        uptime = service.get("uptime_seconds")
+        window = report.get("window_seconds")
+        if restarts and (uptime is None or window is None or uptime <= window):
             escalate("amber")
             findings.append(
                 f"service `{service['service']}` restarted {restarts} time(s)"
@@ -778,11 +804,9 @@ def evaluate(report):
             )
         activity = scan.get("activity") or {}
         if activity.get("capRefused") not in (None, "0"):
-            escalate("amber")
             findings.append(
-                f"the bot engine refused {activity['capRefused']} bot(s) for capacity"
+                f"the party cap refused {activity['capRefused']} group admissions since game start"
             )
-            actions.append("check the bot population cap before the next restart")
 
     report["verdict"] = severity.upper()
     report["findings"] = findings
@@ -796,6 +820,8 @@ def render(report):
     lines.append(f"# Canary bots ops digest - {report['generated_at']}")
     lines.append("")
     lines.append(f"**Verdict: {report['verdict']}**")
+    if not report.get("lens_enabled"):
+        lines.append("Lens and ClickHouse are optional and disabled.")
     lines.append("")
 
     lines.append("## Services")

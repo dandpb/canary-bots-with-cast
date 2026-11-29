@@ -1,0 +1,7 @@
+services:
+  lens:
+    profiles: [lens]
+    restart: "no"
+  clickhouse:
+    profiles: [lens]
+    restart: "no"
