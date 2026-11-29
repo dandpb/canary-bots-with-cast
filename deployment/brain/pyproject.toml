@@ -14,12 +14,13 @@ tracing = ["opentelemetry-sdk==1.45.2", "opentelemetry-exporter-otlp-proto-http=
 
 [project.scripts]
 canary-brain = "canary_brain.cli:main"
+canary-monitor = "canary_brain.monitor_cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
 
 [tool.setuptools.package-data]
-canary_brain = ["dashboard/*.html", "dashboard/*.css", "dashboard/*.js", "visual_capture.lua"]
+canary_brain = ["dashboard/*.html", "dashboard/*.css", "dashboard/*.js", "dashboard/*.png", "dashboard/*.webp", "visual_capture.lua"]
 
 [tool.pytest.ini_options]
 pythonpath = ["src"]

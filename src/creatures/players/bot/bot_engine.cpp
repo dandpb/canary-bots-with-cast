@@ -884,6 +884,7 @@ bool BotEngine::hibernateBot(uint32_t guid) {
 
 	auto &bot = bots_[it->second];
 	if (bot.hibernated) return false;
+	if (brain_ && brain_->keepsExplorerPlaying(guid)) return false;
 	if (brainOwns(guid) && brain_->autonomous == guid) return false;
 	if (brain_ && brain_->keepAwake && brain_->autonomous == guid && botMonoMs() - brain_->heartbeat <= 5000) return false;
 	audClearFirstActPending(guid); // #125 review
@@ -1078,6 +1079,7 @@ bool BotEngine::hibernateBot(uint32_t guid) {
 		}
 	}
 
+	if (brain_ && brain_->isAwakePilot(guid)) finishBrain(bot, "cancelled", "hibernated");
 	if (player) {
 		// Reset stuck floor-change state (resuming mid-step on wake would crash).
 		if (bot.fcState == FloorChangeState::STEPPING_ON) {
@@ -1220,11 +1222,12 @@ bool BotEngine::wakeBot(uint32_t guid) {
 
 	auto &bot = bots_[it->second];
 	if (!bot.hibernated) return false;
+	const bool keepsPlaying = brain_ && brain_->keepsExplorerPlaying(guid);
 
 	// BOT_LIVENESS (2026-06-13): consume the wake-path flag (read + reset to the default
 	// true) at the top so nested cascade wakes don't inherit a stale value by accident —
 	// the cascade loop re-asserts `proximityWake` explicitly before each member wake.
-	const bool proximityWake = s_proximityWake;
+	const bool proximityWake = s_proximityWake && !keepsPlaying;
 	s_proximityWake = true;
 
 	// #27: a bot asleep in a bed stays asleep until its timer (tickRealismTimers) or an explicit
@@ -1232,7 +1235,7 @@ bool BotEngine::wakeBot(uint32_t guid) {
 	// silently -- the Lua monitor re-offers every 300 ms. s_forceWakeGuid is consumed here on refusal
 	// for the same reason shouldGateWake consumes it: a stale bypass must not leak to another wake.
 	if (bedSleepRefusesWake(bot)) {
-		if (s_forceWakeGuid != guid) {
+		if (s_forceWakeGuid != guid && !keepsPlaying) {
 			return false;
 		}
 	}
@@ -1277,6 +1280,7 @@ bool BotEngine::wakeBot(uint32_t guid) {
 	// the counter slot inline on grant, so back-to-back wakes in the same dispatcher
 	// burst see the updated counts.
 	refreshAnchorsIfStale(100);
+	if (keepsPlaying) s_forceWakeGuid = guid;
 	if (shouldGateWake(guid)) {
 		wakeGated60s_++;
 		if (densityBackoffEligible) {

@@ -61,6 +61,8 @@ class Controller:
         native_source_revision: str | None = None,
         dynamic_human_party: bool = False,
         max_active_bots: int = 3,
+        max_awake_bots: int = 0,
+        awake_model_interval_seconds: int = 15,
     ) -> None:
         if mode not in {"shadow", "active"}:
             raise ValueError("controller mode must be shadow or active")
@@ -68,6 +70,10 @@ class Controller:
         self.roster = roster
         self.dynamic_human_party = dynamic_human_party
         self.max_active_bots = max(3, max_active_bots)
+        self.max_awake_bots = max_awake_bots
+        self.awake_model_interval_seconds = awake_model_interval_seconds
+        self.next_awake_model_at = 0.0
+        self.awake_bots: set[int] = set()
         self.policy = Policy(store, epsilon=exploration)
         self.learning = learning
         self.recorder, self.memory_mode, self.observe_only = (
@@ -151,6 +157,19 @@ class Controller:
         else:
             await self._handle(packet)
 
+    def _forget_bot(self, bot: int) -> None:
+        self.latest.pop(bot, None)
+        self.last_seen_monotonic.pop(bot, None)
+        self.last_decision.pop(bot, None)
+        self.leader_message.pop(bot, None)
+        if bot in self.awake_bots:
+            self.awake_bots.remove(bot)
+            self.supervisor.received.pop(bot, None)
+            self.supervisor.progress.pop(bot, None)
+            self.supervisor.samples.pop(bot, None)
+            self.supervisor.settings.pop(bot, None)
+            self.supervisor.revision.pop(bot, None)
+
     async def _handle(self, packet: dict[str, Any]) -> None:
         if packet.get("type") == "telemetry_status":
             if self.recorder is None:
@@ -172,6 +191,12 @@ class Controller:
             return
         if packet.get("type") == "telemetry":
             telemetry = Telemetry.model_validate(packet)
+            if (
+                telemetry.phase != "alive"
+                and telemetry.world == self.world
+                and telemetry.bot_id in self.awake_bots
+            ):
+                self._forget_bot(telemetry.bot_id)
             if (
                 self.benchmark_stops
                 and (self.roster is None or telemetry.bot_id in self.roster)
@@ -237,12 +262,15 @@ class Controller:
             and snapshot.party is not None
             and snapshot.party.leader_id > 0
         )
-        if not in_static and not in_human_party:
-            if bot in self.latest:
-                self.latest.pop(bot, None)
-                self.last_seen_monotonic.pop(bot, None)
-                self.last_decision.pop(bot, None)
-                self.leader_message.pop(bot, None)
+        awake_pilot = (
+            self.max_awake_bots > 0
+            and not in_static
+            and snapshot.autonomous
+            and snapshot.party is None
+            and snapshot.bot.alive
+        )
+        if not in_static and not in_human_party and not awake_pilot:
+            self._forget_bot(bot)
             return
         self._world(snapshot.world)
         previous_observation = self.latest.get(bot)
@@ -265,17 +293,23 @@ class Controller:
                 for key, obs in self.latest.items()
                 if key not in static_roster
                 and (
-                    obs.party is None
+                    (obs.party is None and key not in self.awake_bots)
                     or now_mono - self.last_seen_monotonic.get(key, 0.0) > 10.0
                 )
             ]
             for key in stale:
-                self.latest.pop(key, None)
-                self.last_seen_monotonic.pop(key, None)
-                self.last_decision.pop(key, None)
-                self.leader_message.pop(key, None)
+                self._forget_bot(key)
         if len(self.latest) >= self.max_active_bots and bot not in self.latest:
             return
+        if awake_pilot:
+            if (
+                bot not in self.awake_bots
+                and len(self.awake_bots) >= self.max_awake_bots
+            ):
+                return
+            self.awake_bots.add(bot)
+        elif bot in self.awake_bots:
+            self._forget_bot(bot)
         self.latest[bot] = snapshot
         self.last_seen_monotonic[bot] = now_mono
         if self.benchmark_stops:
@@ -333,7 +367,8 @@ class Controller:
         ) or not snapshot.bot.alive:
             return
         if (
-            snapshot.autonomous
+            not awake_pilot
+            and snapshot.autonomous
             and snapshot.party is None
             and not snapshot.bot.objective_running
             and self.memory_mode != "frozen"
@@ -394,6 +429,7 @@ class Controller:
                 [entity.get("id") for entity in snapshot.nearby],
                 [item.id for item in snapshot.actions],
                 snapshot.bot.objective_running,
+                snapshot.lease if awake_pilot else "",
             ]
         )
         previous_time, previous = self.last_decision.get(bot, (0, ""))
@@ -403,7 +439,9 @@ class Controller:
             and (bot, "decision") not in self.pending
         ):
             self.last_decision[bot] = (time.monotonic(), fingerprint)
-            self._spawn(bot, "decision", lambda: self._decide(snapshot))
+            self._spawn(
+                bot, "decision", lambda: self._decide(snapshot, awake_pilot=awake_pilot)
+            )
 
     @staticmethod
     def context(snapshot: Observation) -> str:
@@ -417,6 +455,8 @@ class Controller:
         for task in self.pending.values():
             task.cancel()
         self.pending.clear()
+        for bot in tuple(self.awake_bots):
+            self._forget_bot(bot)
         self.latest.clear()
         self.last_seen_monotonic.clear()
         self.seen.clear()
@@ -525,6 +565,9 @@ class Controller:
         if self.model_admission_closed:
             return
         now = time.monotonic()
+        for bot in tuple(self.awake_bots):
+            if now - self.last_seen_monotonic[bot] > 4:
+                self._forget_bot(bot)
         for action_id, pending in self.store.records("pending", 1000):
             intent = pending["intent"]
             if intent["world"] != self.world:
@@ -553,7 +596,11 @@ class Controller:
             pending["at"] = now
             self.store.put("pending", action_id, pending)
 
-    async def _decide(self, snapshot: Observation) -> None:
+    async def _decide(
+        self, snapshot: Observation, *, awake_pilot: bool = False
+    ) -> None:
+        if awake_pilot and snapshot.bot.objective_running:
+            return
         snapshot = self.supervisor.offers(snapshot)
         # A repeated retreat resets the native floor planner. Let it finish;
         # explicit human requests can still supersede it through dialogue.
@@ -565,6 +612,10 @@ class Controller:
                 "actions": [item for item in snapshot.actions if item.action != "hold"]
             }
         )
+        if awake_pilot and not any(
+            item.action in {"hunt", "resupply", "retreat"} for item in snapshot.actions
+        ):
+            return
         has_work = any(item.action in {"hunt", "resupply"} for item in snapshot.actions)
         if (
             snapshot.autonomous
@@ -641,7 +692,39 @@ class Controller:
                 "memory": memory,
             },
         )
-        selected = await self.model.decide(snapshot, memory)
+        source = "single_candidate_rule" if len(snapshot.actions) == 1 else "model"
+        if awake_pilot:
+            selected = None
+            if len(snapshot.actions) == 1:
+                selected = snapshot.actions[0].id
+            elif now_mono >= self.next_awake_model_at:
+                self.next_awake_model_at = now_mono + self.awake_model_interval_seconds
+                try:
+                    selected = await self.model.decide(snapshot, memory)
+                except Exception as error:  # noqa: BLE001 - the local policy still has a valid offer
+                    self.record(
+                        snapshot.bot.id,
+                        "lifecycle",
+                        {
+                            "phase": "local_policy_fallback",
+                            "reason": type(error).__name__,
+                        },
+                    )
+            if selected is None:
+                source = "local_policy"
+                priorities = (
+                    ("resupply", "hunt", "retreat")
+                    if snapshot.bot.potions < 20
+                    else ("hunt", "resupply", "retreat")
+                )
+                selected = next(
+                    item.id
+                    for action in priorities
+                    for item in snapshot.actions
+                    if item.action == action
+                )
+        else:
+            selected = await self.model.decide(snapshot, memory)
         proposed = selected
         self.record(
             snapshot.bot.id,
@@ -650,9 +733,7 @@ class Controller:
                 "decision_id": request_context.get()[1],
                 "phase": "model_proposed",
                 "candidate": proposed,
-                "source": "single_candidate_rule"
-                if len(snapshot.actions) == 1
-                else "model",
+                "source": source,
             },
         )
         # Raw observations may still contain options removed from this request.
@@ -693,7 +774,10 @@ class Controller:
                 item.id for item in snapshot.actions if item.action == "hunt"
             ]
             chosen = self.policy.choose(
-                snapshot.bot.id, context, alternatives, selected
+                snapshot.bot.id,
+                context,
+                alternatives,
+                None if source == "local_policy" else selected,
             )
             selected = chosen.candidate_id
             selection = {
@@ -711,11 +795,7 @@ class Controller:
                 "proposed": proposed,
                 "selected": selected,
                 "selection": selection,
-                "source": "policy"
-                if proposed != selected
-                else "single_candidate_rule"
-                if len(snapshot.actions) == 1
-                else "model",
+                "source": "policy" if proposed != selected else source,
             },
         )
         # The original tactical deadline remains authoritative despite newer observations.

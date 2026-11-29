@@ -113,7 +113,14 @@ bool BotEngine::brainOwns(uint32_t guid) const {
 		return false;
 	}
 	auto session = brain_->sessions.find(guid);
-	return session != brain_->sessions.end() && (session->second.leader != 0 || brain_->autonomous == guid);
+	return session != brain_->sessions.end() && (session->second.leader != 0 || brain_->isAutonomous(guid));
+}
+
+bool BotEngine::brainCanStartSoloObjective(const BotState &bot) const {
+	return (bot.state == BotAIState::IDLE || bot.state == BotAIState::DWELLING)
+	    && bot.huntScriptId == 0 && bot.travelDestTownId == 0
+	    && !bot.hasWalkTarget && !bot.followingCityRoute && bot.pendingNavDest.empty()
+	    && !isRoamingActive(bot.guid) && !s_reclaimToInactive.contains(bot.guid);
 }
 
 bool BotEngine::brainRetreat(uint32_t guid) const {
@@ -197,6 +204,11 @@ std::string BotEngine::brainCommand(const std::string &botName, const std::strin
 			{ "dynamic_human_party", brain_->humanPartyDynamic },
 			{ "max_human_party_bots", brain_->maxHumanPartyBots },
 			{ "dynamic_party_roster", brain_->dynamicPartyRoster },
+			{ "awake_autonomy", brain_->awakeAutonomy },
+			{ "awake_autonomy_percent", brain_->awakeAutonomyPercent },
+			{ "max_awake_bots", brain_->maxAwakeBots },
+			{ "awake_roster", brain_->awakeRoster },
+			{ "autonomous_native_fallback", brain_->autonomousNativeFallback },
 			{ "sessions", sessions },
 			{ "bridge_tick_p95_us", p95 },
 			{ "bridge_tick_samples", timings.size() }
@@ -207,6 +219,9 @@ std::string BotEngine::brainCommand(const std::string &botName, const std::strin
 			auto bot = getBotState(guid);
 			if (bot && (botName == "_global" || bot->name == botName)) {
 				finishBrain(*bot, "cancelled", "operator_disabled");
+				if (brain_->awakeAutonomy && botName != "_global") {
+					brain_->awakeExcluded.insert(guid);
+				}
 			}
 		}
 		if (botName == "_global") {
@@ -346,8 +361,10 @@ Json BotEngine::observeBrain(BotState &bot) {
 	               || g_game().getPlayerByID(leader->getID()) != leader || bot.state != BotAIState::PARTY)) {
 		leader = nullptr;
 	}
-	const bool autonomous = brain_->autonomous == bot.guid;
+	const bool awakePilot = brain_->isAwakePilot(bot.guid);
+	const bool autonomous = brain_->autonomous == bot.guid || (awakePilot && !party);
 	const bool solo = autonomous && !party;
+	const bool soloCanStart = solo && (!brain_->usesNativeFallback(bot.guid) || !session.actionId.empty() || brainCanStartSoloObjective(bot));
 	const uint32_t leaderGuid = leader ? leader->getGUID() : 0;
 	if (session.leader != leaderGuid) {
 		finishBrain(bot, "cancelled", "authority_changed");
@@ -367,6 +384,9 @@ Json BotEngine::observeBrain(BotState &bot) {
 		}
 	}
 	session.lease = brain_->world + ":" + std::to_string(bot.guid) + ":" + std::to_string(session.generation);
+	if (awakePilot) {
+		session.lease += ":" + std::to_string(session.awakeEpoch);
+	}
 	const auto position = player->getPosition();
 	const int health = std::clamp(100 * player->getHealth() / std::max(1, player->getMaxHealth()), 0, 100);
 	const int mana = std::clamp<int>(100 * player->getMana() / std::max<uint32_t>(1, player->getMaxMana()), 0, 100);
@@ -386,7 +406,10 @@ Json BotEngine::observeBrain(BotState &bot) {
 	};
 	add("continue", "continue", "Continue the current useful objective", 1500);
 	Json partyState = nullptr;
-	if (leader || solo) {
+	if (solo && !soloCanStart) {
+		add("hold", "hold", "Hold position briefly while retaining combat and healing");
+	}
+	if (leader || soloCanStart) {
 		uint32_t minimumLevel = leader ? std::min(player->getLevel(), leader->getLevel()) : player->getLevel();
 		uint32_t maximumLevel = leader ? std::max(player->getLevel(), leader->getLevel()) : player->getLevel();
 		uint32_t partyVocationMask = 1U << (getBaseVocation(bot.vocationId) - 1);
@@ -411,7 +434,7 @@ Json BotEngine::observeBrain(BotState &bot) {
 		const auto homeTown = solo ? g_game().map.towns.getTown(currentTownId) : nullptr;
 		const auto homePosition = homeTown ? homeTown->getTemplePosition() : position;
 		const bool awayFromHome = position.z != homePosition.z || Position::getDiagonalDistance(position, homePosition) > 3;
-		if (!solo || health < 80 || awayFromHome) {
+		if (!solo || health < 80 || (!awakePilot && awayFromHome)) {
 			add("retreat", "retreat", "Disengage and return to the leader or town temple for the next activity", 1500);
 		}
 		if (health >= 80) {
@@ -483,7 +506,7 @@ Json BotEngine::observeBrain(BotState &bot) {
 		}
 		const auto at = monster->getPosition();
 		nearby.push_back({ { "id", monster->getID() }, { "name", monster->getName() }, { "position", { at.x, at.y, at.z } } });
-		if ((leader || solo) && (getBaseVocation(bot.vocationId) == 4 || !partyHasKnight) && health >= 40 && at.z == position.z && Position::getDiagonalDistance(position, at) <= 6) {
+		if (!awakePilot && (leader || solo) && (getBaseVocation(bot.vocationId) == 4 || !partyHasKnight) && health >= 40 && at.z == position.z && Position::getDiagonalDistance(position, at) <= 6) {
 			add("target:" + std::to_string(monster->getID()), "target", "Prioritize visible monster " + monster->getName(), 1000);
 		}
 	}
@@ -550,7 +573,7 @@ void BotEngine::finishBrain(BotState &bot, const std::string &status, const std:
 }
 
 bool BotEngine::brainMessage(uint32_t guid, uint32_t sender, const std::string &text) {
-	if (!brain_ || !brain_->channel || !brain_->hasPilot(guid)) {
+	if (!brain_ || !brain_->channel || !brain_->hasPilot(guid) || brain_->isAwakePilot(guid)) {
 		return false;
 	}
 	auto bot = getBotState(guid);
@@ -585,11 +608,70 @@ bool BotEngine::brainMessage(uint32_t guid, uint32_t sender, const std::string &
 	return brain_->mode == "active";
 }
 
+void BotEngine::refreshAwakeBrainPilots(int64_t now) {
+	const bool workerAlive = now - brain_->heartbeat <= 5000;
+	while (!brain_->releasedAwakeSessions.empty() && now - brain_->releasedAwakeSessions.front().releasedAt > 60000) {
+		brain_->releasedAwakeSessions.pop_front();
+	}
+	const auto awakeAndSolo = [](const BotState &bot) {
+		const auto player = bot.getPlayer();
+		return bot.active && !bot.hibernated && player && player->getHealth() > 0
+		    && !player->getParty() && bot.partyHuntId == 0 && !s_rvMember.contains(bot.guid);
+	};
+	std::erase_if(brain_->awakeRoster, [&](uint32_t guid) {
+		auto *bot = getBotState(guid);
+		auto &session = brain_->sessions.at(guid);
+		const bool running = !session.actionId.empty();
+		if (workerAlive && bot && awakeAndSolo(*bot) && !brain_->awakeExcluded.contains(guid)
+		    && (running || (now - session.awakeAdmittedAt < 20000 && brainCanStartSoloObjective(*bot)))) {
+			return false;
+		}
+		if (bot && running) {
+			finishBrain(*bot, "cancelled", workerAlive ? "awake_pilot_released" : "worker_unavailable");
+		}
+		session.delivery.publish(*brain_->channel, botbrain::telemetry(brain_->world, guid, ++session.telemetrySequence, now, session.deaths, "unavailable"));
+		if (!session.outcomes.empty()) {
+			brain_->releasedAwakeSessions.push_back({ guid, now, std::move(session.outcomes) });
+		}
+		brain_->sessions.erase(guid);
+		brainCombat.erase(guid);
+		return true;
+	});
+	if (!workerAlive || brain_->awakeRoster.size() >= brain_->maxAwakeBots || now - brain_->lastAwakeAdmission < 1000) {
+		return;
+	}
+	brain_->lastAwakeAdmission = now;
+	// Advance by GUID, wrapping after the last eligible bot. A failed attempt
+	// or an empty offer window gives the next bot a turn.
+	uint32_t first = 0, next = 0;
+	for (const auto &bot : bots_) {
+		if (!botbrain::inAwakeRollout(bot.guid, brain_->awakeAutonomyPercent)
+		    || brain_->hasPilot(bot.guid) || brain_->awakeExcluded.contains(bot.guid)
+		    || !brainCanStartSoloObjective(bot) || !awakeAndSolo(bot)) {
+			continue;
+		}
+		if (first == 0 || bot.guid < first) first = bot.guid;
+		if (bot.guid > brain_->awakeCursor && (next == 0 || bot.guid < next)) next = bot.guid;
+	}
+	const auto guid = next != 0 ? next : first;
+	if (guid != 0) {
+		brain_->awakeCursor = guid;
+		brain_->awakeRoster.push_back(guid);
+		auto &session = brain_->sessions[guid];
+		session.awakeEpoch = ++brain_->awakeEpoch;
+		session.awakeAdmittedAt = now;
+	}
+}
+
 void BotEngine::tickBrain() {
 	if (!brainConfigured_) {
 		brainConfigured_ = true;
 		try {
 			brain_ = std::make_unique<botbrain::Runtime>();
+			if (brain_->channel && (brain_->awakeAutonomy || brain_->autonomousNativeFallback)) {
+				g_logger().info("[Brain] awake_autonomy={} awake_autonomy_percent={} max_awake_bots={} autonomous_bot={} autonomous_native_fallback={}",
+					brain_->awakeAutonomy, brain_->awakeAutonomyPercent, brain_->maxAwakeBots, brain_->autonomous, brain_->autonomousNativeFallback);
+			}
 		} catch (const std::exception &) {
 			g_logger().error("[Brain] Invalid configuration or unavailable private socket; native AI retained");
 		}
@@ -607,6 +689,9 @@ void BotEngine::tickBrain() {
 		    && packet.value("world", Json()) == brain_->world && packet.value("type", Json()) == "heartbeat") {
 			brain_->heartbeat = now;
 		}
+	}
+	if (brain_->awakeAutonomy && brain_->awakeAutonomyPercent > 0) {
+		refreshAwakeBrainPilots(now);
 	}
 	if (brain_->humanPartyDynamic) {
 		std::vector<botbrain::DynamicPartyCandidate> candidates;
@@ -645,6 +730,7 @@ void BotEngine::tickBrain() {
 		brain_->lastHello = now;
 		brain_->channel->send({ { "version", 1 }, { "type", "hello" }, { "world", brain_->world }, { "capabilities", { { "lifecycle_telemetry", 1 }, { "telemetry_delivery", 1 }, { "telemetry_admission", 1 }, { "telemetry_fence", 1 }, { "keep_awake", brain_->keepAwake } } } });
 	}
+	unsigned awakePublished = 0;
 	for (const auto guid : brain_->allPilots()) {
 		auto bot = getBotState(guid);
 		if (!bot) {
@@ -657,13 +743,15 @@ void BotEngine::tickBrain() {
 			continue;
 		}
 		auto &session = brain_->sessions[guid];
+		const bool awakePilot = brain_->isAwakePilot(guid);
 		auto player = bot->getPlayer();
-		if (guid == brain_->autonomous && (brainOwns(guid) || (brain_->keepAwake && now - brain_->heartbeat <= 5000)) && bot->active && bot->hibernated && now - session.lastPublish >= 5000) {
+		if (guid == brain_->autonomous && bot->active && bot->hibernated && now - session.lastPublish >= 5000
+		    && (brain_->keepsExplorerPlaying(guid) || brainOwns(guid) || (brain_->keepAwake && now - brain_->heartbeat <= 5000))) {
 			session.lastPublish = now;
 			wakeBot(guid);
 			player = bot->getPlayer();
 		}
-		if (now - session.lastTelemetry >= 1000) {
+		if (!awakePilot && now - session.lastTelemetry >= 1000) {
 			session.lastTelemetry = now;
 			const std::string phase = bot->hibernated ? "hibernated" : !player || !bot->active ? "unavailable" : player->getHealth() <= 0 ? "dead" : "alive";
 			session.delivery.publish(*brain_->channel, botbrain::telemetry(brain_->world, guid, ++session.telemetrySequence, now, session.deaths, phase, brainOwns(guid)));
@@ -681,7 +769,7 @@ void BotEngine::tickBrain() {
 			}
 			auto target = player->getAttackedCreature();
 			if (target && target->getMonster() && target->getHealth() > 0) combat.target = target;
-			const auto duration = guid == brain_->autonomous && !player->getParty() ? 300000 : 900000;
+			const auto duration = brain_->isAutonomous(guid) && !player->getParty() ? 300000 : 900000;
 			if (now - session.started >= duration) {
 				finishBrain(*bot, combat.defeats > 0 ? "completed" : "failed", combat.defeats > 0 ? "hunt_progress" : "no_confirmed_combat_progress");
 			}
@@ -692,8 +780,11 @@ void BotEngine::tickBrain() {
 		if (!session.actionId.empty() && session.action == "hold" && now - session.started >= 30000) {
 			finishBrain(*bot, "completed", "hold_finished");
 		}
-		if (now - session.lastPublish < 250) {
+		if (now - session.lastPublish < (awakePilot ? 1000 : 250) || (awakePilot && awakePublished >= 2)) {
 			continue;
+		}
+		if (awakePilot) {
+			++awakePublished;
 		}
 		session.lastPublish = now;
 		auto snapshot = observeBrain(*bot);
@@ -727,7 +818,16 @@ void BotEngine::tickBrain() {
 						continue;
 					}
 				}
-				brain_->channel->send(brainOutcome(brain_->world, guid, id, "rejected", "unknown_action"));
+				const Json *released = nullptr;
+				for (auto it = brain_->releasedAwakeSessions.rbegin(); it != brain_->releasedAwakeSessions.rend(); ++it) {
+					if (it->guid == guid) {
+						if (auto outcome = it->outcomes.find(id); outcome != it->outcomes.end()) {
+							released = &outcome->second;
+							break;
+						}
+					}
+				}
+				brain_->channel->send(released ? *released : brainOutcome(brain_->world, guid, id, "rejected", "unknown_action"));
 				continue;
 			}
 			if (!brain_->hasPilot(guid)) {
@@ -862,7 +962,7 @@ void BotEngine::tickBrain() {
 				bot->getPlayer()->stopWalk();
 			}
 			++session.generation;
-			if (!bot->getPlayer()->getParty() && brain_->autonomous == guid) {
+			if (!bot->getPlayer()->getParty() && brain_->isAutonomous(guid)) {
 				bot->getPlayer()->stopWalk();
 				bot->getPlayer()->listWalkDir.clear();
 				bot->getPlayer()->stopEventWalk();
@@ -880,7 +980,7 @@ void BotEngine::tickBrain() {
 					}
 				}
 			}
-			if (action == "retreat" && !bot->getPlayer()->getParty() && brain_->autonomous == guid) {
+			if (action == "retreat" && !bot->getPlayer()->getParty() && brain_->isAutonomous(guid)) {
 				session.retreatScript = 0;
 				session.retreatWaypoint = 0;
 				const auto &pos = bot->currentPos;
@@ -995,7 +1095,7 @@ bool BotEngine::brainPartyMove(BotState &bot, const Position &leaderPosition) {
 		if (!player->listWalkDir.empty() || bot.pendingWalkPauseEventId != 0) {
 			return true;
 		}
-		if (!player->getParty() && bot.guid == brain_->autonomous) {
+	if (!player->getParty() && brain_->isAutonomous(bot.guid)) {
 			if (now - session.lastMove >= 500) {
 				session.lastMove = now;
 				if (session.action == "retreat" && session.retreatScript != 0) {
@@ -1140,7 +1240,7 @@ bool BotEngine::brainPartyMove(BotState &bot, const Position &leaderPosition) {
 		const auto purchased = brainSupplyItems(player, npc);
 		const bool stocked = !purchased.empty() && std::all_of(purchased.begin(), purchased.end(), [&](const auto &item) { return player->getItemTypeCount(item.itemId) >= 20; });
 		if (stocked && brainPotions(player) > session.potions) {
-			if (!player->getParty() && bot.guid == brain_->autonomous) {
+			if (!player->getParty() && brain_->isAutonomous(bot.guid)) {
 				finishBrain(bot, "completed", "supplies_bought");
 				return true;
 			}

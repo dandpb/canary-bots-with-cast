@@ -18,6 +18,12 @@
 #include <vector>
 
 namespace botbrain {
+	// Permute the 100 GUID residues so a rollout is stable and spreads across
+	// sequential character IDs. Raising the percentage keeps the existing cohort.
+	inline bool inAwakeRollout(uint32_t guid, uint32_t percent) {
+		return ((guid % 100) * 37 + 17) % 100 < percent;
+	}
+
 	struct RetreatWaypoint {
 		uint16_t x = 0;
 		uint16_t y = 0;

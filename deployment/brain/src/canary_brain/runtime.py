@@ -17,10 +17,11 @@ from openai import AsyncOpenAI
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from . import tracing
+from .analytics import Analytics
 from .benchmark_stops import Stops, TelemetryTail
 from .controller import Controller
 from .gateway import GatewayConfiguration, GatewayProvider
-from .operator_http import OperatorServer
+from .operator_http import OperatorServer, monitor_details
 from .provider import Provider
 from .recording import (
     Manifest,
@@ -34,6 +35,15 @@ from .store import USD, Store
 from .testing import FakeProvider
 
 
+class MonitorSources(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    game_status_host: Literal["127.0.0.1", "localhost", "game"] | None = None
+    game_status_port: int = Field(default=7173, ge=1, le=65535)
+    world_map_url: str | None = None
+    game_logs: Path | None = None
+    cast_endpoint: str | None = None
+
+
 class Configuration(BaseModel):
     model_config = ConfigDict(extra="forbid")
     mode: Literal["shadow", "active"] = "shadow"
@@ -42,15 +52,20 @@ class Configuration(BaseModel):
     state_file: Path
     budget_file: Path | None = None
     credential_file: Path | None = None
-    bots: list[int] = Field(min_length=1, max_length=3)
+    bots: list[int] = Field(max_length=3)
     dynamic_human_party: bool = False
     max_human_party_bots: int = Field(default=10, ge=1, le=10)
+    awake_autonomy: bool = False
+    max_awake_bots: int = Field(default=6, ge=1, le=10)
+    awake_model_interval_seconds: int = Field(default=15, ge=5, le=300)
     monthly_usd: int = Field(default=50, ge=1, le=50)
     decision_timeout: float = Field(default=1.2, ge=0.1, le=30)
     learning: bool = False
     exploration: float = Field(default=0.15, ge=0.05, le=0.5)
     operator_port: int | None = Field(default=None, ge=1024, le=65535)
     operator_host: Literal["127.0.0.1", "0.0.0.0"] = "127.0.0.1"
+    operator_monitor: MonitorSources | None = None
+    operator_replay_file: Path | None = None
     recording: RecordingConfiguration | None = None
     gateway: GatewayConfiguration | None = None
     responses_gateway: GatewayConfiguration | None = None
@@ -63,6 +78,16 @@ class Configuration(BaseModel):
 
     @model_validator(mode="after")
     def isolated_recording(self) -> "Configuration":
+        if not self.bots and not self.awake_autonomy:
+            raise ValueError(
+                "at least one fixed bot is required unless awake_autonomy is enabled"
+            )
+        if self.awake_autonomy and (
+            self.benchmark_supervision or self.recording is not None
+        ):
+            raise ValueError(
+                "awake_autonomy cannot be enabled with benchmark recording or supervision"
+            )
         if self.dynamic_human_party and (
             self.benchmark_supervision or self.recording is not None
         ):
@@ -281,7 +306,8 @@ async def run(configuration: Configuration, stop: asyncio.Event | None = None) -
                 configuration.max_human_party_bots
                 if configuration.dynamic_human_party
                 else 0
-            ),
+            )
+            + (configuration.max_awake_bots if configuration.awake_autonomy else 0),
         )
         fast_slots = min(max(3, max_active_bots), 10)
         planning_slots = 3 if configuration.dynamic_human_party else 1
@@ -384,6 +410,10 @@ async def run(configuration: Configuration, stop: asyncio.Event | None = None) -
             else None,
             dynamic_human_party=configuration.dynamic_human_party,
             max_active_bots=max_active_bots,
+            max_awake_bots=configuration.max_awake_bots
+            if configuration.awake_autonomy
+            else 0,
+            awake_model_interval_seconds=configuration.awake_model_interval_seconds,
         )
         if configuration.memory_mode != "existing":
             import random
@@ -399,12 +429,31 @@ async def run(configuration: Configuration, stop: asyncio.Event | None = None) -
             local_addr=str(endpoint),
         )
         if configuration.operator_port:
+            sources = configuration.operator_monitor
+            monitor = None
+            if sources is not None:
+                address = (
+                    (sources.game_status_host, sources.game_status_port)
+                    if sources.game_status_host
+                    else None
+                )
+                monitor = Analytics(
+                    store,
+                    ledger,
+                    status_address=address,
+                    world_map_url=sources.world_map_url,
+                    game_logs=sources.game_logs,
+                )
+            replay_path = configuration.operator_replay_file
+            if replay_path is None and configuration.recording is not None:
+                replay_path = configuration.recording.path
             operator = OperatorServer(
                 controller.supervisor,
                 configuration.operator_port,
-                ReplayReader(configuration.recording.path)
-                if configuration.recording
-                else None,
+                ReplayReader(replay_path) if replay_path is not None else None,
+                monitor=monitor,
+                cast_endpoint=sources.cast_endpoint if sources else None,
+                monitor_configuration=monitor_details(configuration.model_dump()),
             )
             await operator.start(configuration.operator_host)
         stopped = stop or asyncio.Event()

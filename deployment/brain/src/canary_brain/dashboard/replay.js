@@ -416,7 +416,17 @@ async function refresh() {
 			say(
 				"Ainda não há jornadas gravadas. Habilite a gravação no worker ou importe um arquivo de replay.",
 			);
-		else if (!state.chosen.size) await select(state.runs[0], true);
+		else if (!state.chosen.size) {
+			const linkedRun = new URLSearchParams(window.location.hash.slice(1)).get(
+				"run",
+			);
+			const initial =
+				linkedRun === null
+					? state.runs[0]
+					: state.runs.find((run) => run.id === linkedRun);
+			if (initial) await select(initial, true);
+			else say("A jornada deste atalho não está disponível nesta gravação.");
+		}
 	} catch (e) {
 		say(e.message);
 	}

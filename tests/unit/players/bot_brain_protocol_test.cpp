@@ -1,6 +1,24 @@
 #include <gtest/gtest.h>
 #include "creatures/players/bot/bot_brain_protocol.hpp"
 
+TEST(BotBrainProtocol, AwakeRolloutKeepsAStableCohort) {
+	size_t tenPercent = 0;
+	size_t thirtyPercent = 0;
+	for (uint32_t guid = 65001; guid <= 65500; ++guid) {
+		const bool inTen = botbrain::inAwakeRollout(guid, 10);
+		const bool inThirty = botbrain::inAwakeRollout(guid, 30);
+		tenPercent += inTen;
+		thirtyPercent += inThirty;
+		EXPECT_FALSE(botbrain::inAwakeRollout(guid, 0));
+		EXPECT_TRUE(botbrain::inAwakeRollout(guid, 100));
+		if (inTen) {
+			EXPECT_TRUE(inThirty);
+		}
+	}
+	EXPECT_EQ(tenPercent, 50);
+	EXPECT_EQ(thirtyPercent, 150);
+}
+
 TEST(BotBrainProtocol, RejectsAnActionAfterFloorOrPartyAuthorityChanges) {
 	using nlohmann::json;
 	json offered = { { "world", "a" }, { "lease", "l" }, { "objective_generation", 2 }, { "sequence", 10 }, { "captured_ms", 1000 }, { "bot", { { "id", 7 }, { "position", { 100, 100, 7 } }, { "alive", true } } }, { "party", { { "leader_id", 9 } } }, { "actions", { { { "id", "follow" }, { "action", "follow" }, { "ttl_ms", 500 } } } } };

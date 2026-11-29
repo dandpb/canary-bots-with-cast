@@ -15,6 +15,7 @@
 #include <memory>
 #include <string_view>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 #include <fcntl.h>
 #include <sys/file.h>
@@ -231,6 +232,8 @@ namespace botbrain {
 		int64_t targetUntil = 0;
 		uint8_t supplyStep = 0;
 		uint64_t sequence = 0, xp = 0;
+		uint64_t awakeEpoch = 0;
+		int64_t awakeAdmittedAt = 0;
 		uint64_t telemetrySequence = 0, deaths = 0;
 		TelemetryOutbox delivery;
 		// One admission for this session lifetime; never evicted or replaced by retries.
@@ -302,12 +305,28 @@ namespace botbrain {
 	};
 
 	struct Runtime {
+		struct ReleasedAwakeSession {
+			uint32_t guid;
+			int64_t releasedAt;
+			std::unordered_map<std::string, nlohmann::json> outcomes;
+		};
+
 		std::unique_ptr<Channel> channel;
 		std::string mode = "disabled", world;
 		std::vector<uint32_t> roster;
 		std::vector<uint32_t> dynamicPartyRoster;
+		std::vector<uint32_t> awakeRoster;
+		std::unordered_set<uint32_t> awakeExcluded;
+		std::deque<ReleasedAwakeSession> releasedAwakeSessions;
+		bool awakeAutonomy = false;
+		uint32_t awakeAutonomyPercent = 100;
+		size_t maxAwakeBots = 6;
+		uint32_t awakeCursor = 0;
+		uint64_t awakeEpoch = 0;
+		int64_t lastAwakeAdmission = 0;
 		uint32_t autonomous = 0;
 		bool keepAwake = false;
+		bool autonomousNativeFallback = false;
 		bool humanPartyDynamic = false;
 		size_t maxHumanPartyBots = 10;
 		std::unordered_map<uint32_t, Session> sessions;
@@ -315,14 +334,32 @@ namespace botbrain {
 		int64_t lastHello = 0;
 		uint64_t messageSequence = 0;
 
+		bool isAwakePilot(uint32_t guid) const {
+			return std::find(awakeRoster.begin(), awakeRoster.end(), guid) != awakeRoster.end();
+		}
+
+		bool isAutonomous(uint32_t guid) const {
+			return guid == autonomous || isAwakePilot(guid);
+		}
+
+		bool keepsExplorerPlaying(uint32_t guid) const {
+			return guid != 0 && guid == autonomous && autonomousNativeFallback && mode == "active";
+		}
+
+		bool usesNativeFallback(uint32_t guid) const {
+			return keepsExplorerPlaying(guid) || isAwakePilot(guid);
+		}
+
 		bool hasPilot(uint32_t guid) const {
 			return std::find(roster.begin(), roster.end(), guid) != roster.end()
-				|| std::find(dynamicPartyRoster.begin(), dynamicPartyRoster.end(), guid) != dynamicPartyRoster.end();
+				|| std::find(dynamicPartyRoster.begin(), dynamicPartyRoster.end(), guid) != dynamicPartyRoster.end()
+				|| isAwakePilot(guid);
 		}
 
 		std::vector<uint32_t> allPilots() const {
 			std::vector<uint32_t> all = roster;
 			all.insert(all.end(), dynamicPartyRoster.begin(), dynamicPartyRoster.end());
+			all.insert(all.end(), awakeRoster.begin(), awakeRoster.end());
 			return all;
 		}
 
@@ -348,6 +385,9 @@ namespace botbrain {
 				return;
 			}
 			for (auto &[guid, session] : sessions) {
+				if (session.awakeEpoch != 0) {
+					continue;
+				}
 				const auto captured = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
 				if (!force && captured - session.lastDeliveryStatus < 1000) {
 					continue;
@@ -387,11 +427,23 @@ namespace botbrain {
 				throw std::runtime_error("invalid brain mode");
 			}
 			roster = config.at("bots").get<std::vector<uint32_t>>();
-			if (roster.empty() || roster.size() > 3) {
-				throw std::runtime_error("brain supports one to three pilots");
+			awakeAutonomy = config.value("awake_autonomy", false);
+			const auto percent = config.value("awake_autonomy_percent", int64_t { 100 });
+			if ((config.contains("awake_autonomy_percent") && !config.at("awake_autonomy_percent").is_number_integer())
+			    || percent < 0 || percent > 100) {
+				throw std::runtime_error("awake_autonomy_percent must be an integer between 0 and 100");
+			}
+			awakeAutonomyPercent = static_cast<uint32_t>(percent);
+			maxAwakeBots = config.value("max_awake_bots", static_cast<size_t>(6));
+			if ((!awakeAutonomy && roster.empty()) || roster.size() > 3) {
+				throw std::runtime_error("brain supports up to three fixed pilots, with at least one required unless awake autonomy is enabled");
+			}
+			if (maxAwakeBots == 0 || maxAwakeBots > 10) {
+				throw std::runtime_error("max_awake_bots must be between 1 and 10");
 			}
 			autonomous = config.value("autonomous_bot", 0U);
 			keepAwake = config.value("keep_awake", false);
+			autonomousNativeFallback = config.value("autonomous_native_fallback", false);
 			humanPartyDynamic = config.value("dynamic_human_party", false);
 			maxHumanPartyBots = config.value("max_human_party_bots", static_cast<size_t>(10));
 			if (humanPartyDynamic && (maxHumanPartyBots == 0 || maxHumanPartyBots > 10)) {
@@ -399,6 +451,9 @@ namespace botbrain {
 			}
 			if (autonomous && std::find(roster.begin(), roster.end(), autonomous) == roster.end()) {
 				throw std::runtime_error("autonomous bot must belong to the pilot roster");
+			}
+			if (autonomousNativeFallback && !autonomous) {
+				throw std::runtime_error("autonomous_native_fallback requires autonomous_bot");
 			}
 			world = std::to_string(getpid()) + "-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
 			channel = std::make_unique<Channel>(config.at("socket_directory").get<std::string>());

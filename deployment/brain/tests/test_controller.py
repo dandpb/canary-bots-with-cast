@@ -10,6 +10,106 @@ from canary_brain.runtime import Configuration
 from canary_brain.store import Store
 
 
+def awake_observation(bot, lease="awake-lease"):
+    packet = observation()
+    packet.update(mode="active", party=None, autonomous=True, lease=lease)
+    packet["bot"].update(id=bot, state="IDLE")
+    packet["actions"].append(
+        {"id": "hunt:1", "action": "hunt", "description": "Nearby hunt", "ttl_ms": 5000}
+    )
+    return packet
+
+
+async def test_awake_autonomy_shares_model_calls_and_keeps_local_choices(tmp_path):
+    class Model:
+        def __init__(self):
+            self.calls = []
+
+        async def decide(self, snapshot, memory):
+            self.calls.append(snapshot.bot.id)
+            raise TimeoutError
+
+    model, sent = Model(), []
+    controller = Controller(
+        Store(tmp_path / "awake.db"),
+        model,
+        sent.append,
+        mode="active",
+        roster={65001},
+        max_awake_bots=2,
+    )
+    for bot in (65002, 65003, 65004):
+        await controller.handle(awake_observation(bot))
+    await controller.drain()
+    assert controller.awake_bots == {65002, 65003}
+    assert model.calls == [65002]
+    assert [
+        (item["bot_id"], item["candidate_id"])
+        for item in sent
+        if item["type"] == "intent"
+    ] == [(65002, "resupply"), (65003, "resupply")]
+
+    await controller.handle(
+        {
+            "version": 1,
+            "type": "telemetry",
+            "world": "world-a",
+            "bot_id": 65002,
+            "sequence": 1,
+            "captured_ms": 1100,
+            "deaths": 0,
+            "phase": "unavailable",
+        }
+    )
+    await controller.handle(awake_observation(65004))
+    await controller.drain()
+    assert controller.awake_bots == {65003, 65004}
+    assert 65002 not in controller.latest
+    assert 65002 not in controller.supervisor.samples
+    assert model.calls == [65002]
+    assert sent[-1]["bot_id"] == 65004
+
+
+async def test_awake_autonomy_rejects_model_reply_from_a_previous_lease(tmp_path):
+    started, finish = asyncio.Event(), asyncio.Event()
+
+    class Model:
+        async def decide(self, snapshot, memory):
+            started.set()
+            await finish.wait()
+            return "resupply"
+
+    sent = []
+    controller = Controller(
+        Store(tmp_path / "awake.db"),
+        Model(),
+        sent.append,
+        mode="active",
+        roster=set(),
+        max_awake_bots=1,
+    )
+    await controller.handle(awake_observation(65002, "old"))
+    await asyncio.wait_for(started.wait(), timeout=1)
+    await controller.handle(awake_observation(65002, "new"))
+    finish.set()
+    await controller.drain()
+    assert controller.latest[65002].lease == "new"
+    assert all(item["type"] != "intent" for item in sent)
+
+
+def test_awake_autonomy_configuration_accepts_an_empty_fixed_roster(tmp_path):
+    settings = {
+        "socket_directory": tmp_path / "sock",
+        "state_file": tmp_path / "state.db",
+        "bots": [],
+    }
+    assert Configuration(**settings, awake_autonomy=True).max_awake_bots == 6
+    with pytest.raises(ValueError, match="fixed bot"):
+        Configuration(**settings)
+    with pytest.raises(ValueError, match="max_awake_bots"):
+        Configuration(**settings, awake_autonomy=True, max_awake_bots=11)
+
+
 async def test_former_leader_cannot_apply_a_slow_response_after_transfer(tmp_path):
     ready = asyncio.Event()
 

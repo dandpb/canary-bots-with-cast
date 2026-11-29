@@ -766,6 +766,7 @@ class Supervisor:
         applied = None
         valid = (
             latest.world == snapshot.world
+            and latest.lease == snapshot.lease
             and latest.objective_generation == snapshot.objective_generation
             and self.revision.get(bot, 0) == revision
             and not self.managed(bot)

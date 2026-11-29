@@ -4644,10 +4644,12 @@ public:
 	std::unique_ptr<botbrain::Runtime> brain_;
 	bool brainConfigured_ = false;
 	void tickBrain();
+	void refreshAwakeBrainPilots(int64_t now);
 	nlohmann::json observeBrain(BotState &bot);
 	bool brainMessage(uint32_t guid, uint32_t sender, const std::string &text);
 	bool brainPartyMove(BotState &bot, const Position &leaderPosition);
 	bool brainOwns(uint32_t guid) const;
+	bool brainCanStartSoloObjective(const BotState &bot) const;
 	uint32_t brainPotions(const std::shared_ptr<Player> &player) const;
 	std::shared_ptr<Npc> brainShop(BotState &bot);
 	std::string brainCommand(const std::string &botName, const std::string &command);

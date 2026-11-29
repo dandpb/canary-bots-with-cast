@@ -1,0 +1,286 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>Observatório Canary</title>
+  <link rel="stylesheet" href="/monitor.css">
+  <script type="module" src="/monitor.js"></script>
+</head>
+<body>
+  <a class="skip-link sr-only" href="#monitor-content">Ir para o conteúdo</a>
+  <div class="shell">
+    <aside class="sidebar">
+      <a class="brand" href="#overview" aria-label="Observatório Canary, visão geral">
+        <svg class="brand-symbol" viewBox="0 0 48 54" aria-hidden="true">
+          <path d="M24 3c6 4 14 5 20 6v18c0 11-7 18-20 24C11 45 4 38 4 27V9c6-1 14-2 20-6Z" fill="none" stroke="currentColor" stroke-width="1.8"/>
+          <path d="m24 9 3 13 8-5-5 8 12 2-12 3 5 8-8-5-3 12-3-12-8 5 5-8-12-3 12-2-5-8 8 5 3-13Z" fill="currentColor"/>
+        </svg>
+        <span><span class="brand-name">Observatório</span><span class="brand-subtitle">Canary</span></span>
+      </a>
+      <nav class="navigation" aria-label="Observatório">
+        <a class="nav-link" href="#overview" data-page="overview" aria-current="page"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20v-5m5 5v-9m5 9V7m5 13V4"/></svg>Visão geral</a>
+        <a class="nav-link" href="#bots" data-page="bots"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="7" width="16" height="13" rx="3"/><path d="M12 7V3m-5 9v3m10-3v3M2 12v4m20-4v4"/></svg>Bots</a>
+        <a class="nav-link" href="#brain" data-page="brain"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="5" r="3"/><circle cx="5" cy="18" r="3"/><circle cx="19" cy="18" r="3"/><path d="m10 8-3 7m7-7 3 7m-9 3h8"/></svg>Brain</a>
+        <a class="nav-link" href="#learning" data-page="learning"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20c-3-2-5-2-9-2V5c4 0 6 0 9 2m0 13c3-2 5-2 9-2V5c-4 0-6 0-9 2m0 0v13M6 9l3 1m6 0 3-1"/></svg>Aprendizados</a>
+        <a class="nav-link" href="#map" data-page="map"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 5 6-3 6 3 6-3v17l-6 3-6-3-6 3V5Zm6-3v17m6-14v17"/></svg>Mapa e replay</a>
+        <a class="nav-link" href="#casts" data-page="casts"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="m10 9 5 3-5 3V9Z"/></svg>Casts</a>
+      </nav>
+      <div class="sidebar-footer">
+        <p class="connection" id="sidebar-connection"><span class="status-dot"></span>Conectando</p>
+        <a class="supervision-link" id="supervision-link" href="/" target="_blank" rel="noopener" hidden>Supervisão do Brain ↗</a>
+      </div>
+    </aside>
+
+    <main class="app-main" id="monitor-content" tabindex="-1">
+      <header class="topbar">
+        <div class="title-group"><h1 id="page-title" tabindex="-1">Visão geral</h1><p id="page-description">Evolução dos bots e atividade do Brain</p></div>
+        <div class="top-actions">
+          <div class="periods" aria-label="Período das métricas" id="periods">
+            <button class="period-button" type="button" data-window="3600" aria-pressed="false">1 h</button>
+            <button class="period-button" type="button" data-window="21600" aria-pressed="false">6 h</button>
+            <button class="period-button" type="button" data-window="86400" aria-pressed="true">24 h</button>
+            <button class="period-button" type="button" data-window="604800" aria-pressed="false">7 d</button>
+          </div>
+          <button class="live-check" id="live-check" type="button" aria-label="Verificar ao vivo" aria-expanded="false" aria-controls="live-panel">
+            <span class="live-state" id="live-state"><span class="status-dot"></span>Verificando fontes</span>
+            <span>Verificar ao vivo</span>
+          </button>
+        </div>
+      </header>
+      <p id="global-error" class="notice" role="status" hidden></p>
+      <section class="panel live-panel" id="live-panel" aria-labelledby="live-title" hidden>
+        <div class="panel-heading"><h2 id="live-title">Fontes ao vivo</h2><button class="primary-button" id="live-refresh" type="button">Atualizar agora</button></div>
+        <dl class="live-sources" id="live-sources"></dl>
+        <p class="meta" id="live-readout"></p>
+        <p class="meta" id="live-feedback" role="status"></p>
+      </section>
+
+      <section class="view" id="view-overview" aria-label="Visão geral">
+        <div class="metric-strip">
+          <article class="metric"><span class="metric-label">Bots no mundo</span><strong class="metric-value" id="metric-bots">—</strong><small class="metric-note" id="metric-bots-note"></small></article>
+          <article class="metric"><span class="metric-label">Bots acordados</span><strong class="metric-value" id="metric-awake">—</strong><small class="metric-note" id="metric-awake-note"></small></article>
+          <article class="metric"><span class="metric-label">Decisões</span><strong class="metric-value" id="metric-decisions">—</strong><small class="metric-note" id="metric-decisions-note"></small></article>
+          <article class="metric"><span class="metric-label">Custo do modelo</span><strong class="metric-value" id="metric-cost">—</strong><small class="metric-note">Uso liquidado no período</small></article>
+        </div>
+        <div class="overview-grid">
+          <section class="panel chart-panel">
+            <div class="panel-heading"><h2>Atividade do Brain</h2><div class="legend" aria-hidden="true"><span class="legend-decisions">Decisions</span><span class="legend-responses">Responses</span></div></div>
+            <div class="chart-wrap"><svg id="overview-chart" viewBox="0 0 640 235" role="img" aria-label="Chamadas do Brain por intervalo"></svg></div>
+          </section>
+          <section class="panel hero-bot">
+            <div class="hero-content">
+              <h2 id="hero-name">Grizzle Alyronia</h2>
+              <dl class="bot-facts">
+                <div><dt>XP</dt><dd id="hero-xp">—</dd></div>
+                <div><dt>Nível</dt><dd id="hero-level">—</dd></div>
+                <div><dt>Estado</dt><dd id="hero-status">—</dd></div>
+                <div><dt>Objetivo</dt><dd id="hero-objective">—</dd></div>
+              </dl>
+              <button class="primary-button" id="hero-track" type="button" disabled>Ver trajetória</button>
+            </div>
+          </section>
+        </div>
+        <section class="panel roster-panel">
+          <div class="panel-heading"><h2 id="overview-table-title">Bots observados</h2><a class="text-button" href="#bots">Ver elenco</a></div>
+          <div class="table-scroll" tabindex="0" role="region" aria-labelledby="overview-table-title">
+            <table class="data-table">
+              <thead><tr><th scope="col">Bot</th><th scope="col">Estado</th><th scope="col">Nível</th><th scope="col">XP</th><th scope="col">Última observação</th></tr></thead>
+              <tbody id="overview-bots"></tbody>
+            </table>
+          </div>
+        </section>
+      </section>
+
+      <section class="view" id="view-bots" aria-label="Elenco de bots" hidden>
+        <section class="panel detail-panel" id="bot-detail" hidden>
+          <div class="panel-heading"><h2 id="bot-detail-name">Bot</h2><div class="list-actions"><a id="detail-learning" class="text-button" href="#learning">Ver aprendizados</a><button class="primary-button" id="detail-track" type="button">Ver trajetória</button></div></div>
+          <dl class="detail-facts" id="bot-facts"></dl>
+          <p class="muted" id="bot-actions"></p>
+          <div class="chart-wrap" id="bot-progress-wrap" hidden>
+            <h3>Evolução de XP</h3>
+            <svg id="bot-progress" viewBox="0 0 640 235" role="img" aria-label="Evolução de XP"></svg>
+          </div>
+          <p class="meta" id="bot-history-note"></p>
+          <section class="bot-episodes" id="bot-episode-panel" hidden>
+            <div class="panel-heading"><h3>Ações registradas</h3><span class="meta" id="bot-episode-summary"></span></div>
+            <ul class="compact-list" id="bot-episode-list"></ul>
+          </section>
+        </section>
+        <section class="panel roster-panel">
+          <div class="panel-heading"><h2 id="roster-title">Elenco do mundo</h2><span class="meta" id="bot-count"></span></div>
+          <div class="tool-row">
+            <label class="field">Buscar bot<input id="bot-search" type="search" placeholder="Nome ou GUID"></label>
+            <label class="field">Cobertura<select id="bot-filter"><option value="all">Todas as fontes</option><option value="observed">Observados pelo Brain</option><option value="fresh">Telemetria recente</option><option value="world">Somente no mapa salvo</option></select></label>
+            <label class="field">Ordenar por<select id="bot-sort"><option value="recent">Observação recente</option><option value="name">Nome</option><option value="level">Maior nível</option><option value="xp">Maior XP registrado</option></select></label>
+          </div>
+          <div class="table-scroll" tabindex="0" role="region" aria-labelledby="roster-title">
+            <table class="data-table">
+              <thead><tr><th scope="col">Bot</th><th scope="col">Estado</th><th scope="col">Nível</th><th scope="col">XP</th><th scope="col">Última observação</th></tr></thead>
+              <tbody id="full-bots"></tbody>
+            </table>
+          </div>
+          <div class="pagination"><button type="button" id="bots-prev">Anterior</button><span id="bots-page" class="meta"></span><button type="button" id="bots-next">Próxima</button></div>
+        </section>
+      </section>
+
+      <section class="view" id="view-brain" aria-label="Analytics do Brain" hidden>
+        <div class="metric-strip">
+          <article class="metric"><span class="metric-label">Chamadas</span><strong class="metric-value" id="brain-attempts">—</strong><small class="metric-note">Decisions, Responses e outros</small></article>
+          <article class="metric"><span class="metric-label">Liquidadas</span><strong class="metric-value" id="brain-settled">—</strong><small class="metric-note">Com resultado contábil</small></article>
+          <article class="metric"><span class="metric-label">Falhas registradas</span><strong class="metric-value" id="brain-errors">—</strong><small class="metric-note" id="brain-errors-note"></small></article>
+          <article class="metric"><span class="metric-label">Saldo do mês</span><strong class="metric-value" id="brain-budget">—</strong><small class="metric-note" id="brain-budget-note"></small></article>
+        </div>
+        <div class="split-grid">
+          <section class="panel chart-panel">
+            <div class="panel-heading"><h2>Chamadas por intervalo</h2><div class="legend" aria-hidden="true"><span class="legend-decisions">Decisions</span><span class="legend-responses">Responses</span></div></div>
+            <div class="chart-wrap"><svg id="brain-chart" viewBox="0 0 640 235" role="img" aria-label="Chamadas do Brain por intervalo"></svg></div>
+          </section>
+          <section class="panel detail-panel"><div class="panel-heading"><h2>Modelo e endpoints</h2></div><p id="brain-model" class="meta"></p><p id="brain-rollout" class="meta"></p><ul class="compact-list" id="brain-endpoints"></ul></section>
+          <section class="panel detail-panel"><div class="panel-heading"><h2>Ações observadas</h2></div><ul class="compact-list" id="brain-actions"></ul></section>
+          <section class="panel detail-panel"><div class="panel-heading"><h2>Resultados</h2></div><ul class="compact-list" id="brain-outcomes"></ul></section>
+        </div>
+        <section class="panel roster-panel">
+          <div class="panel-heading"><h2 id="episode-title">Últimos episódios</h2><span id="brain-retreats" class="meta"></span></div>
+          <div class="table-scroll" tabindex="0" role="region" aria-labelledby="episode-title">
+            <table class="data-table">
+              <thead><tr><th scope="col">Bot</th><th scope="col">Horário</th><th scope="col">Ação</th><th scope="col">Resultado</th><th scope="col">XP</th></tr></thead>
+              <tbody id="brain-episodes"></tbody>
+            </table>
+          </div>
+        </section>
+      </section>
+
+      <section class="view" id="view-learning" aria-label="Aprendizados dos bots" hidden>
+        <div class="learning-form">
+          <label class="field">Bot<select id="learning-bot"><option value="">Todos os bots</option></select></label>
+        </div>
+        <p id="learning-feedback" class="notice" role="status" hidden></p>
+        <div class="metric-strip">
+          <article class="metric"><span class="metric-label">Bots com histórico</span><strong class="metric-value" id="learning-bots">—</strong></article>
+          <article class="metric"><span class="metric-label">Contextos registrados</span><strong class="metric-value" id="learning-contexts">—</strong></article>
+          <article class="metric"><span class="metric-label">Atualizações da política</span><strong class="metric-value" id="learning-samples">—</strong><small class="metric-note">Histórico acumulado</small></article>
+          <article class="metric"><span class="metric-label">Episódios pontuados</span><strong class="metric-value" id="learning-rewards">—</strong><small class="metric-note">Registros disponíveis no período</small></article>
+        </div>
+        <div class="learning-grid">
+          <section class="panel chart-panel">
+            <div class="panel-heading"><h2>Pontuação por período</h2><span class="meta">Média de 0 a 100</span></div>
+            <div class="chart-wrap" id="learning-chart-wrap"><svg id="learning-chart" viewBox="0 0 640 235" role="img" aria-label="Pontuação dos episódios"></svg></div>
+            <p class="meta" id="learning-chart-note"></p>
+          </section>
+          <section class="panel detail-panel learning-progression">
+            <div class="panel-heading"><h2>Como isso entra nas decisões</h2></div>
+            <p class="muted">O Brain guarda resultados por bot, ação e contexto. O servidor define quais ações estão disponíveis no momento.</p>
+            <dl>
+              <div><dt>Caças com peso aprendido</dt><dd id="learning-usable">—</dd></div>
+              <div><dt>Ações por contexto</dt><dd id="learning-actions">—</dd></div>
+            </dl>
+            <p class="meta">A partir de 3 resultados no mesmo contexto, a pontuação da caça pode influenciar sua escolha. Ela mede o resultado no jogo, incluindo progresso e sobrevivência.</p>
+            <p class="learning-highlight" id="learning-highlight" hidden></p>
+          </section>
+        </div>
+        <section class="panel learning-table">
+          <div class="panel-heading"><h2 id="learning-policy-title">O que os bots aprenderam</h2><span id="learning-policy-note" class="meta"></span></div>
+          <div class="table-scroll" tabindex="0" role="region" aria-labelledby="learning-policy-title">
+            <table class="data-table">
+              <thead><tr><th scope="col">Ação</th><th scope="col">Bot</th><th scope="col">Contexto</th><th scope="col">Amostras</th><th scope="col">Pontuação</th><th scope="col">Última atualização</th></tr></thead>
+              <tbody id="learning-policy"></tbody>
+            </table>
+          </div>
+        </section>
+        <section class="panel">
+          <div class="panel-heading"><h2>Resultados que alimentaram a memória</h2><span class="meta" id="learning-episode-note">Por início do episódio</span></div>
+          <ul class="learning-cards" id="learning-episodes"></ul>
+        </section>
+      </section>
+
+      <section class="view" id="view-map" aria-label="Mapa e replay" hidden>
+        <div class="replay-grid" id="track-view">
+          <div class="replay-main">
+            <div class="filters">
+              <label class="field">Bot<select id="track-bot"><option value="">Carregando bots</option></select></label>
+              <label class="field">Andar<select id="track-floor"><option value="">Todos</option></select></label>
+              <label class="field">Fonte<select id="track-mode"><option value="live">Trajetória observada</option><option value="archive">Gravações disponíveis</option></select></label>
+              <label class="field" id="track-run-field" hidden>Gravação<select id="track-run"><option value="">Selecione uma gravação</option></select></label>
+            </div>
+            <section class="panel map-panel" aria-label="Mapa por coordenadas">
+              <svg class="map-stage" id="track-map" viewBox="0 0 780 420" role="img" aria-label="Trajetória no plano de coordenadas do jogo"></svg>
+              <div class="map-readout"><span id="track-position">Sem posições registradas.</span><span class="meta" id="track-source"></span></div>
+            </section>
+            <div class="transport" role="group" aria-label="Controles de reprodução">
+              <button class="primary-button" id="track-play" type="button" disabled>Reproduzir</button>
+              <button id="track-stop" type="button" disabled>Início</button>
+              <button id="track-prev" type="button" aria-label="Ponto anterior" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 6-6 6 6 6"/></svg></button>
+              <button id="track-next" type="button" aria-label="Próximo ponto" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></button>
+              <output id="track-time" class="mono" for="track-seek">00:00 / 00:00</output>
+              <input id="track-seek" type="range" min="0" max="1" value="0" aria-label="Posição na reprodução" disabled>
+              <label class="field speed">Velocidade<select id="track-speed"><option value="0.5">0,5×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option></select></label>
+            </div>
+            <p class="meta" id="track-feedback" role="status"></p>
+          </div>
+          <section class="panel timeline-panel">
+            <div class="panel-heading"><h2>Eventos</h2></div>
+            <ol class="timeline-list" id="track-events" tabindex="0" aria-label="Linha do tempo do bot"></ol>
+          </section>
+        </div>
+        <section class="panel library-panel">
+          <div class="panel-heading"><h2>Gravações</h2><a class="text-button" id="replay-viewer" href="/replay" hidden>Abrir comparador</a></div>
+          <ul class="compact-list" id="replay-library"></ul>
+        </section>
+      </section>
+
+      <section class="view" id="view-casts" aria-label="Casts disponíveis" hidden>
+        <section class="panel detail-panel">
+          <div class="panel-heading"><h2>Diretório de casts</h2><button class="primary-button" type="button" id="copy-cast">Copiar @cast</button></div>
+          <p class="muted">Abra o OTClient, entre com a conta <code>@cast</code> e selecione um personagem. A transmissão acontece no cliente do jogo.</p>
+          <div class="tool-row"><label class="field">Buscar cast<input id="cast-search" type="search" placeholder="Nome do personagem"></label><span class="meta" id="cast-count"></span></div>
+          <ul class="compact-list" id="cast-list"></ul>
+          <div class="pagination"><button id="cast-prev" type="button" disabled>Anterior</button><span id="cast-page" class="meta"></span><button id="cast-next" type="button" disabled>Próxima</button></div>
+          <p id="cast-feedback" role="status" class="meta"></p>
+        </section>
+      </section>
+
+      <footer class="app-footer"><span>Observatório Canary</span><span class="meta" id="last-update">Aguardando dados</span></footer>
+    </main>
+  </div>
+  <dialog class="lesson-dialog" id="lesson-dialog" aria-labelledby="lesson-title">
+    <header class="lesson-header">
+      <h1 id="lesson-title">Aprendizado</h1>
+      <form method="dialog"><button type="submit" autofocus>Fechar</button></form>
+    </header>
+    <p class="meta" id="lesson-feedback" role="status"></p>
+    <div id="lesson-content" hidden>
+      <p class="lesson-meta" id="lesson-meta"></p>
+      <ol class="lesson-diagram" aria-label="Como o aprendizado aconteceu">
+        <li><h2>Contexto</h2><p id="lesson-context"></p></li>
+        <li><h2>Resultado observado</h2><p id="lesson-result"></p></li>
+        <li><h2>Efeito na escolha</h2><p id="lesson-effect"></p></li>
+      </ol>
+      <div class="lesson-actions">
+        <button class="primary-button" type="button" id="lesson-scene-button" aria-controls="lesson-scene" aria-expanded="false">Ver cena animada</button>
+        <button type="button" id="lesson-image-button">Gerar ficha PNG</button>
+        <a class="text-button" id="lesson-download" download hidden>Baixar PNG</a>
+        <p class="meta" id="lesson-image-status" role="status"></p>
+      </div>
+      <figure class="lesson-scene" id="lesson-scene" hidden>
+        <div class="lesson-scene-frame"><img class="lesson-scene-art" id="lesson-scene-art" width="864" height="486" alt=""></div>
+        <figcaption>
+          <h2 class="lesson-scene-title" id="lesson-scene-title"></h2>
+          <p class="lesson-scene-evidence" id="lesson-scene-evidence"></p>
+          <div class="lesson-scene-controls">
+            <button type="button" id="lesson-scene-motion">Animar cena</button>
+            <a class="text-button" id="lesson-scene-download" download>Baixar imagem animada</a>
+          </div>
+        </figcaption>
+      </figure>
+      <figure class="lesson-preview" id="lesson-image-preview" hidden><img id="lesson-image" alt="Ficha visual do aprendizado com contexto, pontuação, evidências e efeito na escolha"></figure>
+      <section aria-labelledby="lesson-evidence-title">
+        <h2 id="lesson-evidence-title">Evidências deste aprendizado</h2>
+        <p class="meta" id="lesson-evidence-note"></p>
+        <ul class="lesson-evidence" id="lesson-evidence"></ul>
+      </section>
+    </div>
+  </dialog>
+</body>
+</html>

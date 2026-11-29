@@ -3,13 +3,96 @@
 import asyncio
 import json
 import secrets
+import sqlite3
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
+from .analytics import Analytics
+from .monitor_media import (
+    CastDirectoryUnavailable,
+    cast_directory,
+    validate_cast_endpoint,
+)
+from .provider import MODEL
 from .recording import ReplayReader
 from .replay import summary
 from .supervision import Supervisor
+
+_DASHBOARD = Path(__file__).parent / "dashboard"
+_ASSETS = {
+    "/": ("index.html", "text/html"),
+    "/app.js": ("app.js", "text/javascript"),
+    "/style.css": ("style.css", "text/css"),
+    "/replay": ("replay.html", "text/html"),
+    "/replay.js": ("replay.js", "text/javascript"),
+    "/replay.css": ("replay.css", "text/css"),
+    "/monitor": ("monitor.html", "text/html"),
+    "/monitor.js": ("monitor.js", "text/javascript"),
+    "/monitor-track.js": ("monitor-track.js", "text/javascript"),
+    "/monitor-lesson-image.js": ("monitor-lesson-image.js", "text/javascript"),
+    "/monitor.css": ("monitor.css", "text/css"),
+    "/monitor-grizzle.png": ("monitor-grizzle.png", "image/png"),
+    **{
+        f"/monitor-scene-{scene}.webp": (f"monitor-scene-{scene}.webp", "image/webp")
+        for scene in (
+            "farmine",
+            "hunt",
+            "supplies",
+            "farmine-still",
+            "hunt-still",
+            "supplies-still",
+        )
+    },
+}
+
+
+def query_value(query: dict[str, list[str]], name: str, default: str = "") -> str:
+    values = query.get(name, [default])
+    if len(values) != 1 or len(values[0]) > 128:
+        raise ValueError("invalid query value")
+    return values[0]
+
+
+def monitor_details(
+    worker: Mapping[str, Any], game: Mapping[str, Any] | None = None
+) -> dict[str, Any]:
+    """Project only the operating mode, model identity and rollout settings."""
+    public: dict[str, Any] = {}
+    mode, provider = worker.get("mode"), worker.get("provider")
+    if mode in ("active", "shadow"):
+        public["mode"] = mode
+    if provider in ("openai", "litellm", "native", "fake"):
+        public["provider"] = provider
+    if provider == "openai":
+        public.update(
+            model=MODEL,
+            upstream_provider="openai",
+            decision_api="decisions",
+        )
+    gateway = worker.get("gateway")
+    if provider == "litellm" and isinstance(gateway, dict):
+        for target, field in (
+            ("model", "effective_model"),
+            ("upstream_provider", "provider"),
+            ("decision_api", "decision_api"),
+        ):
+            value = gateway.get(field)
+            if isinstance(value, str) and 0 < len(value) <= 96 and value.isprintable():
+                public[target] = value
+    for field in ("max_awake_bots", "awake_model_interval_seconds"):
+        if (value := worker.get(field)) is not None and type(value) is int:
+            public[field] = value
+    if type(value := worker.get("awake_autonomy")) is bool:
+        public["awake_autonomy"] = value
+    if (
+        game is not None
+        and type(percent := game.get("awake_autonomy_percent")) is int
+        and 0 <= percent <= 100
+    ):
+        public["awake_autonomy_percent"] = percent
+    return public
 
 
 class OperatorServer:
@@ -18,6 +101,11 @@ class OperatorServer:
         supervisor: Supervisor | None,
         port: int,
         replay: ReplayReader | None = None,
+        *,
+        monitor: Analytics | None = None,
+        cast_endpoint: str | None = None,
+        monitor_configuration: dict[str, Any] | None = None,
+        supervision_url: str | None = None,
     ) -> None:
         self.supervisor, self.port = supervisor, port
         self.token = secrets.token_urlsafe(32)
@@ -25,17 +113,40 @@ class OperatorServer:
         self.busy: set[int] = set()
         self.connections = 0
         self.replay = replay
+        self.monitor = monitor
+        self.monitor_configuration = monitor_configuration or {}
+        self.cast_endpoint = (
+            validate_cast_endpoint(cast_endpoint) if cast_endpoint else None
+        )
+        self.supervision_url = supervision_url or ("/" if supervisor else None)
+        self.sampler: asyncio.Task[None] | None = None
 
     async def start(self, host: str = "127.0.0.1") -> None:
         self.server = await asyncio.start_server(
             self.handle, host, self.port, limit=8192
         )
         self.port = int(self.server.sockets[0].getsockname()[1])
+        if self.monitor is not None:
+            self.sampler = asyncio.create_task(self.sample_monitor(self.monitor))
 
     async def close(self) -> None:
+        if self.sampler is not None:
+            self.sampler.cancel()
+            await asyncio.gather(self.sampler, return_exceptions=True)
+            self.sampler = None
         if self.server:
             self.server.close()
             await self.server.wait_closed()
+
+    @staticmethod
+    async def sample_monitor(monitor: Analytics) -> None:
+        while True:
+            try:
+                await asyncio.to_thread(monitor.sample)
+            except (OSError, sqlite3.Error):
+                # A temporary failure reading a source must not stop later samples.
+                pass
+            await asyncio.sleep(5)
 
     async def handle(
         self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter
@@ -95,11 +206,27 @@ class OperatorServer:
             raise ValueError("chunked requests not supported")
         if method == "GET":
             parsed = urlsplit(path)
-            if path == "/favicon.ico":
+            route = parsed.path
+            if route == "/favicon.ico":
                 await self.respond(writer, 204, b"", "image/x-icon")
-            elif parsed.path.startswith("/api/replay"):
-                await self.replay_request(writer, parsed.path, parse_qs(parsed.query))
-            elif path == "/api/state" and self.supervisor is not None:
+            elif route.startswith("/api/replay"):
+                await self.replay_request(
+                    writer, route, parse_qs(parsed.query, max_num_fields=12)
+                )
+            elif route in {
+                "/api/monitor",
+                "/api/monitor/casts",
+                "/api/monitor/track",
+                "/api/monitor/learning",
+                "/api/monitor/learning/lesson",
+                "/api/monitor/live",
+            }:
+                await self.monitor_request(
+                    writer,
+                    route,
+                    parse_qs(parsed.query, keep_blank_values=True, max_num_fields=12),
+                )
+            elif route == "/api/state" and self.supervisor is not None:
                 await self.respond(
                     writer,
                     200,
@@ -109,33 +236,15 @@ class OperatorServer:
                         "chat_busy": sorted(self.busy),
                     },
                 )
-            elif path in {
-                "/",
-                "/app.js",
-                "/style.css",
-                "/replay",
-                "/replay.js",
-                "/replay.css",
-            }:
-                if path == "/" and self.supervisor is None:
-                    path = "/replay"
-                filename = (
-                    "index.html"
-                    if path == "/"
-                    else "replay.html"
-                    if path == "/replay"
-                    else path[1:]
+            elif route in _ASSETS and (
+                self.monitor is not None or not route.startswith("/monitor")
+            ):
+                if route == "/" and self.supervisor is None:
+                    route = "/monitor" if self.monitor is not None else "/replay"
+                filename, content_type = _ASSETS[route]
+                await self.respond(
+                    writer, 200, (_DASHBOARD / filename).read_bytes(), content_type
                 )
-                body = (Path(__file__).parent / "dashboard" / filename).read_bytes()
-                content_type = {
-                    "/": "text/html",
-                    "/app.js": "text/javascript",
-                    "/style.css": "text/css",
-                    "/replay": "text/html",
-                    "/replay.js": "text/javascript",
-                    "/replay.css": "text/css",
-                }[path]
-                await self.respond(writer, 200, body, content_type)
             else:
                 await self.respond(writer, 404, {"error": "Página não encontrada."})
             return
@@ -188,6 +297,87 @@ class OperatorServer:
         except ValueError as error:
             await self.respond(writer, 409, {"error": str(error)})
 
+    async def monitor_request(
+        self, writer: asyncio.StreamWriter, path: str, query: dict[str, list[str]]
+    ) -> None:
+        monitor = self.monitor
+        if monitor is None:
+            await self.respond(writer, 404, {"error": "Monitor indisponível."})
+            return
+        if path == "/api/monitor/live":
+            health = await asyncio.to_thread(monitor.live_status)
+            await self.respond(writer, 200, {"data": health})
+            return
+        if path == "/api/monitor/learning/lesson":
+            bot = query_value(query, "bot")
+            if not bot.isascii() or not bot.isdecimal():
+                raise ValueError("invalid learning bot")
+            report = await asyncio.to_thread(
+                monitor.lesson,
+                int(bot),
+                query_value(query, "context"),
+                query_value(query, "action"),
+            )
+            if report is None:
+                await self.respond(writer, 404, {"error": "Aprendizado indisponível."})
+                return
+            await self.respond(writer, 200, {"data": report})
+            return
+        if path == "/api/monitor/casts":
+            if self.cast_endpoint is None:
+                await self.respond(
+                    writer, 404, {"error": "Catálogo de cast não configurado."}
+                )
+                return
+            try:
+                directory = await asyncio.to_thread(cast_directory, self.cast_endpoint)
+            except CastDirectoryUnavailable:
+                await self.respond(
+                    writer, 503, {"error": "Catálogo de cast indisponível."}
+                )
+                return
+            await self.respond(writer, 200, {"data": directory})
+            return
+        if path == "/api/monitor/track":
+            bot = query_value(query, "bot")
+            samples: tuple[dict[str, Any], ...] = ()
+            source, _, identifier = bot.partition(":")
+            if (
+                source == "brain"
+                and identifier.isdecimal()
+                and self.supervisor is not None
+            ):
+                samples = tuple(self.supervisor.samples.get(int(identifier), ()))
+            track = await asyncio.to_thread(monitor.trajectory, bot, samples)
+            await self.respond(writer, 200, {"data": track})
+            return
+        window = int(query_value(query, "window", "3600"))
+        if path == "/api/monitor/learning":
+            bot = query_value(query, "bot")
+            if "bot" in query and (not bot.isascii() or not bot.isdecimal()):
+                raise ValueError("invalid learning bot")
+            report = await asyncio.to_thread(
+                monitor.learning, window, int(bot) if bot else None
+            )
+            await self.respond(writer, 200, {"data": report})
+            return
+        overview = await asyncio.to_thread(monitor.overview, window)
+        await self.respond(
+            writer,
+            200,
+            {
+                "data": {
+                    **overview,
+                    "configuration": self.monitor_configuration,
+                    "links": {"supervision": self.supervision_url},
+                    "sources": {
+                        "casts": self.cast_endpoint is not None,
+                        "replays": self.replay is not None,
+                    },
+                }
+            },
+        )
+
     async def replay_request(
         self, writer: asyncio.StreamWriter, path: str, query: dict[str, list[str]]
     ) -> None:
@@ -196,10 +386,7 @@ class OperatorServer:
             return
 
         def value(name: str, default: str = "") -> str:
-            values = query.get(name, [default])
-            if len(values) != 1 or len(values[0]) > 128:
-                raise ValueError("invalid replay query")
-            return values[0]
+            return query_value(query, name, default)
 
         reader = self.replay
         try:
@@ -251,12 +438,14 @@ class OperatorServer:
             if isinstance(body, bytes)
             else json.dumps(body, ensure_ascii=False).encode()
         )
+        if content_type.startswith("text/") or content_type == "application/json":
+            content_type += "; charset=utf-8"
         headers = (
-            f"HTTP/1.1 {status} Response\r\nContent-Type: {content_type}; charset=utf-8\r\n"
+            f"HTTP/1.1 {status} Response\r\nContent-Type: {content_type}\r\n"
             f"Content-Length: {len(payload)}\r\nConnection: close\r\nCache-Control: no-store\r\n"
             "X-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\n"
             "Referrer-Policy: no-referrer\r\n"
-            "Content-Security-Policy: default-src 'self'; style-src 'self'; script-src 'self'; "
+            "Content-Security-Policy: default-src 'self'; img-src 'self' blob:; style-src 'self'; script-src 'self'; "
             "connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'\r\n\r\n"
         )
         writer.write(headers.encode() + payload)

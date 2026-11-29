@@ -3226,7 +3226,7 @@ std::string BotEngine::activityTableStatusSuffix() const {
 }
 
 void BotEngine::doActivityReroll(BotState& bot) {
-	if (brainOwns(bot.guid)) {
+	if (brainOwns(bot.guid) && (!brain_->usesNativeFallback(bot.guid) || !brain_->sessions.at(bot.guid).actionId.empty())) {
 		return;
 	}
 	// BOT_PARTY_INVITE_RENDEZVOUS trap #3 — a bot that is assembling for a party must never
@@ -5121,9 +5121,10 @@ void BotEngine::processBot(BotState& bot) {
 		tryOpportunisticMount(bot, player);
 	}
 
-	// One opt-in explorer executes bounded brain goals without a Party. Native
+	// Opt-in explorers execute bounded brain goals without a Party. Native
 	// combat/flee/death handling and the fixed-cadence healing loop stay in charge.
-	if (brainOwns(bot.guid) && brain_->autonomous == bot.guid && !player->getParty()
+	if (brainOwns(bot.guid) && brain_->isAutonomous(bot.guid) && !player->getParty()
+	    && (!brain_->usesNativeFallback(bot.guid) || !brain_->sessions.at(bot.guid).actionId.empty())
 	    && bot.state != BotAIState::COMBAT && bot.state != BotAIState::FLEEING
 	    && bot.state != BotAIState::PK_ATTACK) {
 		auto &session = brain_->sessions[bot.guid];

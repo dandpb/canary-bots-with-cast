@@ -1,0 +1,103 @@
+name: canary-bots-wsl
+
+services:
+  monitor:
+    image: canary-bots-wsl-monitor:local
+    build:
+      context: ../..
+      dockerfile: deployment/wsl/Monitor.Dockerfile
+      args:
+        BRAIN_BASE: ${CANARY_MONITOR_BRAIN_IMAGE:-canary-bots-wsl-brain:local}
+    command:
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8092"
+      - --state
+      - /var/lib/canary-monitor/snapshot/state.sqlite3
+      - --snapshot-max-age
+      - "30"
+      - --history
+      - /var/lib/canary-monitor/history/paths.sqlite3
+      - --hunt-catalog
+      - /var/lib/canary-authored/hunt_scripts.csv
+      - --replay
+      - /var/lib/canary-brain/replay-prod-20261108.sqlite3
+      - --worker-config
+      - /var/log/canary-monitor/worker-public.json
+      - --game-config
+      - /var/log/canary-monitor/server-public.json
+      - --game-logs
+      - /var/log/canary-monitor/population.log
+      - --game-status-host
+      - game
+      - --world-map-url
+      - http://web/index.php/worldmap?data=1
+      - --cast-endpoint
+      - http://web/login.php
+      - --supervision-url
+      - http://127.0.0.1:8091/
+    ports:
+      - 127.0.0.1:8092:8092
+    volumes:
+      - brain-state:/var/lib/canary-brain:ro
+      - monitor-snapshots:/var/lib/canary-monitor/snapshot:ro
+      - monitor-history:/var/lib/canary-monitor/history
+      - authored-data:/var/lib/canary-authored:ro
+      - /home/daniel/canary-bots-wsl/deployment/wsl/runtime/monitor:/var/log/canary-monitor:ro
+    depends_on:
+      monitor-snapshot:
+        condition: service_healthy
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 512m
+    cpus: 1
+    restart: unless-stopped
+    healthcheck:
+      test: [CMD, python, -c, "from urllib.request import urlopen; urlopen('http://127.0.0.1:8092/api/monitor?window=3600', timeout=6).close()"]
+      interval: 30s
+      timeout: 8s
+      start_period: 20s
+
+  monitor-snapshot:
+    image: canary-bots-wsl-monitor:local
+    entrypoint: [python, -m, canary_brain.monitor_snapshot]
+    command:
+      - /var/lib/canary-brain/state.sqlite3
+      - /var/lib/canary-monitor/snapshot/state.sqlite3
+    volumes:
+      # SQLite mode=ro still needs access to manage the writer's WAL index.
+      - brain-state:/var/lib/canary-brain
+      - monitor-snapshots:/var/lib/canary-monitor/snapshot
+    network_mode: none
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 192m
+    cpus: 0.5
+    restart: unless-stopped
+    healthcheck:
+      test: [CMD, python, -c, "from pathlib import Path; import time; assert time.time()-Path('/var/lib/canary-monitor/snapshot/state.sqlite3').stat().st_mtime < 30"]
+      interval: 10s
+      timeout: 5s
+      start_period: 20s
+
+networks:
+  default:
+    external: true
+    name: canary-bots-wsl_default
+
+volumes:
+  brain-state:
+    external: true
+    name: canary-bots-wsl_brain-state
+  monitor-snapshots:
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+      o: size=160m,mode=0700
+  monitor-history:
+  authored-data:
+    external: true
+    name: canary-bots-wsl_authored-data
