@@ -27,6 +27,25 @@ def test_canary_logger_uses_year_day_month(stamp, expected):
     assert DIGEST.app_time(f"[{stamp}.123] [info] message") == expected
 
 
+@pytest.mark.parametrize(
+    ("docker_stamp", "app_stamp", "expected"),
+    [
+        (
+            "2026-11-29T19:39:20.000Z",
+            "2026-11-29 19:39:18",
+            datetime(2026, 11, 29, 19, 39, 18),
+        ),
+        ("2026-12-01T00:00:03.000Z", "2026-12-01 00:00:00", datetime(2026, 12, 1)),
+        ("2026-12-01T00:00:03.000Z", "2026-01-12 00:00:00", datetime(2026, 12, 1)),
+    ],
+)
+def test_docker_timestamp_disambiguates_game_log_formats(
+    docker_stamp, app_stamp, expected
+):
+    line = f"{docker_stamp} [{app_stamp}.123] [info] message"
+    assert DIGEST.log_time(line) == expected
+
+
 def test_invalid_application_month_is_rejected():
     assert DIGEST.app_time("[2026-01-13 00:00:00.000] [info] invalid") is None
 

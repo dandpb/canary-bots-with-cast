@@ -44,8 +44,7 @@ DEFAULT_HISTORY = (
 )
 MIN_PLAYERS_ONLINE = 10
 
-# Canary's logger uses year-day-month, not ISO year-month-day. Parse that
-# contract before windowing; swapping these fields creates a false clock skew.
+# Canary 15.25 uses year-month-day; older images logged year-day-month.
 APP_TIME_PATTERN = re.compile(r"\[(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}:\d{2})")
 DOCKER_TIME_PATTERN = re.compile(r"^(\d{4}-\d{2}-\d{2}T[0-9:.]+Z)\s")
 
@@ -348,34 +347,44 @@ def parse_duration(text):
     return amount * {"s": 1, "m": 60, "h": 3600, "d": 86400}[unit]
 
 
-def app_time(line):
-    """Parse the application timestamp a game/brain log line carries."""
+def app_time(line, reference=None):
+    """Parse a Canary timestamp using Docker UTC to resolve the date format."""
     match = APP_TIME_PATTERN.search(line)
     if not match:
         return None
-    try:
-        return datetime.strptime(
-            f"{match.group(1)} {match.group(2)}", "%Y-%d-%m %H:%M:%S"
-        )
-    except ValueError:
+
+    value = f"{match.group(1)} {match.group(2)}"
+    formats = ["%Y-%d-%m %H:%M:%S"]
+    if reference is not None:
+        formats.append("%Y-%m-%d %H:%M:%S")
+
+    candidates = []
+    for date_format in formats:
+        try:
+            candidates.append(datetime.strptime(value, date_format))
+        except ValueError:
+            continue
+
+    if not candidates:
         return None
+    if reference is None:
+        return candidates[0]
+    return min(candidates, key=lambda stamp: abs(stamp - reference))
 
 
 def log_time(line):
-    stamp = app_time(line)
-    if stamp is not None:
-        return stamp
+    docker_time = None
     match = DOCKER_TIME_PATTERN.match(line)
     if match:
         try:
-            return (
+            docker_time = (
                 datetime.fromisoformat(match.group(1))
                 .astimezone(UTC)
                 .replace(tzinfo=None)
             )
         except ValueError:
             pass
-    return None
+    return app_time(line, docker_time) or docker_time
 
 
 def log_error(line):
@@ -391,8 +400,8 @@ def scan_logs(containers, service, window_seconds):
     """Cluster recent error lines into signatures and read save health.
 
     The window is applied to the application's own timestamps. `docker logs
-    --since` is deliberately not used: this collector retains its explicit
-    application-log window and understands Canary's year-day-month format.
+    --timestamps --tail` provides a bounded log and the UTC reference for
+    interpreting both Canary date formats.
     """
     info = containers.get(service)
     if not info:
