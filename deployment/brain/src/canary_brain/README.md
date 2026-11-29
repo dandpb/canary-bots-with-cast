@@ -22,7 +22,9 @@ Implements the external autonomous-companion and party-pilot worker (`canary_bra
 - `[replay_cli.py:configure]`, `[replay_cli.py:execute]`, `[replay_cli.py:serve]`, `[replay_cli.py:decision_fixtures]` — Replay & visual-replay CLI commands (`visual-pack`, `visual-stage`, `visual-video`, archive/report/serve).
 - `[visual_replay.py:pack_visual]`, `[visual_replay.py:stage_visual_client]`, `[visual_replay.py:export_visual_video]`, `[visual_replay.py:capture_info]`, `[visual_replay.py:select_events]`, `[visual_capture.lua]` — Server-side visual packet tape packaging, OTClient visual playback staging, and FFmpeg video export.
 - `[testing.py:FakeProvider]` — Offline zero-cost deterministic provider fixture.
-- Subdirectory [`./dashboard/README.md`](./dashboard/README.md) — Static frontend assets for the operator console and replay viewer.
+- [`monitor_cli.py`](monitor_cli.py) starts the read-only `canary-monitor` HTTP process. [`monitor_snapshot.py`](monitor_snapshot.py) writes the consistent SQLite copy that it reads in WSL.
+- [`analytics.py`](analytics.py) combines native status, map, cast and Brain evidence. [`analytics_history.py`](analytics_history.py) owns bounded trajectory storage. [`monitor_learning.py`](monitor_learning.py) serves scored choices and retained episode evidence.
+- [Dashboard](dashboard/README.md) covers the operator console, replay viewer and Observatório assets.
 
 ## Invariants
 - Every billable model attempt reserves its conservative nanodollar upper bound in `Store` before dispatch and retains unknown-cost reservations across restarts (`[store.py:Store]`, `[provider.py:Provider]`).

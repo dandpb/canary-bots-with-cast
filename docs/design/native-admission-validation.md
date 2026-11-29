@@ -1,5 +1,7 @@
 # Local stage validation
 
+Historical test receipt for the pinned revisions below. Use [the current fixture guide](../../tests/fixture/README.md) to check the present tree.
+
 Base: `f72ddc0477931b8f797b493ec181309114f10d77`.
 Branch: `stage/72-native-admission` (isolated scratch clone).
 Design and test commit: `7db9977b` (expected RED without implementation).

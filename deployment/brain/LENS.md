@@ -1,6 +1,7 @@
 # Lens tracing
 
 Lens and ClickHouse are optional tracing services and are off by default in WSL. The game stores its data in MariaDB. Brain decisions continue through LiteLLM with tracing off. See the [WSL tracing guide](../wsl/README.md#telemetria-opcional-com-lens) to enable the services for a capture and stop them while retaining the ClickHouse data.
+
 Install the optional exporter with `pip install '.[tracing]'`. Set these variables in a private environment file loaded by the worker service:
 
 ```dotenv

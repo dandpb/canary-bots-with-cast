@@ -1,8 +1,8 @@
-# Deployed fixes tracked by the fork
+# Historical VPS follow-up
 
 The intelligent companion controller and autonomous explorer were merged into
 `dandpb/canary-bots-with-cast:main` in [PR #2](https://github.com/dandpb/canary-bots-with-cast/pull/2).
-This is a record of the original VPS follow-up. For the current install and startup behavior, use the [deployment guide](README.md#install-canary-with-bots-and-cast). The original adjustments were:
+This is a record of the original VPS follow-up. For the current install and startup behavior, use the [deployment guide](README.md#install-canary-with-bots-and-cast). The [WSL runbook](wsl/README.md) describes the current adaptive 100–1000 ms startup pacing and operations checks. The original adjustments were:
 
 - Startup loads bots serially in batches of 50, with a 35-second pause between
   batches and at most three attempts per failed load. Processing continues after
@@ -19,9 +19,9 @@ The startup change was separately submitted to the original repository as
 [upstream PR #3](https://github.com/1LineAtaTime/canary-bots-with-cast/pull/3).
 An upstream merge is independent of the fork's main branch.
 
-## Verification
+## Verification at the time
 
-Run the current standalone checks from the repository root with LuaJIT:
+The follow-up used these standalone checks from the repository root with LuaJIT:
 
 ```sh
 luajit tests/lua/bot_startup_test.lua

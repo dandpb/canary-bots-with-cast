@@ -115,7 +115,9 @@ after the corresponding schema checks complete. Values above 64 are preserved.
 Back up the database with the game stopped, and test upgrades on a copy first.
 Keep character seeds out of an upgrade. Follow the
 [upgrade guide](../../deployment/README.md#upgrade-an-existing-installation)
-for the compatibility SQL. The optional `91_upstream_1525_schema.sql` can
+for the upgrade sequence. Apply [`24_bot_state_persistence_saved_at.sql`](24_bot_state_persistence_saved_at.sql)
+before starting an engine that reads and writes `saved_at` on an older database.
+The optional `91_upstream_1525_schema.sql` can
 repair the schema offline and leaves both version keys untouched.
 
 ## Notes

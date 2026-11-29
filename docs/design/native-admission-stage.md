@@ -1,5 +1,7 @@
 # #72 supervised native admission and completion
 
+Historical integration record for the revisions below. For the current worker interface, see [the Brain package](../../deployment/brain/src/canary_brain/README.md).
+
 Integration base: `3431b4046602875b161216ddb7be464eb4842f1a` (includes #82 and
 #84). Draft #83 head `ba3e00a8c518f74171e0e98f66b9d275b3accc18` was rebased
 first as `dde8b9f3`; its recorder/runtime/replay diff against this main was empty.

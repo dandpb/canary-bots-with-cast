@@ -26,6 +26,12 @@ The global Git, commit, PR, C++ header, exception, and documentation policies ap
 - Never rely on cross-translation-unit static destruction order for caches, registries, or other global owners of gameplay objects. Prefer runtime-owned state; when global ownership is unavoidable, provide an explicit idempotent drain during controlled shutdown.
 - Stop and join every producer and consumer before draining global ownership, and release retained objects while all services their destructors may access are still alive. Validate shutdown with retained entries and lifetime instrumentation where practical.
 
+## Deployment and documentation
+
+- For 15.25 installation, migrations, or rollback, read the [deployment guide](deployment/README.md) and [database upgrade notes](database/bots/README.md#schema-and-migration-versions).
+- For WSL operation, read the [runbook](deployment/wsl/README.md). Use the [Observatório](deployment/wsl/README.md#observatório-canary) for read-only checks. Use the [Lens profile](deployment/wsl/README.md#telemetria-opcional-com-lens) only for a requested trace collection.
+- For Brain configuration, read the [worker guide](deployment/brain/README.md), including its awake autonomy and benchmark boundaries. For protocol selection, HTTP login, casts, or audio, read the [client guide](deployment/client/README.md).
+
 ## Canary build discipline
 
 - Before an authorized local build, read `docs/building/local-validation.md`; its maintained entry-point, environment, preset, cache, and MSVC Ninja workflow is mandatory.

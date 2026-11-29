@@ -2,9 +2,11 @@
 
 ## Overview
 
+This is the legacy protocol 1500 browser profile. Use the [desktop guide](../client/README.md) for the 15.25 stack.
+
 This directory versions the source changes and packaging toolchain used to deploy OTClient Redemption 4.2 beside MyAAC. It includes asynchronous WebAssembly login, main-thread fetch proxying, protocol-1500 assets, required isolation headers, and a fixed WSS world adapter. It ships no client binaries, game artwork, player profiles, or credentials.
 
-Prepare a compatible 4.2 Emscripten browser build with `otclient.js`, `.wasm`, `.data` and `.html`, its matching extracted runtime tree, a fresh `config.ini`, and verified protocol-1500 appearances/static/sprite and sound assets. Configure a fresh client `init.lua` using [the existing client instructions](../client/README.md). Keep service URLs pointed at your MyAAC site; the packager changes its `login.php` URLs to the browser endpoint. Desktop client configuration remains separate.
+Prepare a compatible 4.2 Emscripten browser build with `otclient.js`, `.wasm`, `.data` and `.html`, its matching extracted runtime tree, a fresh `config.ini`, and verified protocol-1500 appearances/static/sprite and sound assets. Start with the matching browser build’s `init.lua` and keep protocol 1500 in its defaults. Keep service URLs pointed at your MyAAC site; the packager changes its `login.php` URLs to the browser endpoint. Desktop client configuration remains separate.
 
 ```sh
 python3 deployment/browser/package_client.py \

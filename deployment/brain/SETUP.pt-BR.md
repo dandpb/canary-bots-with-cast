@@ -10,6 +10,8 @@ rotas → validar o replay offline → configurar o worker → qualificar a fixt
 executar uma campanha autorizada. Instalar o gateway não muda o provider de um
 worker existente. Reprodução e exportação offline não fazem chamadas de IA.
 
+Para acompanhar população, Brain, trajetórias e casts, use o [Observatório](../wsl/README.md#observatório-canary). Para comandar um bot, use a [supervisão](README.md#live-supervision-and-conversation). Use o [rodízio de bots acordados](README.md#autonomy-for-awake-bots) na operação regular e o [perfil opcional Lens](../wsl/README.md#telemetria-opcional-com-lens) durante uma coleta de traces.
+
 ## 1. Escolher a instalação e conferir os pré-requisitos
 
 Tenha Docker Desktop com integração WSL e Compose, Git e Python 3.11 ou superior.

@@ -6,6 +6,8 @@ Browser-side static frontend assets (`app.js`, `index.html`, `replay.js`, `repla
 
 ## Interface
 
+- [`monitor.html`](monitor.html), [`monitor.js`](monitor.js) and [`monitor.css`](monitor.css) render the read-only Observatório. `/api/monitor` supplies the overview, `/api/monitor/live` delivers freshness checks, and `/api/monitor/track` loads trajectories. `/api/monitor/casts` loads the cast directory.
+- [`monitor-track.js`](monitor-track.js) draws trajectories. [`monitor-lesson-image.js`](monitor-lesson-image.js) renders the PNG lesson export. The learning endpoint retrieves scores and retained episode evidence. Animated scenes use the bundled WebP assets.
 - `[app.js:refresh]` — Polls `GET /api/state` and invokes `render()` to synchronize live supervision UI state.
 - `[app.js:render]` / `[app.js:renderChat]` / `[app.js:renderNotes]` / `[app.js:renderEvents]` / `[app.js:renderChart]` — Updates live supervision DOM elements (`#conversation`, `#notes`, `#routes`, `#events`, `#xp-line`) from `state.bots[0]` and `state.token`.
 - `[app.js:command]` / `[app.js:action]` — Sends `POST /api/command` with `X-Operator-Token` header and operation payload (`pause`, `resume`, `recover`, `retreat`, `avoid`, `note`, `forget_note`, `allow_route`, `automatic`, `chat`).

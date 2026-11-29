@@ -4,7 +4,7 @@ Start with the [Portuguese initial setup guide](SETUP.pt-BR.md) for WSL, the Lit
 
 The planned M5 uses the [admission wrapper and offline evidence report](tools/M5_PILOT.md), with frozen source/input hashes and the existing canonical ledger. Integration of these tools does not approve a fixture or authorize a paid campaign.
 
-Implements [issue #1](https://github.com/dandpb/canary-bots-with-cast/issues/1) for one to three explicitly selected native bots. The feature is disabled when `data/bot/brain.json` is absent. Other bots retain their existing engine.
+Implements [issue #1](https://github.com/dandpb/canary-bots-with-cast/issues/1) for one to three explicitly selected native bots. A rotating pool can offer autonomous objectives to other awake bots. The feature is disabled when `data/bot/brain.json` is absent. Other bots retain their existing engine.
 
 The C++ engine owns gameplay and projects live observations. The default direct OpenAI configuration calls GPT-6 Luna: Decisions selects an offered action; Responses interprets Portuguese requests and proposes objectives. The optional `provider: "litellm"` configuration uses explicit gateway routes (`gateway` and optional split `responses_gateway`, with `decision_api: "decisions" | "responses"` and `reasoning: true | false`), supporting OpenAI, Gemini, and Gemini Decision 1 via the [gateway profiles](gateway/README.md). Neither path receives administrative commands or database credentials. Movement, attacks, cooldowns and emergency healing remain local.
 
@@ -31,7 +31,7 @@ game validator ← versioned intent     ← offered choice / strict function cal
 game outcome   → durable episode      → reward / contextual preferences
 ```
 
-- Protocol version 1; one to three pilots; 32 candidates, 12 visible monsters, eight messages per bot.
+- Protocol version 1, up to three fixed pilots, 32 candidates, 12 visible monsters, eight messages per bot.
 - Snapshots publish at most four times per second. Publication does not imply a model call.
 - At most one Decisions request per bot and one Responses request globally. Threat/action changes trigger decisions; unchanged states have a sixty-second interval. Useful ongoing objectives suppress ambient replacement.
 - Local bridge reads drain at most twelve datagrams per tick, each at most 32 KiB. The server never waits for the network, SQLite or a provider.
@@ -42,6 +42,16 @@ game outcome   → durable episode      → reward / contextual preferences
 - Learning is a contextual bandit, **not model-weight training**. Context includes level band, vocation, party size, floor and region. Counts, recency-weighted rewards, recent choices and checkpoints persist. Exploration defaults to 15%, configurable from 5% to 50%, over eligible hunts only. Three identical consecutive choices are the limit when alternatives exist. Explicit leader orders bypass exploration.
 - Policy updates use only validated terminal outcomes. Target choices, idle holds, cancellations, provider outages and hibernation cannot earn hunt rewards. Factual episodes and fallible model reflections are labelled separately.
 - `learning: false` records evidence without letting learned preferences change selection for ordinary companions. Keep this setting until their pilot acceptance checks pass. The explicitly configured autonomous explorer has its own always-enabled learning policy.
+
+### Autonomy for awake bots
+
+Set `"awake_autonomy": true` and the same `"max_awake_bots"` in both the game and worker JSON files. The default pool has six slots, configurable from one to ten. The game gives living, awake solo bots a turn when they have no native hunt, travel, or party assembly in progress. They keep their normal hibernation rules and continue their native routine between accepted objectives. The fixed explorer and human-led companions continue to use their existing controls. A deployment with only the rotating pool can use `"bots": []` and omit `"autonomous_bot"`.
+
+Set `"awake_autonomy_percent"` in the game JSON to a whole number from 0 to 100. It selects a stable share of bot GUIDs before checking who is awake. Raising the value keeps the previous cohort eligible. The value defaults to 100 when omitted. A value of 0 stops rotating admissions. The slot limit still controls how many cohort members can run at once.
+
+Set `"autonomous_native_fallback": true` in the game JSON to keep the configured `"autonomous_bot"` awake in active mode, including while the worker is offline. The explorer uses the native routine whenever the Brain has no running objective. The Brain can select a new hunt or resupply when the explorer is free of native work.
+
+The worker uses server-offered hunts, resupply and emergency retreats. Only choices with multiple useful options may call the model. New ambient model decisions share a single interval across the pool, set by `"awake_model_interval_seconds"` in the worker JSON and defaulting to 15 seconds (accepted range 5–300). The local policy uses confirmed outcomes to choose among hunts when the model is limited or unavailable. The existing spending ledger also applies. The rotating pool is incompatible with benchmark recording or benchmark supervision. Set `"mode": "shadow"` in both files to observe proposals before allowing objectives to run.
 
 ### Storage decision
 
@@ -77,6 +87,16 @@ By default the worker has no TCP listener. The optional operator console binds
 to loopback; Docker deployments may bind inside the container with a
 loopback-only published port. No Internet inbound port is required. Existing
 client and cast ports are independent.
+
+## Observatório Canary
+
+The read-only monitor at **http://127.0.0.1:8092/monitor** combines the game population, the MyAAC roster and cast directory, the Brain ledger, and existing replay archives. It shows live Brain observations alongside saved map positions, with source labels. Brain charts use ledger requests and retained episodes, so changing the time window does not recover pruned episode records.
+
+The map player lets you scrub recorded coordinates, select a floor, and replay observations from the monitor or an archived run. WSL keeps up to 24 hours of World Map samples and 4 hours of Brain observations in a dedicated monitor database. In a standalone setup, `--history PATH` opts into that persistent history. When a trajectory has gaps or floor changes, the map breaks its line. For full recorded events and comparison, open the existing replay viewer. For live game video, choose a character from the cast directory in OTClient using `@cast`.
+
+The WSL monitor reads an atomic SQLite snapshot of the Brain state and mounts existing replay archives read-only. Its deployment and population feed are described in the [WSL monitor instructions](../wsl/README.md#observatório-canary).
+
+**Aprendizados** shows the policy's accumulated score and update count per bot, action and context. The time filter applies to the retained rewarded episodes and groups them by episode start. A hunt needs three observations in the same context before its score can influence an eligible choice. Pass `--hunt-catalog PATH` for the game CSV's action names.
 
 ## Live supervision and conversation
 

@@ -202,6 +202,13 @@ changes require a server restart.
 Bots load gradually. After `[BOT_BATCH] completed` reports the configured
 population, the cast endpoint lists the loaded bots, including hibernating ones.
 
+For the local WSL stack, use the [patched OTClient fork](https://github.com/dandpb/tibia-otclient),
+the [client setup and login guide](deployment/client/README.md), and the
+[WSL runbook](deployment/wsl/README.md). The
+[Observatório](deployment/wsl/README.md#observatório-canary) reads the active
+game and Brain state. [Lens traces](deployment/wsl/README.md#telemetria-opcional-com-lens)
+are optional.
+
 ## Bots at a glance
 
 Optional GPT-6 Luna party companions (Responses, Decisions, persistent contextual learning and a shared USD 50 monthly cap): see [deployment/brain](deployment/brain/README.md). Disabled by default; the initial pilot is limited to three native bots.

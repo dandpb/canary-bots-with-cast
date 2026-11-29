@@ -1,5 +1,7 @@
 # Prospective closed-fixture XP/level persistence contract
 
+Historical fixture design. Its source citations are pinned to C8. For the current final-save retry path, see [the game dispatcher](../../src/game/game.cpp), [SaveManager](../../src/game/scheduling/save_manager.cpp), and [verification fixtures](../../tests/fixture/README.md).
+
 Status: offline implementation for independent technical review; NOT qualification.
 Base worker/harness: 8730ff2bb4c8617c342144e69b27026fa8968c4f.
 Native source remains c8b3878d3e576ff8ef1561cbb2614cb77532a349, unchanged.

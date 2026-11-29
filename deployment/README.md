@@ -5,13 +5,13 @@ Intermediate blueprint grouping and organizing subdirectories under `deployment`
 
 ## Subdirectories & Boundaries
 - `brain`: [`./brain/README.md`](./brain/README.md) - Component package and sub-system contract for brain.
-- `browser`: [`./browser/README.md`](./browser/README.md) - Component package and sub-system contract for browser.
+- `browser`: [legacy protocol 1500 browser build](browser/README.md).
 - `client`: [`./client/README.md`](./client/README.md) - Client setup and patching instructions for `@cast` / `@livestream` compatibility.
 - `core-qa`: [`./core-qa/README.md`](./core-qa/README.md) - Component package and sub-system contract for core-qa.
 - `otclient_mods`: [`./otclient_mods/README.md`](./otclient_mods/README.md) - Component package and sub-system contract for otclient_mods.
 - `web`: [`./web/README.md`](./web/README.md) - Component package and sub-system contract for web.
 - `windows`: [`./windows/README.md`](./windows/README.md) - Read-only Windows host status check (`canary-status.py`) for the `canary-bots-wsl` Compose stack.
-- `wsl`: [`./wsl/README.md`](./wsl/README.md) - Component package and sub-system contract for wsl.
+- `wsl`: [15.25 operations](wsl/README.md), [Observatório](wsl/README.md#observatório-canary), and [optional Lens traces](wsl/README.md#telemetria-opcional-com-lens).
 
 ## Install Canary with bots and cast
 
@@ -51,8 +51,10 @@ Ubuntu 24.04 x64 host and a local game.
 Stop the game and take a backup. Verify the upgrade on a restored copy first.
 For a 15.00 install, refresh the bot table definitions with
 `00_bot_schema.sql` and apply `16_runtime_compatibility.sql` before starting
-the new binary. Apply any pending idempotent updates from the
-[database guide](../database/bots/README.md). Preserve existing account,
+the new binary. Apply
+[the `saved_at` compatibility migration](../database/bots/24_bot_state_persistence_saved_at.sql)
+if the older database lacks that column. Follow the
+[database guide](../database/bots/README.md) for the remaining idempotent updates. Preserve existing account,
 character, house and market data by keeping the fresh seed archive out of the
 upgrade.
 

@@ -19,6 +19,7 @@ porta no host. Jogo e site publicam somente em `127.0.0.1`.
 - `[game-entrypoint.py:main]` / `[game-entrypoint.py:render]` / `[game-entrypoint.py:port]` — Entrypoint do container `game` que renderiza `config.lua` com overrides de ambiente (`MARIADB_PASSWORD`, `GAME_PUBLIC_IP`, `GAME_LOGIN_PORT`, `GAME_PROTOCOL_PORT`, `GAME_STATUS_PORT`, `GAME_DISABLE_MAP_DOWNLOAD`, `GAME_DISABLE_GLOBAL_SAVE_SHUTDOWN`, `BOT_POPULATION_REFERENCE_BOTS`, `BOT_PLAYERS_ONLINE`), instala `/etc/canary-brain/server.json` em `data/bot/brain.json` e executa `/canary/canary`.
 - `[verify-build-source.py:main]` / `[verify-build-source.py:verify]` — CLI (`--source`, `--revision`) que valida checkout Git standalone, limpo, sem `alternates` ou submódulos, conferindo o SHA-1 de cada blob rastreado.
 - `[validate-native-unit-evidence.py:validate]` / `[validate-native-unit-evidence.py:main]` / `[native-release-unit.bake.hcl]` — Validador e definição Docker Buildx Bake para evidências de testes unitários nativos em release.
+- [Observatório e censo](#observatório-canary) — `monitor.compose.yaml`, `monitor-population.py` e o serviço systemd publicam o painel, a cópia de leitura do Brain e o censo.
 - `[monitor-bot.py:main]` / `[monitor-bot.py:sample]` / `[monitor-bot.py:assess]` / `[monitor-bot.py:command]` — CLI (`--seconds`, `--interval`, `--history`, `--require-floor`, `--require-xp-increase`, `--require-level-increase`) que amostra o progresso do piloto 65001 (`Grizzle Alyronia`) via `bot_commands` e SQLite do worker.
 - `[ops-digest.py:main]` / `[ops-digest.py:build_digest]` / `[ops-digest.py:completed_save_health]` / `[ops-digest.py:evaluate]` / `[ops-digest.py:render]` — CLI (`--json`, `--out`, `--window`, `--history`, `--status-port`) que agrega saúde de containers, protocolo nativo (`7173`), estado de Grizzle, saúde de saves concluídos e logs em um veredito (`GREEN`, `AMBER`, `RED`).
 - `[smoke.py:base]` — Smoke test de conectividade HTTP (`http://127.0.0.1:8080/`, `/index.php/worldmap`, `/login.php` com `@cast`) e portas TCP `7171`/`7172`/`7173`.
@@ -31,7 +32,7 @@ porta no host. Jogo e site publicam somente em `127.0.0.1`.
 - `[game-entrypoint.py:render]` — `MARIADB_PASSWORD` deve estar definido; `GAME_LOGIN_PORT`, `GAME_PROTOCOL_PORT` e `GAME_STATUS_PORT` devem ser 3 portas distintas em `1..65535`; `GAME_DISABLE_GLOBAL_SAVE_SHUTDOWN` deve ser `''` ou `'1'`.
 - `[setup-gateway.py:prepare]` cria os arquivos que gerencia de forma exclusiva, com modo `0600` e `umask 0077`. `add_coordination` mantém `cache=False` e `cache_responses=False`.
 - `[verify-build-source.py:verify]` — `SOURCE_REVISION` deve ter 40 caracteres hexadecimais minúsculos idênticos ao `HEAD`, sem worktrees linkadas, `objects/info/alternates` ou alterações na árvore.
-- `[ops-digest.py:evaluate]` — Marca `RED` para serviço parado ou `unhealthy`, falta de resposta do protocolo de status, população online vazia ou observação do Grizzle com mais de 60 segundos. Serviço em inicialização, reinícios e falhas de endpoints HTTP são classificados como `AMBER`.
+- `[ops-digest.py:evaluate]` — Marca `RED` para falha de serviço essencial, ausência do protocolo de status, observação do Grizzle vencida ou perda de progresso. Falhas de endpoints HTTP e reinícios dentro da janela de observação podem gerar `AMBER`. O Lens e o ClickHouse são considerados inativos quando ambos estão parados, e falhas parciais na pilha ativa geram aviso.
 
 ## Side Effects
 
@@ -59,19 +60,21 @@ python3 smoke.py
 Site: `http://127.0.0.1:8080/`. Serviço HTTP de login:
 `http://127.0.0.1:8080/login.php`. Porta do jogo: `7172`; login binário: `7171`;
 status: `7173`. A conta administrativa inicial deve ser configurada com credenciais locais seguras.
-O cast usa a conta `@cast`, sem senha, após os bots carregarem. O cliente não
+Use `@cast` ou `@livestream` com senha vazia após os bots carregarem. Consulte o [guia do cliente](../client/README.md#watch-a-cast) para as permissões e os casts de humanos. O cliente não
 faz parte desta implantação; use OTClient Redemption com os assets compatíveis.
-Para a `main`, use OTClient Redemption 4.2 no protocolo `1525`. Consulte o
-[guia do cliente](../client/README.md) para os assets.
+Confira o protocolo anunciado pelo status nativo em `7173`. Para a `main`,
+selecione `1525` no OTClient. O [guia do cliente](../client/README.md) descreve
+os assets e os endpoints.
 
 O banco de referência foi importado com o schema e os sete seeds de `database/bots/` na ordem
 documentada, mais `runtime-schema.sql`: persistência/telemetria ausentes da
 migração distribuída e campos de charms com a mesma capacidade `uint32_t` do
 código nativo. O `setup.py` grava `BOT_PLAYERS_ONLINE=997` em um `.env` novo.
-Sem essa variável, `compose.yaml` usa 500. Defina
-`BOT_PLAYERS_ONLINE=997` no `.env` local (e recrie o serviço `game`) para
-garantir a inclusão dos três pilotos de IA sem que a seleção estratificada de
-500 exclua o piloto 65003.
+O padrão do Compose sem a variável é 500. Preserve a população desejada em
+uma atualização. Use `BOT_POPULATION_REFERENCE_BOTS` para incluir os pilotos
+por GUID em uma população menor. Consulte a
+[seleção da população](../BOT_POPULATION.md) para os requisitos e a ordem
+de seleção.
 Na `main`, a inicialização carrega um bot por vez e cede ao dispatcher após cada
 carga com atraso adaptativo de `100 ms` até `1000 ms` (sem a antiga pausa fixa
 de 35 segundos), publicando progresso `[BOT_BATCH]` e visibilidade online a cada
@@ -123,7 +126,11 @@ antes de implantar. Preserve os arquivos privados e os volumes do runtime.
 `libbot_engine.so` usem a mesma linha de base ARMv8-A portável em vez da
 microarquitetura do host de build. Use o mesmo verificador de fonte,
 `SOURCE_REVISION` e alvo `game`. Para WSL/x86-64, use `Dockerfile.release`.
-Há dois modos de execução:
+
+O baseline fixado em `Dockerfile.release.arm64` diverge do manifesto atual
+`vcpkg.json`. Alinhe a receita e valide a imagem ARM64 antes de implantá-la.
+Os comandos abaixo são o roteiro de validação desse perfil. Há dois modos
+de execução:
 
 **Modo 1 — host AArch64 nativo.** Sem emulação; os triplets são coerentes
 por construção. Build direto no clone limpo, como no perfil x86-64:
@@ -210,7 +217,7 @@ O serviço de usuário `canary-monitor-population` publica o censo de bots acord
 
 **Verificar ao vivo** consulta a última amostra de cada fonte. O painel verifica as fontes a cada 12 segundos enquanto está visível. Em **Aprendizados**, cada ação abre um diagrama com o contexto, a pontuação e os episódios ainda disponíveis. **Ver cena animada** apresenta uma ilustração com os dados do episódio usado como referência. A cena pode ser parada e baixada em WebP animado. A ficha de dados pode ser exportada em PNG no navegador.
 
-O arquivo de replay configurado é o arquivo histórico existente no volume do Brain. Em outro ambiente, ajuste o argumento `--replay` para o arquivo local disponível. O painel lê gravações existentes e amostra coordenadas sem iniciar uma captura do jogo.
+O Compose de referência monta `/home/daniel/canary-bots-wsl/deployment/wsl/runtime/monitor`, usa os volumes existentes da implantação e aponta para `replay-prod-20261108.sqlite3`. Em outra instalação, alinhe o bind ao diretório preparado por `--directory` e ao serviço de usuário. Ajuste os nomes dos volumes e o argumento `--replay` ao arquivo disponível. O painel lê gravações existentes e amostra coordenadas sem iniciar uma captura do jogo.
 
 ## Telemetria opcional com Lens
 
