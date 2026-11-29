@@ -16,7 +16,7 @@
 #include <fstream>
 #include <algorithm>
 #include <chrono>
-#include <optional>
+#include <utility>
 #include <vector>
 
 #ifdef _WIN32
@@ -135,7 +135,7 @@ bool BotEngineLoader::stageCopy(std::string& outPath, std::string& detail) const
 	// caches dlopen by inode -- re-opening the same path after dlclose can return the old
 	// (deleted) mapping instead of the new file content.
 	const auto now = std::chrono::steady_clock::now().time_since_epoch();
-	const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(now).count();
+	const auto ms = std::chrono::duration_cast<std::chrono::nanoseconds>(now).count();
 	outPath = soPath_ + "." + std::to_string(ms) + ".tmp";
 	std::error_code ec;
 	std::filesystem::copy_file(soPath_, outPath, std::filesystem::copy_options::overwrite_existing, ec);
@@ -159,8 +159,6 @@ void BotEngineLoader::dropPreflightCopy() {
 		std::filesystem::remove(preflightCopyPath_, ec);
 		preflightCopyPath_.clear();
 	}
-	preflightDetail_.clear();
-	preflightAtMs_ = 0;
 }
 
 #ifndef _WIN32
@@ -193,13 +191,8 @@ void BotEngineLoader::removeStaleTempCopies() const {
 #endif
 
 bool BotEngineLoader::checkLibrary(std::string& detail) {
-	if (!isLoaded()) {
-		// #114: reload() can only REPLACE a running engine. After a startup refusal (or a failed
-		// reload) there is none, and this pre-flight used to pass only for Game.botReload() to
-		// answer "not loaded".
-		detail = fmt::format("no bot engine is running ({}): restart the server with a canary and "
-		                     "libbot_engine.so built from the same commit -- /cavebot reload cannot start one",
-		                     lastError_.empty() ? std::string("not loaded at startup") : lastError_);
+	if (soPath_.empty()) {
+		detail = "no bot engine library path has been configured";
 		return false;
 	}
 #ifdef _WIN32
@@ -213,9 +206,7 @@ bool BotEngineLoader::checkLibrary(std::string& detail) {
 	return false;
 #else
 	dropPreflightCopy();
-	// Review: remember what the source looked like, before AND after the copy. A changed size or
-	// mtime across the copy means it may be torn; one changed by the time reload() runs means the
-	// operator replaced the .so after this check -- either way the staged copy is not reused.
+	// Reject a source that changed while staging its immutable candidate.
 	std::error_code ec;
 	const auto srcSize = std::filesystem::file_size(soPath_, ec);
 	const auto srcMtime = ec ? std::filesystem::file_time_type {} : std::filesystem::last_write_time(soPath_, ec);
@@ -238,12 +229,7 @@ bool BotEngineLoader::checkLibrary(std::string& detail) {
 		std::filesystem::remove(copy, ec2);
 		return false;
 	}
-	preflightSrcSize_ = srcSize;
-	preflightSrcMtime_ = srcMtime;
 	preflightCopyPath_ = copy;
-	preflightDetail_ = detail;
-	preflightAtMs_ = std::chrono::duration_cast<std::chrono::milliseconds>(
-		std::chrono::steady_clock::now().time_since_epoch()).count();
 	return true;
 #endif
 }
@@ -291,9 +277,7 @@ bool BotEngineLoader::load(const std::string& soPath) {
 	std::string detail;
 	if (!verifyLibraryFile(soPath, detail)) {
 		lastError_ = detail;
-		g_logger().error("[BotEngineLoader] REFUSING {}: {}. "
-		                 "Rebuild canary and libbot_engine.so from the same commit and ship both.",
-		                 soPath, detail);
+		g_logger().error("[BotEngineLoader] REFUSING {}: {}", soPath, detail);
 		return false;
 	}
 	return openVerified(soPath);
@@ -377,135 +361,7 @@ bool BotEngineLoader::openVerified(const std::string& soPath) {
 #endif
 
 bool BotEngineLoader::reload() {
-#ifdef _WIN32
-	// Refuse rather than fake it. See the rationale on supportsHotReload() in the
-	// header; callers use that predicate to report "restart required" instead of
-	// the misleading "bots are disabled" that a plain false would produce.
-	lastError_ = "hot-reload is not supported on Windows (engine is statically linked): restart the server";
-	g_logger().warn("[BotEngineLoader] Hot-reload is not supported on Windows (engine is statically linked) -- restart the server to apply changes");
-	return false;
-#else
-	g_logger().info("[BotEngineLoader] Starting hot-reload of {}...", soPath_);
-
-	// The private copy is what gets verified and opened, so the bytes that pass the ABI gate are
-	// exactly the bytes that get loaded. #114: the `/cavebot reload` pre-flight (checkLibrary)
-	// staged and verified one moments ago -- use it instead of copying and scanning ~100 MB
-	// again. A stale one (> 60 s: an aborted reload, a manual Game.botCheckLibrary) or one whose
-	// source .so has changed size or mtime since it was staged is dropped and redone.
-	std::string loadPath;
-	std::string detail;
-	const int64_t nowMs = std::chrono::duration_cast<std::chrono::milliseconds>(
-		std::chrono::steady_clock::now().time_since_epoch()).count();
-	std::error_code ec;
-	std::error_code srcEc;
-	const bool srcUnchanged = std::filesystem::file_size(soPath_, srcEc) == preflightSrcSize_ && !srcEc
-		&& std::filesystem::last_write_time(soPath_, srcEc) == preflightSrcMtime_ && !srcEc;
-	if (!preflightCopyPath_.empty() && nowMs - preflightAtMs_ <= 60000 && srcUnchanged
-	    && std::filesystem::exists(preflightCopyPath_, ec)) {
-		loadPath = preflightCopyPath_;
-		detail = preflightDetail_;
-		preflightCopyPath_.clear(); // ownership moves to this reload
-		preflightDetail_.clear();
-		preflightAtMs_ = 0;
-		g_logger().info("[BotEngineLoader] Using the pre-flight copy {} ({}), no second scan", loadPath, detail);
-	} else {
-		dropPreflightCopy();
-		if (!stageCopy(loadPath, detail)) {
-			lastError_ = detail;
-			g_logger().error("[BotEngineLoader] Hot-reload REFUSED: {}", detail);
-			return false;
-		}
-		g_logger().info("[BotEngineLoader] Copied .so to temp path: {}", loadPath);
-		// ABI gate BEFORE anything is torn down (#58 review): a mismatched library is refused
-		// while the running engine keeps running. The old order destroyed and dlclose'd it
-		// first, so a bad .so left the server without bots until a restart.
-		if (!verifyLibraryFile(loadPath, detail)) {
-			lastError_ = detail;
-			g_logger().error("[BotEngineLoader] Hot-reload REFUSED for {}: {}. The running bot engine was kept. "
-			                 "Rebuild canary and libbot_engine.so from the same commit and ship both.",
-			                 soPath_, detail);
-			std::filesystem::remove(loadPath, ec);
-			return false;
-		}
-	}
-
-	// Our fork durability: checkpoint the running roster BEFORE teardown so the SQL checkpoint
-	// survives even a failed swap, and hand it back to the fresh engine below. A capture failure
-	// refuses the reload while the running engine is still untouched (same contract as the ABI gate).
-	std::optional<BotReloadSnapshot> snap;
-	if (isLoaded()) {
-		try {
-			snap = engine_->captureReloadState();
-			checkpointBotReloadPlayers(*snap);
-		} catch (const std::exception& exception) {
-			lastError_ = fmt::format("reload state capture failed: {}", exception.what());
-			g_logger().error("[BotEngineLoader] Hot-reload REFUSED: {}. The running bot engine was kept.", lastError_);
-			std::filesystem::remove(loadPath, ec);
-			return false;
-		} catch (...) {
-			lastError_ = "unexpected reload state capture failure";
-			g_logger().error("[BotEngineLoader] Hot-reload REFUSED: {}. The running bot engine was kept.", lastError_);
-			std::filesystem::remove(loadPath, ec);
-			return false;
-		}
-	}
-
-	// Destroy old engine instance
-	if (engine_ && destroyFunc_) {
-		destroyFunc_(engine_);
-		engine_ = nullptr;
-		engineInitialized_ = false;
-	}
-
-	// Close old shared library
-	if (soHandle_) {
-		int rc = dlclose(soHandle_);
-		g_logger().info("[BotEngineLoader] dlclose returned {}", rc);
-		soHandle_ = nullptr;
-	}
-
-	createFunc_ = nullptr;
-	destroyFunc_ = nullptr;
-
-	// Clean up the previous temp copy (its handle was closed above)
-	if (!loadedCopyPath_.empty()) {
-		std::filesystem::remove(loadedCopyPath_, ec);
-		if (!ec) {
-			g_logger().info("[BotEngineLoader] Removed old temp copy: {}", loadedCopyPath_);
-		}
-		loadedCopyPath_.clear();
-	}
-
-	if (!openVerified(loadPath)) {
-		g_logger().error("[BotEngineLoader] Hot-reload FAILED — bot engine is unavailable");
-		std::filesystem::remove(loadPath, ec);
-		return false;
-	}
-	loadedCopyPath_ = loadPath;
-
-	// Our fork durability: initialize the fresh engine (consumes the prepared authored data),
-	// then restore the captured roster. initialize() is one-shot per engine instance, so the
-	// initialize() call in commitReload() afterwards is a no-op.
-	if (!initialize()) {
-		g_logger().error("[BotEngineLoader] Hot-reload FAILED — new engine initialization failed: {}", lastError_);
-		return false;
-	}
-	if (snap) {
-		try {
-			engine_->restoreReloadState(*snap);
-		} catch (const std::exception& exception) {
-			lastError_ = fmt::format("reload state restore failed: {}", exception.what());
-			g_logger().error("[BotEngineLoader] Hot-reload FAILED — {}", lastError_);
-			return false;
-		} catch (...) {
-			lastError_ = "unexpected reload state restore failure";
-			g_logger().error("[BotEngineLoader] Hot-reload FAILED — {}", lastError_);
-			return false;
-		}
-	}
-	g_logger().info("[BotEngineLoader] Hot-reload complete (fresh inode via {})", loadPath);
-	return true;
-#endif
+	return prepareReload() && commitReload(preparedTicket());
 }
 
 bool BotEngineLoader::initialize() {
@@ -543,33 +399,86 @@ bool BotEngineLoader::prepareReload() {
 	lastError_ = "hot-reload is not supported on Windows (engine is statically linked): restart the server";
 	return false;
 #else
-	// The ABI pre-flight stages + verifies the private copy that commitReload()->reload() opens.
-	if (!checkLibrary(preflightDetail_)) {
-		lastError_ = preflightDetail_;
+	if (candidate_) {
+		lastError_ = "a bot engine candidate is already prepared";
 		return false;
 	}
-	preparedTicket_ = 1;
+
+	phase_ = "prepare";
+	std::string detail;
+	if (!checkLibrary(detail)) {
+		lastError_ = detail;
+		return false;
+	}
+	auto candidate = std::unique_ptr<BotEngineLoader>(new BotEngineLoader);
+	candidate->loadedCopyPath_ = std::exchange(preflightCopyPath_, {});
+	dropPreflightCopy();
+
+	try {
+		if (!candidate->openVerified(candidate->loadedCopyPath_) || !candidate->initialize()) {
+			lastError_ = candidate->lastError_;
+			return false;
+		}
+	} catch (const std::exception& exception) {
+		lastError_ = exception.what();
+		return false;
+	} catch (...) {
+		lastError_ = "unexpected candidate preparation failure";
+		return false;
+	}
+
+	candidate_ = std::move(candidate);
+	preparedTicket_ = ++nextTicket_;
 	phase_ = "prepared";
 	lastError_.clear();
-	g_logger().info("[BotEngineLoader] phase=prepared ticket={}", preparedTicket_);
 	return true;
 #endif
 }
 
 bool BotEngineLoader::commitReload(uint64_t ticket) {
-	if (ticket != preparedTicket_) {
+	if (!candidate_ || ticket != preparedTicket_) {
+		lastError_ = "invalid bot engine reload ticket";
 		return false;
 	}
-	const bool ok = reload() && initialize();
+
+	auto candidate = std::move(candidate_);
 	preparedTicket_ = 0;
-	phase_ = ok ? "loaded" : "idle";
-	return ok;
+	phase_ = "handoff";
+	try {
+		if (isLoaded()) {
+			const auto snapshot = engine_->captureReloadState();
+			checkpointBotReloadPlayers(snapshot);
+			candidate->engine_->restoreReloadState(snapshot);
+		}
+	} catch (const std::exception& exception) {
+		lastError_ = exception.what();
+		return false;
+	} catch (...) {
+		lastError_ = "unexpected bot engine state handoff failure";
+		return false;
+	}
+
+	// The previous module stays mapped until the candidate owns the roster. Its destructor
+	// drains its own scheduled callbacks before closing the old library.
+	std::swap(soHandle_, candidate->soHandle_);
+	std::swap(engine_, candidate->engine_);
+	std::swap(createFunc_, candidate->createFunc_);
+	std::swap(destroyFunc_, candidate->destroyFunc_);
+	std::swap(engineInitialized_, candidate->engineInitialized_);
+	std::swap(loadedCopyPath_, candidate->loadedCopyPath_);
+
+	phase_ = "loaded";
+	lastError_.clear();
+	g_logger().info("[BotEngineLoader] Hot-reload complete (fresh inode via {})", loadedCopyPath_);
+	return true;
 }
 
-void BotEngineLoader::cancelReload(uint64_t /*ticket*/) {
-	discardLibraryCheck();
-	preparedTicket_ = 0;
-	phase_ = "idle";
+void BotEngineLoader::cancelReload(uint64_t ticket) {
+	if (candidate_ && ticket == preparedTicket_) {
+		candidate_.reset();
+		preparedTicket_ = 0;
+		phase_ = "idle";
+	}
 }
 
 IBotEngine* BotEngineLoader::tryGetEngine() const {
@@ -585,6 +494,7 @@ bool BotEngineLoader::isLoaded() const {
 }
 
 void BotEngineLoader::unload() {
+	candidate_.reset();
 	if (engine_ && destroyFunc_) {
 		destroyFunc_(engine_);
 		engine_ = nullptr;

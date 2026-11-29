@@ -1,5 +1,6 @@
 -- Retain registered identities without a current avatar; repair only explicit missing rows.
 Position=function(x,y,z) return {x=x,y=y,z=z} end
+configKeys = setmetatable({}, { __index = function(_, name) return name end })
 local failures={}
 logger={info=function() end,warn=function() end,error=function(message) failures[#failures+1]=message end}
 addEvent=function(callback) callback() end

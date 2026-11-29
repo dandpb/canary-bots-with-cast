@@ -8,7 +8,7 @@ $db->exec("INSERT INTO myaac_menu (template, name, link, blank, color, category,
     SELECT m.template, 'World Map', 'worldmap', m.blank, m.color, m.category, m.ordering + 1, 1
     FROM myaac_menu m WHERE m.link = 'online' AND m.category = 3
     AND NOT EXISTS (SELECT 1 FROM myaac_menu existing WHERE existing.template = m.template AND existing.link = 'worldmap')");
-foreach (['status_ip' => 'game', 'status_port' => '7173', 'client' => '1500'] as $key => $value) {
+foreach (['status_ip' => 'game', 'status_port' => '7173', 'client' => '1525'] as $key => $value) {
     $insert = $db->prepare('INSERT INTO myaac_settings (`name`, `key`, `value`) SELECT ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM myaac_settings WHERE `name` = ? AND `key` = ?)');
     $insert->execute(['core', $key, $value, 'core', $key]);
     $update = $db->prepare('UPDATE myaac_settings SET `value` = ? WHERE `name` = ? AND `key` = ?');

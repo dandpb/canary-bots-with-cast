@@ -30,6 +30,7 @@ end
 
 local calls = {}
 local succeeds = true
+local pending = false
 local player = { money = 1234, messages = {} }
 function player:sendTextMessage(_, message)
 	table.insert(self.messages, message)
@@ -39,7 +40,7 @@ function player:getMoney()
 end
 function player:transferMoneyTo(name, amount)
 	table.insert(calls, { operation = "transfer", name = name, amount = amount })
-	return succeeds
+	return succeeds, pending
 end
 
 Bank = {}
@@ -64,6 +65,7 @@ local function test(name, callback)
 	calls = {}
 	player.messages = {}
 	succeeds = true
+	pending = false
 	local ok, reason = pcall(callback)
 	if ok then
 		passed = passed + 1
@@ -97,11 +99,12 @@ for _, command in ipairs({ "deposit", "withdraw", "transfer" }) do
 			assert(not player.messages[1]:find("Invalid", 1, true))
 		end)
 	end
-	test(command .. " retains insufficient funds handling", function()
+	test(command .. " reports a refused transaction", function()
 		succeeds = false
 		invoke(command, "10")
 		assert(#calls == 1)
-		assert(player.messages[1] == "You don't have enough money.")
+		local message = command == "transfer" and "The transfer could not be completed." or "You don't have enough money."
+		assert(player.messages[1] == message)
 	end)
 end
 
@@ -115,6 +118,13 @@ test("transfer retains recipient validation", function()
 	assert(actions["!transfer"].onSay(player, "!transfer", "Unknown, 10"))
 	assert(#calls == 0)
 	assert(player.messages[1] == "A player with name Unknown does not exist.")
+end)
+
+test("transfer reports pending reconciliation", function()
+	succeeds, pending = false, true
+	invoke("transfer", "10")
+	assert(#calls == 1)
+	assert(player.messages[1] == "The bank is reconciling a transfer. Check your balance before retrying.")
 end)
 
 print(string.format("Bank command amounts: %d passed, %d failed", passed, failed))

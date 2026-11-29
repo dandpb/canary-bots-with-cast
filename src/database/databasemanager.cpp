@@ -85,7 +85,7 @@ int32_t DatabaseManager::getDatabaseVersion() {
 	return -1;
 }
 
-bool DatabaseManager::updateDatabase(const std::filesystem::path &migrationDirectory) {
+bool DatabaseManager::updateDatabase(const std::filesystem::path &migrationDirectory, const std::string &versionKey, int32_t maxVersion) {
 	Benchmark bm;
 	const std::unique_ptr<lua_State, decltype(&lua_close)> state(luaL_newstate(), lua_close);
 	if (!state) {
@@ -96,7 +96,12 @@ bool DatabaseManager::updateDatabase(const std::filesystem::path &migrationDirec
 	luaL_openlibs(L);
 	CoreLibsFunctions::init(L);
 
-	int32_t currentVersion = getDatabaseVersion();
+	int32_t currentVersion = 0;
+	if (versionKey == "db_version") {
+		currentVersion = getDatabaseVersion();
+	} else {
+		getDatabaseConfig(versionKey, currentVersion);
+	}
 	if (currentVersion < 0) return false;
 	std::error_code directoryError;
 	if (!std::filesystem::is_directory(migrationDirectory, directoryError)) {
@@ -117,7 +122,7 @@ bool DatabaseManager::updateDatabase(const std::filesystem::path &migrationDirec
 	std::sort(migrations.begin(), migrations.end());
 
 	for (const auto &[fileVersion, scriptPath] : migrations) {
-		if (fileVersion > currentVersion) {
+		if (fileVersion > currentVersion && fileVersion <= maxVersion) {
 			if (!LuaScriptInterface::reserveScriptEnv()) {
 				return false;
 			}
@@ -147,12 +152,12 @@ bool DatabaseManager::updateDatabase(const std::filesystem::path &migrationDirec
 			const bool refused = lua_isboolean(L, -1) && !lua_toboolean(L, -1);
 			lua_pop(L, 1);
 			LuaScriptInterface::resetScriptEnv();
-			if (refused || !registerDatabaseConfig("db_version", fileVersion)) {
+			if (refused || !registerDatabaseConfig(versionKey, fileVersion)) {
 				g_logger().error("Could not confirm database migration {}", fileVersion);
 				return false;
 			}
 			currentVersion = fileVersion;
-			g_logger().info("Database has been updated to version {}", currentVersion);
+			g_logger().info("Database {} updated to version {}", versionKey, currentVersion);
 		}
 	}
 

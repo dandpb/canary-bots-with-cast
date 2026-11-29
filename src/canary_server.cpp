@@ -498,7 +498,12 @@ void CanaryServer::initializeDatabase() {
 		throw FailedToInitializeCanary(fmt::format("The database you have specified in {} is empty, please import the schema.sql to your database.", g_configManager().getConfigFileLua()));
 	}
 
-	if (!DatabaseManager::updateDatabase(g_configManager().getString(DATA_DIRECTORY) + "/migrations")) {
+	const auto upstreamMigrations = g_configManager().getString(DATA_DIRECTORY) + "/migrations";
+	const auto forkMigrations = g_configManager().getString(CORE_DIRECTORY) + "/migrations";
+	// Establish the 15.25 base before the fork repairs it, then run newer upstream files.
+	if (!DatabaseManager::updateDatabase(upstreamMigrations, "db_version", 59)
+	    || !DatabaseManager::updateDatabase(forkMigrations, "bot_schema_version")
+	    || !DatabaseManager::updateDatabase(upstreamMigrations)) {
 		throw FailedToInitializeCanary("A database migration failed. Check the migration error before starting the server again.");
 	}
 

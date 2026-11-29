@@ -1,0 +1,11 @@
+services:
+  server:
+    image: ${CANARY_BOTS_IMAGE:-canary-bots:local}
+    pull_policy: never
+    environment:
+      CANARY_BOT_PLAYERS_ONLINE: ${CANARY_BOT_PLAYERS_ONLINE:-10}
+  myaac:
+    environment:
+      MYAAC_CLIENT_VERSION: ${MYAAC_CLIENT_VERSION:-1525}
+    volumes:
+      - ../deployment/web/login.php:/canary/login.php:ro

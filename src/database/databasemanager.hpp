@@ -21,7 +21,7 @@ public:
 	static bool isDatabaseSetup();
 
 	static bool optimizeTables();
-	static bool updateDatabase(const std::filesystem::path &migrationDirectory);
+	static bool updateDatabase(const std::filesystem::path &migrationDirectory, const std::string &versionKey = "db_version", int32_t maxVersion = INT32_MAX);
 
 	static bool getDatabaseConfig(const std::string &config, int32_t &value);
 	static bool registerDatabaseConfig(const std::string &config, int32_t value);

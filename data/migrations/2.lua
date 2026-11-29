@@ -1,5 +1,5 @@
 function onUpdateDatabase()
-	logger.info("Updating database to version 64 (durable Game Store orders)")
+	logger.info("Installing durable Game Store orders")
 	assert(db.query([[
 		CREATE TABLE IF NOT EXISTS `store_orders` (
 		    `id` bigint unsigned NOT NULL AUTO_INCREMENT,
@@ -17,5 +17,8 @@ function onUpdateDatabase()
 		    UNIQUE KEY `store_orders_active_account` (`active_account_id`)
 		) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 	]]))
-	return true
+	-- These values were assigned by this fork before it had its own cursor.
+	-- Only reset the known legacy range, before any newer upstream migration.
+	return db.query([[UPDATE `server_config` SET `value` = '59'
+		WHERE `config` = 'db_version' AND `value` IN ('62', '63', '64')]])
 end

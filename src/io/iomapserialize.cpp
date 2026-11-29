@@ -25,9 +25,33 @@
 #include <limits>
 #include <random>
 
+#ifndef USE_PRECOMPILED_HEADERS
+#include <algorithm>
+#endif
+
 namespace {
 	std::mutex houseAuctionMutex;
 	constexpr std::string_view houseDepotPrefix = "house:depot:";
+	constexpr std::size_t houseWriteBatchSize = 512;
+
+	void restoreHouseItemStackOrder(Tile &tile, const std::shared_ptr<Item> &item) {
+		if (!item->isAlwaysOnTop() || item->isGroundTile()) return;
+
+		auto* items = tile.getItemList();
+		if (!items) return;
+
+		const auto end = items->getEndTopItem();
+		const auto inserted = std::find(items->getBeginTopItem(), end, item);
+		if (inserted == end) return;
+
+		// House tiles are saved back to front. Restore before equal layers,
+		// as in normal gameplay, without changing the OTBM loader's insertion order.
+		const auto order = Item::items[item->getID()].alwaysOnTopOrder;
+		const auto firstInLayer = std::find_if(items->getBeginTopItem(), inserted, [order](const auto &existing) {
+			return Item::items[existing->getID()].alwaysOnTopOrder == order;
+		});
+		std::rotate(firstInLayer, inserted, inserted + 1);
+	}
 
 	std::map<uint32_t, uint32_t> loadHouseDepotTransfers() {
 		bool read = false;
@@ -212,7 +236,7 @@ void IOMapSerialize::loadHouseItems(Map* map) {
 	const auto pendingTransfers = loadHouseDepotTransfers();
 	bool read = false;
 	DBResult_ptr result = Database::getInstance().storeQuery("SELECT `house_id`, `data` FROM `tile_store`", read);
-	if (!read && !pendingTransfers.empty()) throw std::runtime_error("Could not load tiles for pending house depot transfers");
+	if (!read) throw std::runtime_error("Could not load persisted house tiles");
 	if (!result) {
 		return;
 	}
@@ -297,26 +321,42 @@ bool IOMapSerialize::saveHouseItems() {
 bool IOMapSerialize::SaveHouseItemsGuard() {
 	Database &db = Database::getInstance();
 
-	// clear old tile data
-	if (!db.executeQuery("DELETE FROM `tile_store`")) {
-		return false;
+	// The connector timeout applies to each DELETE. Keep every batch in the save transaction.
+	const auto deleteTiles = fmt::format("DELETE FROM `tile_store` LIMIT {}", houseWriteBatchSize);
+	while (true) {
+		if (!db.executeQuery(deleteTiles)) return false;
+		const auto deleted = db.storeQuery("SELECT ROW_COUNT() AS deleted");
+		if (!deleted) return false;
+		if (deleted->getNumber<uint64_t>("deleted") < houseWriteBatchSize) break;
 	}
 
 	DBInsert stmt("INSERT INTO `tile_store` (`house_id`, `data`) VALUES ");
+	std::size_t pendingRows = 0;
 	for (const auto &[_, house] : g_game().map.houses.getHouses()) {
-		if (!addHouseTiles(stmt, *house)) return false;
+		if (!addHouseTiles(stmt, *house, pendingRows)) return false;
 	}
 	return stmt.execute();
 }
 
-bool IOMapSerialize::addHouseTiles(DBInsert &rows, const House &house) {
+bool IOMapSerialize::addHouseTiles(DBInsert &rows, const House &house, std::size_t &pendingRows) {
+	// Bound the work per SQL statement while keeping all batches in the caller's transaction.
 	auto &db = g_database();
 	PropWriteStream stream;
 	for (const auto &tile : house.getTiles()) {
 		saveTile(stream, tile);
 		size_t size = 0;
 		const char* attributes = stream.getStream(size);
-		if (size && !rows.addRow(fmt::format("{},{}", house.getId(), db.escapeBlob(attributes, size)))) return false;
+		if (size != 0) {
+			if (!rows.addRow(fmt::format("{},{}", house.getId(), db.escapeBlob(attributes, size)))) {
+				return false;
+			}
+			if (++pendingRows == houseWriteBatchSize) {
+				if (!rows.execute()) {
+					return false;
+				}
+				pendingRows = 0;
+			}
+		}
 		stream.clear();
 	}
 	return true;
@@ -337,7 +377,8 @@ void IOMapSerialize::completeStartupHouseDepotTransfers(Houses &houses) {
 			}
 			if (!db.executeQuery(fmt::format("DELETE FROM `tile_store` WHERE `house_id` = {}", houseId))) return false;
 			DBInsert rows("INSERT INTO `tile_store` (`house_id`, `data`) VALUES ");
-			return addHouseTiles(rows, *house) && rows.execute()
+			std::size_t pendingRows = 0;
+			return addHouseTiles(rows, *house, pendingRows) && rows.execute()
 			    && db.executeQuery(fmt::format("DELETE FROM `house_lists` WHERE `house_id` = {}", houseId))
 			    && db.executeQuery(fmt::format("DELETE FROM `server_config` WHERE `config` = {}", key));
 		})) {
@@ -391,6 +432,7 @@ bool IOMapSerialize::loadItem(PropStream &propStream, const std::shared_ptr<Cyli
 				}
 
 				parent->internalAddThing(item);
+				if (isHouseItem && tile) restoreHouseItemStackOrder(*tile, item);
 				item->startDecaying();
 			} else {
 				g_logger().warn("Deserialization error in {}", id);
@@ -634,12 +676,17 @@ bool IOMapSerialize::SaveHouseInfoGuard() {
 	DBInsert houseUpdate("INSERT INTO `houses` (`id`, `owner`, `paid`, `warnings`, `name`, `town_id`, `rent`, `size`, `beds`, `bidder`, `bidder_name`, `highest_bid`, `internal_bid`, `bid_end_date`, `state`, `transfer_status`) VALUES ");
 	houseUpdate.upsert({ "owner", "paid", "warnings", "name", "town_id", "rent", "size", "beds", "bidder", "bidder_name", "highest_bid", "internal_bid", "bid_end_date", "state", "transfer_status" });
 
+	std::size_t pendingRows = 0;
 	for (const auto &[key, house] : g_game().map.houses.getHouses()) {
 		auto stateValue = magic_enum::enum_integer(house->getState());
 		std::string values = fmt::format("{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}", house->getId(), house->getOwner(), house->getPaidUntil(), house->getPayRentWarnings(), db.escapeString(house->getName()), house->getTownId(), house->getRent(), house->getSize(), house->getBedCount(), house->getBidder(), db.escapeString(house->getBidderName()), house->getHighestBid(), house->getInternalBid(), house->getBidEndDate(), std::to_string(stateValue), (house->getTransferStatus() ? 1 : 0));
 
 		if (!houseUpdate.addRow(values)) {
 			return false;
+		}
+		if (++pendingRows == houseWriteBatchSize) {
+			if (!houseUpdate.execute()) return false;
+			pendingRows = 0;
 		}
 	}
 

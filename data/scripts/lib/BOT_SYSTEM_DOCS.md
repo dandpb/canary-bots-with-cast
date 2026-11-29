@@ -381,9 +381,9 @@ still syncing its scalars. Fourteen scripts (ids 2068–2081) carry this pin tod
 were imported before `b04c1f180` added the `travel_to[0]→stand` promotion and the
 teleport-gap pre-pass, so re-importing would silently change routes that work.
 
-**Five things the importer refuses**, because `/cavebot reload` destroys the engine
-*before* parsing the CSVs — a malformed tree means **no bot activates at all**, with no
-previous data to fall back on:
+The importer rejects these five cases before deployment. At runtime,
+`/cavebot reload` prepares the new engine with its own parser and keeps the
+previous engine running if preparation fails.
 
 1. a cfg that is not a hunt script (above);
 2. a waypoint type outside the engine's 16-value enum;

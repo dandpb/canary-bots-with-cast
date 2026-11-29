@@ -1377,6 +1377,7 @@ void ProtocolGame::botCameraLogin(const std::string &characterName, OperatingSys
 	}
 
 	acceptPackets = true;
+	scheduleCastPing();
 
 	// Notify caster and existing viewers about new viewer
 	std::string joinMsg = getCastViewerName() + " has joined the cast.";
@@ -2075,6 +2076,17 @@ void ProtocolGame::executeCastOperatorCommand(const std::string &text) {
 	}
 }
 
+void ProtocolGame::scheduleCastPing() {
+	// A camera owns its connection. Bots do not run Player::sendPing(), and a human
+	// caster's keepalive reaches their own client only.
+	scheduleProtocolTask(5000, [viewer = std::weak_ptr<ProtocolGame>(getThis())] {
+		if (const auto self = viewer.lock(); self && self->player && !self->isConnectionExpired()) {
+			self->sendPing();
+			self->scheduleCastPing();
+		}
+	}, "ProtocolGame::scheduleCastPing");
+}
+
 void ProtocolGame::parsePacket(NetworkMessage &msg) {
 	if (!acceptPackets || g_game().getGameState() == GAME_STATE_SHUTDOWN || msg.getLength() <= 0) {
 		return;
@@ -2083,10 +2095,8 @@ void ProtocolGame::parsePacket(NetworkMessage &msg) {
 	// Cast viewers can only ping/pong, disconnect, or chat in Cast Chat — block all other input
 	if (m_isCastViewer) {
 		uint8_t recvbyte = msg.getByte();
-		if (recvbyte == 0x1D) {
+		if (recvbyte == 0x1D && !(oldProtocol && version < 953)) {
 			sendPingBack();
-		} else if (recvbyte == 0x1E) {
-			sendPing();
 		} else if (recvbyte == 0x14) {
 			disconnect();
 		} else if (recvbyte == 0x96 && player) {

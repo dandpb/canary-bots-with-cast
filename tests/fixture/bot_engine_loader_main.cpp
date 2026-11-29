@@ -1,5 +1,6 @@
 // Isolated loader regression. Uses the production loader and real IBotEngine.
 #include "creatures/players/bot/bot_engine_loader.hpp"
+#include "creatures/players/bot/bot_host.hpp"
 #include <cassert>
 #include <filesystem>
 #include <fstream>
@@ -8,6 +9,8 @@
 // This loader-only fixture has no game/DB or Players. Live handoff is covered
 // by lifecycle_qa; reject any attempt to substitute nonempty persistence here.
 void checkpointBotReloadPlayers(const BotReloadSnapshot& snapshot) { assert(snapshot.entries.empty()); }
+uint64_t botHostScheduleEvent(uint32_t, std::function<void()>&&, std::string_view) { std::abort(); }
+std::shared_ptr<Player> botHostMakePlayer() { std::abort(); }
 
 int main(int argc, char** argv) {
 	assert(argc == 2);
@@ -58,12 +61,15 @@ int main(int argc, char** argv) {
 	assert(loader.commitReload(loader.preparedTicket())); // consumes snapshot, not live.so
 	assert(loader.tryGetEngine() != original && loader.getEngine().countActiveBots() == 7);
 	std::cout << "PASS: commit uses the exact prepared snapshot\n";
+	original = loader.tryGetEngine();
 	replace("throwinit");
+	assert(!loader.prepareReload());
+	assert(loader.tryGetEngine() == original && loader.getEngine().countActiveBots() == 7);
+	replace("throwrestore");
 	assert(loader.prepareReload());
-	assert(loader.commitReload(loader.preparedTicket()));
-	assert(!loader.initialize());
-	assert(!loader.isLoaded() && loader.phase() == "initialize");
-	std::cout << "PASS: initialization exception leaves an explicit unavailable state\n";
+	assert(!loader.commitReload(loader.preparedTicket()));
+	assert(loader.tryGetEngine() == original && loader.getEngine().countActiveBots() == 7);
+	std::cout << "PASS: initialization and state restore exceptions preserve the active engine\n";
 	for (int iteration = 0; iteration < 50; ++iteration) {
 		replace("good");
 		assert(loader.reload());
@@ -72,10 +78,10 @@ int main(int argc, char** argv) {
 	loader.unload();
 	assert(!loader.tryGetEngine());
 	for (const auto& entry : fs::directory_iterator(root)) {
-		assert(entry.path().string().find(".reload-") == std::string::npos);
+		assert(entry.path().string().find(".tmp") == std::string::npos);
 	}
 	std::ifstream maps("/proc/self/maps");
 	std::string line;
-	while (std::getline(maps, line)) assert(line.find(path + ".reload-") == std::string::npos);
+	while (std::getline(maps, line)) assert(line.find(path + ".") == std::string::npos);
 	std::cout << "PASS: 50 reloads leave no snapshot files or mapped modules\n";
 }

@@ -693,6 +693,7 @@ private:
 	// dispatch /cavebot into the watched BOT from Cast Chat. Decided in routeViewerLogin (the
 	// login password is in scope there) and read in botCameraLogin.
 	bool m_castOperator = false;
+	void scheduleCastPing();
 	void executeCastOperatorCommand(const std::string &text);
 
 	uint8_t m_playerDeathTime = 0;

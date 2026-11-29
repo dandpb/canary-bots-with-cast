@@ -1463,7 +1463,7 @@ $broadcasters = Player::where(function ($q) {
 `account_id=65000` filter started returning all 997 — the 797 unloaded characters
 appeared as ghost entries; clicking one returned "This player is not broadcasting".
 
-The table mirrors the in-memory bot list. See [migration 62.lua](../../../data-otservbr-global/migrations/62.lua)
+The table mirrors the in-memory bot list. See [the bot schema](../../../database/bots/00_bot_schema.sql)
 for the schema and [BotEngine::registerBot](../../../src/creatures/players/bot/bot_engine.cpp#L238)
 for the enqueue site. The table:
 

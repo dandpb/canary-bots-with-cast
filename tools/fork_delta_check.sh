@@ -4,9 +4,9 @@
 #
 # Rule 1 (blocking): no fork-owned file under data-otservbr-global/migrations/.
 #   The bot schema is out of the numbered chain (database/bots/*.sql, #150), so `db_version`
-#   tracks upstream only. A fork-owned numbered migration (our old 62.lua) sets db_version past
+#   tracks upstream only. A fork-owned datapack migration (our old 62.lua) sets db_version past
 #   upstream's head, and the stock runner then never applies upstream's next migrations
-#   (it runs a file only when fileVersion > db_version). Put bot DDL in database/bots/ instead.
+#   (it runs a file only when fileVersion > db_version). Put runtime fork migrations in data/migrations/ instead.
 #
 # Rule 2 (blocking): every upstream file the fork modifies has a row in FORK_DELTA.md.
 #   "Modified" = present at the merge-base with the upstream ref and different at HEAD. The row is
@@ -31,7 +31,7 @@ while IFS= read -r f; do
   [ -z "$f" ] && continue
   if ! git cat-file -e "${UPSTREAM_REF}:${f}" 2>/dev/null; then
     echo "  VIOLATION: $f does not exist in ${UPSTREAM_REF}: a fork-owned numbered migration."
-    echo "             Move its DDL to database/bots/*.sql (idempotent CREATE ... IF NOT EXISTS)."
+    echo "             Move the idempotent migration to data/migrations/ (bot_schema_version)."
     fail=1
   fi
 done < <(git ls-files 'data-otservbr-global/migrations/*.lua')

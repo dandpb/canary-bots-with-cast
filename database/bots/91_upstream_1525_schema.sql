@@ -1,36 +1,6 @@
--- ============================================================================
--- 91_upstream_1525_schema.sql: reconcile an existing bot-server database with
--- upstream canary's migrations 56-59, then set db_version = 59 (#150, #128).
--- ----------------------------------------------------------------------------
--- CUTOVER ONLY. Not part of import.sh. Run it with canary STOPPED, on a database
--- that a 15.00 (pre-port) bot server used, right before the 15.25 port binary
--- starts for the first time. Take a mysqldump first.
---
--- Why it exists: our old migrations/62.lua sat inside upstream's numbered chain
--- and left production at db_version = 62. The stock runner applies a migration
--- only when fileVersion > db_version, so upstream's 56-59 never run by
--- themselves. 59 (`players`.`expert_pvp_mode`) is read and written by the port's
--- player load/save, so a missing column fails every save. The July 2026 resync
--- applied 56/57/58 by hand on production; 59 was never applied.
---
--- What it does, each step only if it is missing (re-running it is a no-op):
---   56  `accounts`.`password` VARCHAR(255) NOT NULL; indexes accounts_email and
---       accounts_password (upstream's CREATE INDEX is not idempotent).
---   57  `players`.`comment`. An existing column is left as it is: production
---       has VARCHAR(5000) where upstream has VARCHAR(255), and shrinking it
---       could truncate data.
---   58  `active_livestream_casters`: created with upstream's definition, or an
---       existing hand-made copy is aligned to it (UNSIGNED counters + the FK to
---       players; rows whose caster no longer exists are deleted first, or the FK
---       could not be added).
---   59  `players`.`expert_pvp_mode` TINYINT(1) UNSIGNED NOT NULL DEFAULT 0
---       AFTER `skulltime`.
---   bot  `bot_chat_emissions`.`text_hash`, which the old 62.lua never created.
---   db_version = 59, i.e. upstream's head at pin 666a60f6f. From then on the
---   stock runner applies upstream's 60, 61, ... normally.
---
--- Works on MySQL 8 and MariaDB (no ADD COLUMN IF NOT EXISTS, which MySQL lacks).
--- ============================================================================
+-- Legacy manual 15.25 schema repair, retained for offline maintenance.
+-- Current Canary runs data/migrations automatically. This script does not
+-- change db_version or bot_schema_version. Stop Canary and back up first.
 
 SET @db := DATABASE();
 
@@ -97,8 +67,3 @@ SET @s := IF((SELECT COUNT(*) FROM information_schema.tables
              'ALTER TABLE `bot_chat_emissions` ADD COLUMN `text_hash` INT UNSIGNED NOT NULL DEFAULT 0 AFTER `channel_id`',
              'DO 0');
 PREPARE st FROM @s; EXECUTE st; DEALLOCATE PREPARE st;
-
--- ---- db_version tracks upstream only -----------------------------------------
-UPDATE `server_config` SET `value` = '59' WHERE `config` = 'db_version';
-
-SELECT `value` AS db_version FROM `server_config` WHERE `config` = 'db_version';

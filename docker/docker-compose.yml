@@ -4,27 +4,41 @@ services:
   db:
     image: mariadb:11.4
     restart: unless-stopped
+    entrypoint:
+      - /bin/bash
+      - -ec
+      - |
+        install -m 0644 /canary-db-init/* /docker-entrypoint-initdb.d/
+        install -d -m 0755 /canary-test-data
+        install -m 0644 /canary-db-test-data/* /canary-test-data/
+        exec docker-entrypoint.sh "$$@"
+      - canary-db-init
+    command: ["mariadbd"]
     environment:
       MARIADB_DATABASE: "${CANARY_DB_NAME:-canary}"
       MARIADB_USER: "${CANARY_DB_USER:-canary}"
       MARIADB_PASSWORD: "${CANARY_DB_PASSWORD:-canary}"
       MARIADB_ROOT_PASSWORD: "${CANARY_DB_ROOT_PASSWORD:-root}"
+      CANARY_TEST_ACCOUNTS: "${CANARY_TEST_ACCOUNTS:-true}"
     networks:
       - canary-net
     volumes:
       - 'db-volume:/var/lib/mysql'
-      - ../schema.sql:/docker-entrypoint-initdb.d/00-schema.sql:ro
-      - ../database/bots/00_bot_schema.sql:/docker-entrypoint-initdb.d/10-00_bot_schema.sql:ro
-      - ../database/bots/01_accounts.sql:/docker-entrypoint-initdb.d/10-01_accounts.sql:ro
-      - ../database/bots/02_players.sql:/docker-entrypoint-initdb.d/10-02_players.sql:ro
-      - ../database/bots/03_player_storage.sql:/docker-entrypoint-initdb.d/10-03_player_storage.sql:ro
-      - ../database/bots/11_bot_market_item_prices.sql:/docker-entrypoint-initdb.d/10-11_bot_market_item_prices.sql:ro
-      - ../database/bots/14_houses.sql:/docker-entrypoint-initdb.d/10-14_houses.sql:ro
-      - ../database/bots/15_tile_store.sql:/docker-entrypoint-initdb.d/10-15_tile_store.sql:ro
-      - ../database/bots/16_runtime_compatibility.sql:/docker-entrypoint-initdb.d/10-16_runtime_compatibility.sql:ro
-      - ../database/bots/23_bot_onlinetime_reset.sql:/docker-entrypoint-initdb.d/10-23_bot_onlinetime_reset.sql:ro
-      - ../database/bots/24_bot_state_persistence_saved_at.sql:/docker-entrypoint-initdb.d/10-24_bot_state_persistence_saved_at.sql:ro
-      - ../database/bots/25_bot_hunt_danger.sql:/docker-entrypoint-initdb.d/10-25_bot_hunt_danger.sql:ro
+      - ../schema.sql:/canary-db-init/00-schema.sql:ro
+      - ../database/bots/00_bot_schema.sql:/canary-db-init/10-00_bot_schema.sql:ro
+      - ../database/bots/01_accounts.sql:/canary-db-init/10-01_accounts.sql:ro
+      - ../database/bots/02_players.sql:/canary-db-init/10-02_players.sql:ro
+      - ../database/bots/03_player_storage.sql:/canary-db-init/10-03_player_storage.sql:ro
+      - ../database/bots/11_bot_market_item_prices.sql:/canary-db-init/10-11_bot_market_item_prices.sql:ro
+      - ../database/bots/14_houses.sql:/canary-db-init/10-14_houses.sql:ro
+      - ../database/bots/15_tile_store.sql:/canary-db-init/10-15_tile_store.sql:ro
+      - ../database/bots/16_runtime_compatibility.sql:/canary-db-init/10-16_runtime_compatibility.sql:ro
+      - ../database/bots/23_bot_onlinetime_reset.sql:/canary-db-init/10-23_bot_onlinetime_reset.sql:ro
+      - ../database/bots/24_bot_state_persistence_saved_at.sql:/canary-db-init/10-24_bot_state_persistence_saved_at.sql:ro
+      - ../database/bots/25_bot_hunt_danger.sql:/canary-db-init/10-25_bot_hunt_danger.sql:ro
+      - ./data/init-test-accounts.sh:/canary-db-init/90-test-accounts.sh:ro
+      - ./data/01-test_account.sql:/canary-db-test-data/01-test_account.sql:ro
+      - ./data/02-test_account_players.sql:/canary-db-test-data/02-test_account_players.sql:ro
     healthcheck:
       test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
       interval: 10s

@@ -32,6 +32,7 @@ configKeys = {}
 SERVER_NAME = "Test"
 logger = { error = function() end }
 ITEM_ATTRIBUTE_CHARGES, ITEM_ATTRIBUTE_STORE = "charges", "store"
+RETURNVALUE_NOERROR = 0
 function systemTime()
 	return 1
 end
@@ -41,6 +42,9 @@ end
 function ItemType(id)
 	local definition = assert(definitions[id], "item missing from XML")
 	return {
+		getId = function()
+			return id
+		end,
 		isStackable = function()
 			return false
 		end,
@@ -55,9 +59,11 @@ function Game.createItem(id, count)
 	local item = { id = id, attributes = {} }
 	function item:setAttribute(key, value)
 		self.attributes[key] = value
+		return true
 	end
 	function item:setOwner(owner)
 		self.owner = owner
+		return true
 	end
 	return item
 end
@@ -80,6 +86,7 @@ for _, path in ipairs({ "consumables_exercise_weapons", "consumables_kegs" }) do
 				local inbox = {
 					addItemEx = function(_, item)
 						table.insert(received, item)
+						return RETURNVALUE_NOERROR
 					end,
 				}
 				local player = setmetatable({
@@ -91,7 +98,7 @@ for _, path in ipairs({ "consumables_exercise_weapons", "consumables_kegs" }) do
 					end,
 					sendTextMessage = function() end,
 				}, { __index = Player })
-				purchases.processChargesPurchase(player, offer.itemtype, offer.name, offer.charges, offer.movable, offer.setOwner)
+				assert(purchases.processChargesPurchase(player, offer.itemtype, offer.name, offer.charges, offer.movable, offer.setOwner))
 				assert(#received == 1, "charged offer delivered no item")
 				local definition = assert(definitions[received[1].id])
 				assert(definition.name == expectedName, "offer delivered a different item")

@@ -23,7 +23,7 @@ default settings.
 Before using it outside a trusted local network:
 
 - Change all default database and MyAAC admin passwords.
-- Disable or remove test accounts by setting `CANARY_TEST_ACCOUNTS=false`.
+- Initialize new volumes with `CANARY_TEST_ACCOUNTS=false` and remove test accounts from any existing volumes you will reuse.
 - Review firewall rules for the published TCP ports.
 - Pin image tags instead of relying on rolling `latest` tags.
 
@@ -244,13 +244,16 @@ The Docker image intentionally does not embed the large `.otbm` map file. On the
 first run with `CANARY_DATA_PACK=data-otservbr-global`, the entrypoint downloads
 the map from `CANARY_MAP_URL` if it is missing.
 
-When `CANARY_TEST_ACCOUNTS=true`, the container imports:
+When `CANARY_TEST_ACCOUNTS=true`, a fresh MariaDB volume imports these files
+after the schema and bot seeds:
 
 - `docker/data/01-test_account.sql`
 - `docker/data/02-test_account_players.sql`
 
 The default test account password is `test`.
 For a first login, use account `@test1` with password `test`.
+Changing this setting after a database volume has been initialized preserves
+the accounts already in that volume.
 
 ### MyAAC
 
@@ -324,10 +327,10 @@ If `CANARY_DB_NAME` changes, the backup file name follows that database name.
 
 ### Bot schema seeding (fork)
 
-This fork's compose file additionally mounts `schema.sql` and the
-`database/bots/*.sql` seed files into MariaDB's `docker-entrypoint-initdb.d`,
-so a fresh `db-volume` boots with the full bot schema, accounts, players,
-market prices and housing already loaded. Images built from this repository
+Compose copies the mounted `schema.sql` and bot seeds into MariaDB's
+initialization directory with read access for its service user. A fresh
+`db-volume` boots with the full bot schema, accounts, players, market prices
+and housing already loaded. Images built from this repository
 (`docker/Dockerfile.x86`, `docker/Dockerfile.arm`, `docker/Dockerfile.dev`)
 also run `database/bots/import.sh` from the server entrypoint when they
 import the schema themselves. See
@@ -356,17 +359,19 @@ The MyAAC image is built locally from `slawkens/myaac` because the quickstart
 tracks `MYAAC_REF=2.x` by default. This build installs PHP dependencies with
 Composer, but it does not compile Canary.
 
-## CI Coverage
+## Validate the Compose file
 
-The GitHub Actions job `Docker Quickstart Smoke` runs after `Build - Docker` and
-validates the user-facing quickstart with the Docker image produced by the same
-CI run whenever the Compose file, quickstart MyAAC image, seed SQL files, or the
-smoke workflow changes.
+From the repository root:
 
-The smoke test starts the stack from a clean database, checks that MyAAC answers
-on `http://localhost:8080`, verifies that MyAAC's `login.php` webservice is not
-present, and confirms that `opentibiabr/login-server` can return the seeded test
-account through `http://localhost:8088/login`.
+```sh
+docker compose -f docker/docker-compose.yml config --quiet
+docker compose -f docker/docker-compose.yml -f docker/compose.bots.yml config --quiet
+```
+
+The [base quickstart smoke script](../.github/scripts/docker-quickstart-smoke.sh)
+checks the website and the test account over HTTP on a disposable Compose
+project. It recreates that project's volumes and writes `docker/.env`. For the
+bot and cast smoke steps, see the [fork deployment guide](../deployment/README.md#local-docker-stack).
 
 ## Troubleshooting
 
@@ -393,3 +398,10 @@ If the server waits for the database, check:
 docker compose logs db
 docker compose ps
 ```
+
+## Fork with bots and cast
+
+Use the [fork deployment guide](../deployment/README.md#local-docker-stack)
+for protocol 15.25, a matching server and engine, and the optional MyAAC
+viewer endpoint. The overlay defaults to ten bots and keeps the regular HTTP
+login on `/login`.

@@ -55,6 +55,7 @@ CREATE TABLE IF NOT EXISTS `store_orders` (
     `offer_id` int unsigned NOT NULL,
     `transferable` tinyint unsigned NOT NULL,
     `amount` int unsigned NOT NULL,
+    `normal_coins_used` int unsigned NOT NULL DEFAULT 0,
     `detail` varchar(255) NOT NULL,
     `state` enum('reserved','delivering','complete','refunded') NOT NULL DEFAULT 'reserved',
     `active_account_id` int unsigned GENERATED ALWAYS AS (CASE WHEN `state` IN ('reserved','delivering') THEN `account_id` ELSE NULL END) STORED,

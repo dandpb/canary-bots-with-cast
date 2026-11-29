@@ -1,4 +1,5 @@
 #include "database/database.hpp"
+#include "io/fileloader.hpp"
 #include "io/iomapserialize.hpp"
 
 #include <gtest/gtest.h>
@@ -166,4 +167,92 @@ TEST_F(HouseAuctionSettlement, StartupFurnitureWriteFailurePreservesSourceAndObl
 	EXPECT_TRUE(database.storeQuery("SELECT house_id FROM house_lists WHERE house_id=1"));
 	EXPECT_TRUE(database.storeQuery("SELECT value FROM server_config WHERE config='house:depot:1'"));
 	EXPECT_FALSE(database.storeQuery("SELECT sid FROM player_inboxitems WHERE sid>205"));
+}
+
+TEST_F(HouseAuctionSettlement, SavingHouseTilesClearsAllPreviousBatches) {
+	ASSERT_TRUE(database.executeQuery("CREATE TEMPORARY TABLE tile_store (house_id INT, data BLOB) ENGINE=InnoDB"));
+	DBInsert previousTiles("INSERT INTO tile_store (house_id, data) VALUES ");
+	for (std::size_t i = 0; i < 1025; ++i) {
+		ASSERT_TRUE(previousTiles.addRow("1, X'01'"));
+	}
+	ASSERT_TRUE(previousTiles.execute());
+
+	ASSERT_TRUE(IOMapSerialize::saveHouseItems());
+	bool read = false;
+	EXPECT_FALSE(database.storeQuery("SELECT house_id FROM tile_store WHERE data = X'01'", read));
+	EXPECT_TRUE(read);
+}
+
+TEST_F(HouseAuctionSettlement, StartupRejectsAnUnreadableTileStoreWithoutPendingTransfers) {
+	ASSERT_TRUE(database.executeQuery("CREATE TEMPORARY TABLE tile_store (house_id INT) ENGINE=InnoDB"));
+	Map map;
+	EXPECT_THROW(IOMapSerialize::loadHouseItems(&map), std::runtime_error);
+}
+
+TEST_F(HouseAuctionSettlement, StartupRestoresTheStackOrderFromLegacyHouseTiles) {
+	const auto position = Position {100, 100, 7};
+	auto &types = Item::items.getItems();
+	ASSERT_LE(types.size() + 5, UINT16_MAX);
+	const auto furnishing = static_cast<uint16_t>(types.size());
+	const auto carpet = static_cast<uint16_t>(furnishing + 1);
+	const auto rug = static_cast<uint16_t>(furnishing + 2);
+	const auto fixedItem = static_cast<uint16_t>(furnishing + 3);
+	const auto upperItem = static_cast<uint16_t>(furnishing + 4);
+	const auto floorItem = static_cast<uint16_t>(furnishing + 5);
+	types.resize(floorItem + 1);
+	const auto registerItem = [](uint16_t id, uint8_t layer, bool movable) {
+		auto &type = Item::items.getItemType(id);
+		type.id = id;
+		type.alwaysOnTopOrder = layer;
+		type.movable = movable;
+	};
+	registerItem(furnishing, 0, true);
+	registerItem(carpet, 2, true);
+	registerItem(rug, 2, true);
+	registerItem(fixedItem, 2, false);
+	registerItem(upperItem, 3, true);
+	registerItem(floorItem, 0, true);
+
+	house->setAuctionState({});
+	house->setOwner(1, false);
+	ASSERT_EQ(house->getOwner(), 1);
+	const auto tile = std::make_shared<HouseTile>(position, house);
+	house->addTile(tile);
+	const auto fixed = Item::CreateItem(fixedItem);
+	ASSERT_TRUE(fixed);
+	tile->internalAddThing(0, fixed);
+	Map map;
+	map.getBestMapSector(position.x, position.y)->createFloor(position.z)->setTile(position.x, position.y, tile);
+
+	// Legacy blobs serialize the tile's item vector in reverse.
+	PropWriteStream stream;
+	stream.write<uint16_t>(position.x);
+	stream.write<uint16_t>(position.y);
+	stream.write<uint8_t>(position.z);
+	stream.write<uint32_t>(5);
+	for (uint16_t id : {upperItem, rug, carpet, floorItem, furnishing}) {
+		stream.write<uint16_t>(id);
+		stream.write<uint8_t>(0);
+	}
+	size_t size = 0;
+	const auto *attributes = stream.getStream(size);
+	ASSERT_TRUE(database.executeQuery("CREATE TEMPORARY TABLE tile_store (house_id INT, data BLOB) ENGINE=InnoDB"));
+	ASSERT_TRUE(database.executeQuery(fmt::format("INSERT INTO tile_store VALUES (1, {})", database.escapeBlob(attributes, size))));
+
+	ASSERT_NO_THROW(IOMapSerialize::loadHouseItems(&map));
+
+	// Stack indexes are sent in top-layer order, followed by normal items.
+	const auto expectItem = [&tile](size_t index, uint16_t id) {
+		const auto thing = tile->getThing(index);
+		ASSERT_TRUE(thing);
+		ASSERT_TRUE(thing->getItem());
+		EXPECT_EQ(thing->getItem()->getID(), id);
+	};
+	expectItem(0, carpet);
+	expectItem(1, rug);
+	expectItem(2, fixedItem);
+	expectItem(3, upperItem);
+	expectItem(4, furnishing);
+	expectItem(5, floorItem);
+	EXPECT_EQ(tile->getThing(2), fixed);
 }

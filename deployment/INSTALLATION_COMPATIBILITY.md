@@ -1,7 +1,7 @@
 # Existing runtime schema and ARM64 deployment
 
 The native engine already reads/writes `bot_state_persistence`,
-`bot_startup_config` and `bot_nav_events`, but the shipped bot schema omits their
+`bot_startup_config` and `bot_nav_events`, but older versions of the shipped bot schema omitted their
 definitions. `database/bots/16_runtime_compatibility.sql` backfills those existing
 contracts. It also widens charm totals to the engine's unsigned 32-bit fields and
 online time beyond signed INT. It introduces no new runtime persistence feature.
@@ -33,7 +33,7 @@ CANARY_DATABASE_ENV_FILE=/protected/database.env docker compose -f deployment/co
 
 Ports bind to loopback by default; configure `CANARY_BIND_IP` for an intended
 interface. Configure the advertised game address separately in `config.lua`.
-This example does not build the server or establish native ARM64 compatibility.
+This example uses prebuilt AMD64 binaries. For the 15.25 map, schema and client, follow the [install guide](README.md#install-canary-with-bots-and-cast).
 
 Opt-in regression against an existing disposable MariaDB container:
 

@@ -13,6 +13,7 @@ Game = { botCommand = function(name, command)
 end }
 local player = {
 	getId = function() return 321 end,
+	isBotPlayer = function() return false end,
 	getAccountType = function() return 1 end,
 	getGroup = function() return { getAccess = function() return false end } end,
 	sendTextMessage = function(_, kind, text)

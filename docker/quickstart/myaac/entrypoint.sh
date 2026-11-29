@@ -78,4 +78,8 @@ EOF
 php /usr/local/bin/myaac-bootstrap.php
 chown -R www-data:www-data /var/www/html/config.local.php /var/www/html/system/cache /var/www/html/system/logs /var/www/html/system/php_sessions
 
+if [ -f /canary/login.php ]; then
+	install -m 0644 -o www-data -g www-data /canary/login.php /var/www/html/login.php
+fi
+
 exec "$@"

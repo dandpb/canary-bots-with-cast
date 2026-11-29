@@ -25,7 +25,7 @@ Provides synchronous and asynchronous MySQL database connectivity, query executi
 ## Side Effects
 - Opens TCP/Unix socket connections to MySQL and executes SQL queries and transactions via `libmysqlclient` (`[database.cpp:Database::connect]`, `[database.cpp:Database::executeQuery]`, `[database.cpp:Database::storeQuery]`, `[database.cpp:Database::beginTransaction]`, `[database.cpp:Database::finishTransaction]`).
 - `Database::createDatabaseBackup` writes temporary credentials to `database_backup.cnf` and removes the file after invoking `mysqldump`. It compresses the dump under `database_backup/` and deletes `.gz` backups older than 7 days (`[database.cpp:Database::createDatabaseBackup]`).
-- `DatabaseManager::updateDatabase` creates a Lua state, scans and executes migration scripts in `<DATA_DIRECTORY>/migrations/`, and updates `server_config` (`[databasemanager.cpp:DatabaseManager::updateDatabase]`).
+- `DatabaseManager::updateDatabase` creates a Lua state, runs numbered scripts within the requested bounds and updates the corresponding key in `server_config`. Startup uses `db_version` for the datapack and `bot_schema_version` for the shared fork (`[databasemanager.cpp:DatabaseManager::updateDatabase]`).
 - `DatabaseTasks` and `BotDatabaseTasks` dispatch completion callbacks onto `g_dispatcher()` (`[databasetasks.cpp:DatabaseTasks::execute]`, `[databasetasks.cpp:DatabaseTasks::store]`, `[botdatabasetasks.cpp:BotDatabaseTasks::run]`).
 - Records lock and query latency metrics (`metrics::lock_latency`, `metrics::query_latency`) and dispatcher sync DB telemetry gated by `BOT_PERF_TELEMETRY=1` (`[database.cpp:SyncDbTimer]`, `[database.cpp:Database::executeQuery]`, `[database.cpp:Database::storeQuery]`).
 

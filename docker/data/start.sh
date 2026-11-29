@@ -102,6 +102,9 @@ require_uint "CANARY_LEGACY_1100_GAME_PORT" "$CANARY_LEGACY_1100_GAME_PORT"
 require_uint "CANARY_LEGACY_860_GAME_PORT" "$CANARY_LEGACY_860_GAME_PORT"
 require_uint "CANARY_STATUS_PORT" "$CANARY_STATUS_PORT"
 require_uint "CANARY_STATUS_TIMEOUT" "$CANARY_STATUS_TIMEOUT"
+if [ -n "${CANARY_BOT_PLAYERS_ONLINE:-}" ]; then
+	require_uint "CANARY_BOT_PLAYERS_ONLINE" "$CANARY_BOT_PLAYERS_ONLINE"
+fi
 
 echo ""
 echo "===== Canary Docker Configuration ====="
@@ -251,6 +254,9 @@ set_lua_number "statusProtocolPort" "$CANARY_STATUS_PORT"
 set_lua_number "statusTimeout" "$CANARY_STATUS_TIMEOUT"
 set_lua_string "dataPackDirectory" "$CANARY_DATA_PACK"
 set_lua_string "mapDownloadUrl" "$CANARY_MAP_URL"
+if [ -n "${CANARY_BOT_PLAYERS_ONLINE:-}" ]; then
+	set_lua_number "botPlayersOnline" "$CANARY_BOT_PLAYERS_ONLINE"
+fi
 
 echo "config.lua updated"
 

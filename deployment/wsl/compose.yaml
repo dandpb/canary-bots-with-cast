@@ -175,7 +175,7 @@ services:
       CANARY_SERVER_NAME: Canary bots with cast - WSL
       CANARY_SERVER_IP: ${GAME_PUBLIC_IP:-127.0.0.1}
       CANARY_STATUS_PORT: 7173
-      MYAAC_CLIENT_VERSION: 1500
+      MYAAC_CLIENT_VERSION: 1525
       MYAAC_SITE_URL: http://127.0.0.1:8080
     ports:
       - 127.0.0.1:8080:80

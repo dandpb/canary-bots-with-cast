@@ -61,9 +61,10 @@ Site: `http://127.0.0.1:8080/`. Serviço HTTP de login:
 status: `7173`. A conta administrativa inicial deve ser configurada com credenciais locais seguras.
 O cast usa a conta `@cast`, sem senha, após os bots carregarem. O cliente não
 faz parte desta implantação; use OTClient Redemption com os assets compatíveis.
-O servidor compilado anuncia o protocolo 15.00; configure o cliente como `1500`.
+Para a `main`, use OTClient Redemption 4.2 no protocolo `1525`. Consulte o
+[guia do cliente](../client/README.md) para os assets.
 
-O banco foi importado com o schema e os sete seeds de `database/bots/` na ordem
+O banco de referência foi importado com o schema e os sete seeds de `database/bots/` na ordem
 documentada, mais `runtime-schema.sql`: persistência/telemetria ausentes da
 migração distribuída e campos de charms com a mesma capacidade `uint32_t` do
 código nativo. O `setup.py` grava `BOT_PLAYERS_ONLINE=997` em um `.env` novo.
@@ -77,10 +78,9 @@ de 35 segundos), publicando progresso `[BOT_BATCH]` e visibilidade online a cada
 50 bots e ao final. O Grizzle carrega no início; os demais ficam disponíveis
 gradualmente.
 
-O mapa é `otservbr.otbm` da release upstream `v3.4.1`, correspondente à base de
-fevereiro de 2026. SHA-256:
-`a80de1dda6a9aca3956a9d5b7fb2e0caebb451570d26853fc21beb40d5f31da2`.
-Ele fica em `runtime/world/` e não é versionado.
+Use o [mapa da versão upstream v3.6.1](https://github.com/opentibiabr/canary/releases/download/v3.6.1/otservbr.otbm)
+em `runtime/world/otservbr.otbm`. Em instalações anteriores, guarde o mapa antigo
+junto ao backup antes de atualizá-lo. O mapa não é versionado.
 
 A limpeza por inatividade e a cobrança automática de aluguel ficam desativadas
 neste ambiente local. Os seeds têm datas antigas; os padrões de produção

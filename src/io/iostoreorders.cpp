@@ -9,23 +9,33 @@
 #include "io/iologindata.hpp"
 #include "kv/kv.hpp"
 
+#include <algorithm>
 #include <limits>
 
 namespace {
 	using IOStoreOrders::Order;
 	using Outcome = DBTransaction::Outcome;
 
-	CoinType walletType(bool transferable) {
-		return transferable ? CoinType::Transferable : CoinType::Normal;
-	}
+	struct WalletBalances {
+		uint32_t normal;
+		uint32_t transferable;
+	};
 
-	std::optional<uint32_t> lockWallet(Database &database, uint32_t accountId, bool transferable) {
-		const auto column = transferable ? "coins_transferable" : "coins";
-		const auto row = database.storeQuery(fmt::format("SELECT `{}` FROM `accounts` WHERE `id` = {} FOR UPDATE", column, accountId));
+	std::optional<WalletBalances> lockWallets(Database &database, uint32_t accountId) {
+		const auto row = database.storeQuery(fmt::format("SELECT `coins`, `coins_transferable` FROM `accounts` WHERE `id` = {} FOR UPDATE", accountId));
 		if (!row) {
 			return std::nullopt;
 		}
-		return row->getNumber<uint32_t>(column);
+		return WalletBalances { row->getNumber<uint32_t>("coins"), row->getNumber<uint32_t>("coins_transferable") };
+	}
+
+	bool updateWallet(uint32_t accountId, CoinType coinType, uint32_t balance, uint32_t amount, CoinTransactionType operation, const std::string &detail) {
+		if (amount == 0) {
+			return true;
+		}
+		auto &accounts = g_accountRepository();
+		return accounts.setCoins(accountId, coinType, balance)
+			&& accounts.registerCoinsTransaction(accountId, operation, amount, coinType, detail);
 	}
 
 	bool canSaveCharacter(Database &database, uint32_t playerGuid, uint32_t accountId, bool lock) {
@@ -37,7 +47,7 @@ namespace {
 
 	std::optional<Order> readOrder(Database &database, uint64_t id, bool lock) {
 		const auto row = database.storeQuery(fmt::format(
-			"SELECT `id`, `player_guid`, `account_id`, `offer_id`, `transferable`, `amount`, `detail`, `state` "
+			"SELECT `id`, `player_guid`, `account_id`, `offer_id`, `transferable`, `amount`, `normal_coins_used`, `detail`, `state` "
 			"FROM `store_orders` WHERE `id` = {}{}", id, lock ? " FOR UPDATE" : ""
 		));
 		if (!row) {
@@ -50,6 +60,7 @@ namespace {
 			row->getNumber<uint32_t>("offer_id"),
 			row->getNumber<uint8_t>("transferable") != 0,
 			row->getNumber<uint32_t>("amount"),
+			row->getNumber<uint32_t>("normal_coins_used"),
 			row->getString("detail"),
 			row->getString("state"),
 		};
@@ -70,8 +81,8 @@ IOStoreOrders::Reservation IOStoreOrders::reserve(uint32_t playerGuid, uint32_t 
 	uint64_t createdId = 0;
 	const auto outcome = DBTransaction::executeWithOutcome([&] {
 		// Reserve and refund both take the account row before the order row.
-		const auto balance = lockWallet(database, accountId, transferable);
-		if (!balance) {
+		const auto balances = lockWallets(database, accountId);
+		if (!balances) {
 			return false;
 		}
 		bool searched = false;
@@ -85,21 +96,19 @@ IOStoreOrders::Reservation IOStoreOrders::reserve(uint32_t playerGuid, uint32_t 
 			activeId = active->getNumber<uint64_t>("id");
 			return false;
 		}
-		if (*balance < amount) {
+		const auto fromTransferable = transferable ? std::min(amount, balances->transferable) : 0;
+		const auto fromNormal = amount - fromTransferable;
+		if (balances->normal < fromNormal) {
 			return false;
 		}
-		if (amount != 0) {
-			const auto coinType = walletType(transferable);
-			auto &accounts = g_accountRepository();
-			if (!accounts.setCoins(accountId, coinType, *balance - amount)
-				|| !accounts.registerCoinsTransaction(accountId, CoinTransactionType::Remove, amount, coinType, detail)) {
-				return false;
-			}
+		if (!updateWallet(accountId, CoinType::Transferable, balances->transferable - fromTransferable, fromTransferable, CoinTransactionType::Remove, detail)
+			|| !updateWallet(accountId, CoinType::Normal, balances->normal - fromNormal, fromNormal, CoinTransactionType::Remove, detail)) {
+			return false;
 		}
 		if (!database.executeQuery(fmt::format(
-				"INSERT INTO `store_orders` (`player_guid`, `account_id`, `offer_id`, `transferable`, `amount`, `detail`) "
-				"VALUES ({}, {}, {}, {}, {}, {})",
-				playerGuid, accountId, offerId, static_cast<int>(transferable), amount, database.escapeString(detail)
+				"INSERT INTO `store_orders` (`player_guid`, `account_id`, `offer_id`, `transferable`, `amount`, `normal_coins_used`, `detail`) "
+				"VALUES ({}, {}, {}, {}, {}, {}, {})",
+				playerGuid, accountId, offerId, static_cast<int>(transferable), amount, fromNormal, database.escapeString(detail)
 			))) {
 			return false;
 		}
@@ -172,10 +181,10 @@ const char* IOStoreOrders::resolve(uint64_t id, bool refund) {
 		return terminalState;
 	}
 	const auto outcome = DBTransaction::executeWithOutcome([&] {
-		std::optional<uint32_t> balance;
+		std::optional<WalletBalances> balances;
 		if (refund && original->amount != 0) {
-			balance = lockWallet(database, original->accountId, original->transferable);
-			if (!balance) {
+			balances = lockWallets(database, original->accountId);
+			if (!balances) {
 				return false;
 			}
 		}
@@ -189,15 +198,20 @@ const char* IOStoreOrders::resolve(uint64_t id, bool refund) {
 		if (order->state != "delivering" && !(refund && order->state == "reserved")) {
 			return false;
 		}
-		if (balance) {
-			if (order->amount > std::numeric_limits<uint32_t>::max() - *balance) {
+		if (balances) {
+			// Old normal-coin orders did not record the split. Their type identifies the wallet.
+			const auto toNormal = order->transferable ? order->normalCoinsUsed : order->amount;
+			if (toNormal > order->amount) {
 				return false;
 			}
-			const auto coinType = walletType(order->transferable);
+			const auto toTransferable = order->amount - toNormal;
+			if (toNormal > std::numeric_limits<uint32_t>::max() - balances->normal
+				|| toTransferable > std::numeric_limits<uint32_t>::max() - balances->transferable) {
+				return false;
+			}
 			const auto detail = fmt::format("Store refund {}: {}", order->id, order->detail);
-			auto &accounts = g_accountRepository();
-			if (!accounts.setCoins(order->accountId, coinType, *balance + order->amount)
-				|| !accounts.registerCoinsTransaction(order->accountId, CoinTransactionType::Add, order->amount, coinType, detail)) {
+			if (!updateWallet(order->accountId, CoinType::Transferable, balances->transferable + toTransferable, toTransferable, CoinTransactionType::Add, detail)
+				|| !updateWallet(order->accountId, CoinType::Normal, balances->normal + toNormal, toNormal, CoinTransactionType::Add, detail)) {
 				return false;
 			}
 		}

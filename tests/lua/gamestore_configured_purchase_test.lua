@@ -1,4 +1,5 @@
 -- Run from the repository root with Lua or LuaJIT.
+package.path = "data/libs/?.lua;" .. package.path
 local events, deferred, orderMode, selection
 local player = {}
 local offer = { name = "Configured offer", id = 70, price = 150, type = 1 }

@@ -908,7 +908,7 @@ botDepotLockerPct = 40
 -- ============================================================================
 -- E. BOT POPULATION, NAVIGATION, PARTIES, ROAM, LOOT, SUPPLY, QUESTS, HOUSES, FISHING
 -- ============================================================================
--- Number of bot players to load on startup. Default 200 (matches pre-997 behavior).
+-- Number of bot players to load on startup. Set to 0 to disable or 10 for a small test.
 -- Stratified-pick by level/voc/town from the bot pool (account_id=65000, currently 997 bots).
 botPlayersOnline = 500
 -- Optional comma-separated bot character GUIDs. Include these bots and fill the
@@ -1250,8 +1250,9 @@ botFidgetMaxItemValueGp = 1000  -- max NPC buy price (gp): item drops if 0 < buy
 -- nukes only (no AoE = no collateral). EDs paralyze a fleeing victim. Very rare, observer-gated,
 -- bounded by the 5% skull cap. 50/50 per gang: open with a nuke, or engage+trap first then nuke.
 botGangEnable            = true
-botGangRequireObserver   = true   -- only form near a real player / cast-viewer (spectacle gating)
-botGangTargetPlayers     = false  -- include real players as victims (false = bots-only)
+-- Only form near a real player or cast viewer. Target bots unless explicitly enabled for players.
+botGangRequireObserver   = true
+botGangTargetPlayers     = false
 botGangMinSize           = 5      -- attackers required for a raid (incl. initiator); summoned from town
 botGangMaxSize           = 6      -- (unused — raids gather exactly botGangMinSize)
 botGangRecruitRadius     = 5      -- tiles: pull idle bots in the same PZ to join
@@ -1479,7 +1480,8 @@ botAdvStoneDwellDummyMaxSec = 1800
 
 -- ---- Visual identity ----
 botMountChancePct             = 60    -- chance a bot is mounted at activation
-botPersonalityRerollOnRestart = true  -- reshuffle mount + outfit + colours every restart
+-- Reshuffle mount, outfit and colours every restart.
+botPersonalityRerollOnRestart = true
 
 -- ---- POI crowd cap ----
 -- Skip a POI if >= Count bots are already within Radius tiles. Exempts the
@@ -1650,7 +1652,6 @@ partyShareRangeMultiplier = 3.0
 botPartyMaxPct = 10
 botPopulationReferenceBots = ""  -- coloque GUIDs de bots perto do seu level
 
-botPlayersOnline = 500
 botDensityCapInnerLimitPct = 2.0
 botDensityCapMidLimitPct = 6.7
 botAdvStoneChestDummyCapPct = 8

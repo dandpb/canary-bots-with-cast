@@ -2,7 +2,7 @@
 
 The intelligent companion controller and autonomous explorer were merged into
 `dandpb/canary-bots-with-cast:main` in [PR #2](https://github.com/dandpb/canary-bots-with-cast/pull/2).
-The deployment follow-up also versions the two earlier VPS adjustments:
+This is a record of the original VPS follow-up. For the current install and startup behavior, use the [deployment guide](README.md#install-canary-with-bots-and-cast). The original adjustments were:
 
 - Startup loads bots serially in batches of 50, with a 35-second pause between
   batches and at most three attempts per failed load. Processing continues after
@@ -21,15 +21,15 @@ An upstream merge is independent of the fork's main branch.
 
 ## Verification
 
-Run from the repository root with Lua and repeat with LuaJIT:
+Run the current standalone checks from the repository root with LuaJIT:
 
 ```sh
-lua tests/lua/bot_startup_test.lua
-lua tools/bot_brain/test_startup_batches.lua
-lua tools/bot_brain/test_startup_batches.lua data/scripts/globalevents/bot_manager.lua online
-lua tools/bot_brain/test_player_commands.lua
-lua tools/bot_brain/test_reload.lua
-lua tools/bot_brain/test_reload_missing.lua
+luajit tests/lua/bot_startup_test.lua
+luajit tools/bot_brain/test_startup_batches.lua
+luajit tools/bot_brain/test_startup_batches.lua data/scripts/globalevents/bot_manager.lua online
+luajit tools/bot_brain/test_player_commands.lua
+luajit tools/bot_brain/test_reload.lua
+luajit tools/bot_brain/test_reload_missing.lua
 ```
 
 The nine-scenario startup suite covers slow loads, the 997-bot/twenty-batch case,

@@ -1,22 +1,22 @@
 # Docker Runtime Bootstrap & Test Data (`docker/data`)
 
 ## Overview
-Provides the container startup entrypoint script (`start.sh`) and optional test account/character SQL seed files (`01-test_account.sql`, `02-test_account_players.sql`) for Dockerized Canary deployments.
+Provides the Canary startup entrypoint (`start.sh`), the Compose database hook (`init-test-accounts.sh`), and test account and character seed files.
 
 ## Interface
-- `[start.sh:OT_DB_HOST]`, `[start.sh:OT_DB_PORT]`, `[start.sh:OT_DB_USER]`, `[start.sh:OT_DB_PASSWORD]`, `[start.sh:OT_DB_DATABASE]`, `[start.sh:OT_SERVER_IP]`, `[start.sh:OT_SERVER_LOGIN_PORT]`, `[start.sh:OT_SERVER_GAME_PORT]`, `[start.sh:OT_SERVER_STATUS_PORT]`, `[start.sh:OT_SERVER_TEST_ACCOUNTS]`, `[start.sh:OT_SERVER_DATA]`, `[start.sh:OT_SERVER_MAP]` — Environment variables configuring container database connection, server ports, data pack, and map download URL.
+- `start.sh` reads `CANARY_DB_*`, `CANARY_SERVER_*`, the protocol ports, `CANARY_DATA_PACK`, and `CANARY_MAP_URL`. `CANARY_BOT_PLAYERS_ONLINE` overrides `botPlayersOnline` when set.
+- `init-test-accounts.sh` is sourced by the official MariaDB entrypoint on a fresh Compose volume, after the schema and bot data. It imports the two SQL files when `CANARY_TEST_ACCOUNTS=true`.
 - `[01-test_account.sql:accounts]` — Inserts test accounts `100` (`dawn`) and `101..115` (`test1..test15`) into `accounts`.
 - `[02-test_account_players.sql:players]` — Inserts level 1, 8, and 500 test characters (`Rook Noob *`, `Sorcerer *`, `Druid *`, `Paladin *`, `Knight *`) for accounts `101..115` into `players`.
 
 ## Invariants
-- `[start.sh:60]` passes database credentials via `MYSQL_PWD` (never echoing `OT_DB_PASSWORD` or passing `-p` on CLI arguments) and unsets `MYSQL_PWD` before `exec ./canary`; blocks container startup in a retry loop (`sleep 5s`) until MySQL responds to `SHOW DATABASES;`.
-- `[start.sh:90]` imports `schema.sql`, runs `bash database/bots/import.sh` (and imports optional test account SQL files when `OT_SERVER_TEST_ACCOUNTS="true"`) only when table `server_config` does not yet exist in `$OT_DB_DATABASE`.
+- `start.sh` waits for MariaDB to answer `SELECT 1` and keeps the password out of the logs and command-line arguments.
+- When starting against a database without `server_config`, `start.sh` imports `schema.sql`, the bot data, and the optional test accounts. Compose imports these before Canary starts.
 
 ## Side Effects
-- `[start.sh:44]` downloads `$OT_SERVER_MAP` via `wget` to `data-otservbr-global/world/otservbr.otbm` when `OT_SERVER_DATA="data-otservbr-global"` and the map file is absent.
-- `[start.sh:76]` runs `mysqldump ... "$OT_DB_DATABASE" >/data/all_databases.sql` if `$OT_DB_DATABASE` already exists, or creates `$OT_DB_DATABASE` (`[start.sh:79]`), imports `schema.sql`, and executes `bash database/bots/import.sh` (`[start.sh:94]`).
-- `[start.sh:124]` queries `curl ifconfig.me/ip` when `OT_SERVER_IP="auto"`.
-- `[start.sh:139]` mutates `config.lua` via `sed -i` and an inline `python3` `json.dumps` replacement for `mysqlPass`, copies `config.lua`, `data/`, and `$OT_SERVER_DATA/` to `/data/server/` if present, sets `ulimit -c unlimited`, unsets `MYSQL_PWD`, and replaces the shell process with `exec ./canary`.
+- `start.sh` downloads the map via `curl` if the selected OTServBR Global map is missing. It backs up an existing Canary database at `/data/<database>.sql`.
+- With `CANARY_SERVER_IP=auto`, `start.sh` queries `ifconfig.me` for the advertised address.
+- The script writes the effective Lua settings, updates `/data/server/` if that directory exists, and executes `./canary`.
 
 ## Verification
-- From the repository root, run `bash -n docker/data/start.sh`. See the [Docker guide](../DOCKER.md) for a Compose deployment.
+- From the repository root, run `bash -n docker/data/start.sh` and `bash -n docker/data/init-test-accounts.sh`. See the [Docker guide](../DOCKER.md#validate-the-compose-file) for Compose validation.

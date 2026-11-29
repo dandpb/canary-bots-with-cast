@@ -26,6 +26,26 @@ the ARM64 Compose example. Mount the site's intended UID/GID permissions before
 starting. TLS terminates at your HTTPS proxy; HTTP binds to loopback port 8080
 unless configured otherwise.
 
+For an existing MyAAC installation, point `server_path` to a readable,
+trusted server directory with its `config.lua`. MyAAC 2.x reads scalar Lua
+assignments. When the game configuration uses dynamic Lua or is on another
+host, point MyAAC to its own minimal `config.lua` with the effective database,
+server name, address and game port. The Docker quickstart generates this file.
+Clear the site's cache after changing it. The distributed game template can
+also be read by MyAAC 2.0-beta.
+
+Keep normal player login on login-server's `/login`. To verify the cast list,
+post JSON to the installed endpoint:
+
+```sh
+curl --fail --header 'Content-Type: application/json' \
+  --data '{"type":"login","email":"@cast","password":""}' \
+  http://127.0.0.1:8080/login.php
+```
+
+Expect `playdata.characters` to contain the bots registered by the engine,
+including hibernating bots, and eligible live human broadcasters.
+
 The generated browser directory supplies its own isolation/MIME headers. Its WSS
 gateway remains a separate loopback bridge/TLS proxy described in the browser
 README. The existing desktop login endpoint remains available.

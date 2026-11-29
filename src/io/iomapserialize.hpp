@@ -39,7 +39,7 @@ public:
 private:
 	static bool SaveHouseInfoGuard();
 	static bool SaveHouseItemsGuard();
-	static bool addHouseTiles(DBInsert &rows, const House &house);
+	static bool addHouseTiles(DBInsert &rows, const House &house, std::size_t &pendingRows);
 	static void saveItem(PropWriteStream &stream, const std::shared_ptr<Item> &item);
 	static void saveTile(PropWriteStream &stream, const std::shared_ptr<Tile> &tile);
 

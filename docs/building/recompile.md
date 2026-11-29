@@ -24,7 +24,7 @@ Run this script in Linux, including Linux under WSL. It produces Linux ELF
 executables. For native Windows builds, use the
 [Windows CMake guide](<windows-(cmake).md>).
 
-Set up the compiler, Ninja and vcpkg using the [Ubuntu](ubuntu-24.04.md) or
+Set up the compiler, Ninja and vcpkg using the [Ubuntu](ubuntu.md) or
 [Debian](debian.md) guide first. CMake must meet the minimum in
 [`CMakePresets.json`](../../CMakePresets.json), currently 3.24. The script also
 uses Bash, Git, GNU coreutils, `grep`, `sed`, `readelf` from binutils and `flock`
@@ -235,7 +235,7 @@ wsl -d Ubuntu -- python3 ./tools/test_recompile.py -v
 Replace `Ubuntu` with the installed distribution's name if needed. The tests
 use temporary Linux fixtures and do not compile or start Canary. A normal
 build through WSL produces a Linux executable, even when launched from
-PowerShell. See the [WSL setup guide](wsl-ubuntu-24.04.md) for prerequisites.
+PowerShell. See the [WSL setup guide](wsl-ubuntu.md) for prerequisites.
 
 ## Validation without compiling Canary
 
@@ -255,9 +255,7 @@ interruption, cache reuse, command compatibility, output locks, optional
 restart requests, ARM64 environment selection and preservation of a running
 old executable. They also verify dry-run failure and up-to-date behavior.
 
-No game database or real service is used. The dedicated
-[`recompile script` workflow](../../.github/workflows/recompile.yml) runs these
-checks for relevant pull requests.
+These checks use temporary directories and can run locally with the commands above.
 
 ## Troubleshooting
 

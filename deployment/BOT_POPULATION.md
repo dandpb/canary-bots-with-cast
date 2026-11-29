@@ -32,6 +32,11 @@ test override.
 
 This is a startup selection, not continuous level matching. Build and deploy the
 matching game binary and `libbot_engine.so`, then restart the game service after
-changing it. The normal 50-bot startup batches and hibernation remain in effect;
-hibernating bots are registered members of the population. A later restart can
+changing it. Startup yields after each load and reports progress every 50 bots and at completion. Hibernating bots are registered members of the population. A later restart can
 select a different set as characters gain levels.
+
+For a ten-bot smoke test, set the existing `botPlayersOnline` assignment to
+`10` and restart. The [Compose overlay](README.md#local-docker-stack) defaults
+to ten. Expect `[BOT_BATCH]` to report ten successful loads, ten rows in
+`bot_active_players`, and the same ten names in the cast list when no humans
+are broadcasting. A value of zero disables bot loading.

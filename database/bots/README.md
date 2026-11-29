@@ -25,7 +25,7 @@ reference, and bot house ownership + furniture.
 - `[23_bot_onlinetime_reset.sql:players]` — Resets bot account (`account_id = 65000`) `onlinetime` values.
 - `[24_bot_state_persistence_saved_at.sql:bot_state_persistence]` — Adds `saved_at` column to `bot_state_persistence` for 24h restore window filtering.
 - `[25_bot_hunt_danger.sql:bot_hunt_danger]` — Creates `bot_hunt_danger` table for learned hunt-danger zones.
-- `[91_upstream_1525_schema.sql:server_config]` — Idempotent cutover reconciliation aligning a 15.00 bot database (`db_version=62`) with upstream 15.25 migrations (`56`–`59`).
+- `[91_upstream_1525_schema.sql:server_config]` — Optional offline schema repair for older binaries. Current servers migrate automatically.
 
 ## Prerequisites
 
@@ -103,16 +103,20 @@ ALTER TABLE `players`  AUTO_INCREMENT = 66100;
 ## Side Effects
 - `[import.sh:run]` connects to MySQL (`mysql -h "$DB_HOST" -P "$DB_PORT" -u "$DB_USER" "$DB_NAME"`) and creates/populates `bot_market_item_prices`, `bot_hunt_script_stats`, `accounts`, `players`, `player_storage`, `houses`, `tile_store`, `bot_state_persistence`, `bot_startup_config`, `bot_nav_events`, and `bot_test_commands`, and alters `player_charms`, `players`, and `accounts` auto-increment counters.
 
-## Schema and `db_version`
+## Schema and migration versions
 
-- The bot schema is **not** a numbered migration. `data-otservbr-global/migrations/` holds
-  upstream's files only, so `db_version` tracks upstream and upstream's own migrations always
-  apply. `tools/fork_delta_check.sh` fails if a fork-owned file appears there (#150).
-- `91_upstream_1525_schema.sql` is a **cutover-only** script, not part of the import above. It
-  reconciles a database last used by the 15.00 bot server (which our old `62.lua` left at
-  `db_version=62`) with upstream's migrations 56-59 and sets `db_version=59`. Run it once, with
-  canary stopped and after a mysqldump, before the 15.25 port binary first starts. It is
-  idempotent.
+The server tracks the official datapack migrations in `db_version` and the
+fork's Lua migrations in `bot_schema_version`. On first start, it verifies
+the 15.25 account, player and livestream schema, widens online time if needed
+and ensures durable store orders are available. It then resumes official
+migrations. Legacy fork markers 62–64 return to the official baseline of 59
+after the corresponding schema checks complete. Values above 64 are preserved.
+
+Back up the database with the game stopped, and test upgrades on a copy first.
+Keep character seeds out of an upgrade. Follow the
+[upgrade guide](../../deployment/README.md#upgrade-an-existing-installation)
+for the compatibility SQL. The optional `91_upstream_1525_schema.sql` can
+repair the schema offline and leaves both version keys untouched.
 
 ## Notes
 

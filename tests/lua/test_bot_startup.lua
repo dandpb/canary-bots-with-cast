@@ -5,6 +5,8 @@
 -- Adapted from dandpb's PR #3 (tests/lua/bot_startup_test.lua, tools/bot_brain/test_startup_batches.lua).
 local scriptPath = arg and arg[1] or "data/scripts/globalevents/bot_manager.lua"
 local passed = 0
+GAME_STATE_SHUTDOWN = 1
+dofile("data-otservbr-global/lib/core/storages.lua")
 
 local function check(condition, message)
 	if not condition then
@@ -25,16 +27,14 @@ local function startup(options)
 	local startupEvent
 	BOT_CONFIG = { TARGET_ONLINE = options.target or #names, BOT_ACCOUNT_ID = 65000, MANAGER_INTERVAL = 10000 }
 	BotPlayers = {}
-	BotStorages = {
-		apply = function(player)
-			state.storagesApplied[player:getGuid()] = true
-			return 3, 1
+	configKeys = { BOT_PERSONALITY_REROLL_ON_RESTART = "reroll", BOT_PLAYERS_SHOW_AS_ONLINE = "online", BOT_POPULATION_REFERENCE_BOTS = "references" }
+	configManager = {
+		getBoolean = function(key) return key == "online" and options.showOnline ~= false end,
+		getString = function(key)
+			check(key == "references", "unexpected string config lookup")
+			return ""
 		end,
 	}
-	configKeys = { BOT_PERSONALITY_REROLL_ON_RESTART = "reroll", BOT_PLAYERS_SHOW_AS_ONLINE = "online" }
-	configManager = { getBoolean = function(key)
-		return key == "online" and options.showOnline ~= false
-	end }
 	GlobalEvent = function(name)
 		local event = { register = function() end, interval = function() end }
 		if name == "BotStartup" then
@@ -82,6 +82,7 @@ local function startup(options)
 	end
 	Game = {
 		createTile = function() end,
+		getGameState = function() return 0 end,
 		monotonicMs = function() return state.now end,
 		botRestoreStates = function() end,
 		loadBotPlayer = function(name)
@@ -99,6 +100,10 @@ local function startup(options)
 			local guid = tonumber(name:match("%d+"))
 			local player = {
 				getGuid = function() return guid end,
+				setStorageValue = function(_, key, value)
+					check(type(key) == "number" and type(value) == "number", "quest access must use configured storage keys")
+					state.storagesApplied[guid] = true
+				end,
 				registerEvent = function(_, event)
 					check(event == "BotDeath", "loaded players must retain their death handler")
 				end,
@@ -175,19 +180,11 @@ test("slow loads (one per slice) get a bounded backoff", function()
 	check(s.loaded == 49 and s.maxPending == 1, "slow startup lost bots or overlapped loads")
 end)
 
-test("healthy loads are batched into slices, so 500 x 100 ms costs ~60 s, not ~100 s", function()
+test("each 100 ms load yields to the dispatcher before the next load", function()
 	local s = startup({ target = 500, loadMs = 100 })
 	check(s.loaded == 500 and #s.calls == 500, "population was lost or loaded twice")
-	local elapsed = s.calls[#s.calls].finish
-	check(elapsed <= 62000, string.format("healthy startup took %.1fs", elapsed / 1000))
-	-- Every slice ends with a yield: the dispatcher is never held past one slice + one load.
-	local sliceStart = s.calls[1].start
 	for i = 2, #s.calls do
-		if gap(s, i) > 0 then
-			check(gap(s, i) >= 100, "a slice yielded for less than the timer floor")
-			sliceStart = s.calls[i].start
-		end
-		check(s.calls[i].finish - sliceStart <= 600, "a slice held the dispatcher too long")
+		check(gap(s, i) == 400, "the yield must be four times the measured load cost")
 	end
 end)
 
@@ -202,7 +199,7 @@ test("997 instant loads finish well under 100 s of scheduler time", function()
 	check(batches == 20, "progress every 50 bots + the final partial batch, got " .. batches)
 end)
 
-local function sliceGaps(s)
+local function loadGaps(s)
 	local gaps = {}
 	for i = 2, #s.calls do
 		if gap(s, i) > 0 then gaps[#gaps + 1] = gap(s, i) end
@@ -210,10 +207,9 @@ local function sliceGaps(s)
 	return gaps
 end
 
-test("dispatcher lag raises the yield and healthy slices lower it again", function()
-	-- 100 ms loads: five per 500 ms slice, no registration pressure, so the yield is the floor.
-	local s = startup({ target = 50, loadMs = 100, dispatcherLag = { [3] = 200 } })
-	local g = sliceGaps(s)
+test("dispatcher lag raises the yield and healthy loads lower it again", function()
+	local s = startup({ target = 50, dispatcherLag = { [3] = 200 } })
+	local g = loadGaps(s)
 	check(g[1] == 100 and g[2] == 300, "test did not simulate a late callback")
 	check(g[3] == 800, "a 200 ms late timer must yield 4 x 200 ms, got " .. tostring(g[3]))
 	check(g[4] == 400 and g[5] == 200 and g[6] == 100, "the yield did not halve back to the floor")
@@ -221,18 +217,18 @@ test("dispatcher lag raises the yield and healthy slices lower it again", functi
 end)
 
 test("a single slow load raises the yield, capped at 1 s", function()
-	local s = startup({ target = 20, loadMs = 100, loadMsFor = { ["Bot 8"] = 250 } })
-	local g = sliceGaps(s)
-	check(g[2] == 600, "a 250 ms load must yield 4 x 150 ms, got " .. tostring(g[2]))
+	local s = startup({ target = 20, loadMsFor = { ["Bot 8"] = 250 } })
+	local g = loadGaps(s)
+	check(g[7] == 100 and g[8] == 1000, "a 250 ms load must increase the next yield to 1 s")
 	local slow = startup({ target = 5, loadMs = 900 })
-	for _, v in ipairs(sliceGaps(slow)) do
+	for _, v in ipairs(loadGaps(slow)) do
 		check(v == 1000, "the yield must cap at 1 s")
 	end
 end)
 
 test("the first event's lateness (server startup task) is not counted as pressure", function()
-	local s = startup({ target = 15, loadMs = 100, dispatcherLag = { [1] = 9000 } })
-	check(sliceGaps(s)[1] == 100, "boot-time lateness inflated the first yield")
+	local s = startup({ target = 15, dispatcherLag = { [1] = 9000 } })
+	check(loadGaps(s)[1] == 100, "boot-time lateness inflated the first yield")
 end)
 
 test("transient nil load retries on the same slot before advancing", function()
@@ -279,13 +275,17 @@ test("hidden bots never touch players_online", function()
 	end
 end)
 
-test("visible bots are synced to players_online once, after loading", function()
+test("visible bots are published during loading and synced at the end", function()
 	local s = startup({ target = 51 })
-	local inserts = 0
+	local batches, finalSyncs = 0, 0
 	for _, query in ipairs(s.queries) do
-		if query:find("INSERT IGNORE INTO `players_online`", 1, true) then inserts = inserts + 1 end
+		if query:find("SELECT `player_id` FROM `bot_active_players`", 1, true) then
+			batches = batches + 1
+		elseif query:find("INSERT IGNORE INTO `players_online`", 1, true) then
+			finalSyncs = finalSyncs + 1
+		end
 	end
-	check(inserts == 1, "players_online sync must run exactly once")
+	check(batches == 2 and finalSyncs == 1, "expected the full and partial batches plus one final sync")
 end)
 
 test("zero target and empty pool schedule no loads", function()

@@ -30,6 +30,24 @@ ITEM_MANA_CASK_START, ITEM_MANA_CASK_END = 25889, 25893
 ITEM_SPIRIT_CASK_START, ITEM_SPIRIT_CASK_END = 25899, 25902
 ITEM_DECORATION_KIT = 23398
 ITEM_ATTRIBUTE_DESCRIPTION, ITEM_ATTRIBUTE_STORE = "description", "store"
+RETURNVALUE_NOERROR = 0
+Game = {
+	createItem = function(id, count)
+		assert(id == ITEM_DECORATION_KIT and count == 1)
+		return {
+			attributes = {},
+			custom = {},
+			setAttribute = function(self, key, value)
+				self.attributes[key] = value
+				return true
+			end,
+			setCustomAttribute = function(self, key, value)
+				self.custom[key] = value
+				return true
+			end,
+		}
+	end,
+}
 function systemTime()
 	return 1
 end
@@ -60,17 +78,9 @@ for _, path in ipairs({ "house_decorations", "house_furniture" }) do
 			assert(itemNames[offer.itemtype] == expectedName, offer.name .. " delivers a different item")
 			local kits = {}
 			local inbox = {
-				addItem = function(_, id, count)
-					assert(id == ITEM_DECORATION_KIT and count == 1)
-					local kit = { attributes = {}, custom = {} }
-					function kit:setAttribute(key, value)
-						self.attributes[key] = value
-					end
-					function kit:setCustomAttribute(key, value)
-						self.custom[key] = value
-					end
+				addItemEx = function(_, kit)
 					table.insert(kits, kit)
-					return kit
+					return RETURNVALUE_NOERROR
 				end,
 			}
 			local player = {
@@ -81,7 +91,7 @@ for _, path in ipairs({ "house_decorations", "house_furniture" }) do
 					return inbox
 				end,
 			}
-			purchases.processHouseRelatedPurchase(player, offer)
+			assert(purchases.processHouseRelatedPurchase(player, offer))
 			assert(#kits == offer.count, "incorrect number of decoration kits")
 			for _, kit in ipairs(kits) do
 				assert(itemNames[kit.custom.unWrapId] == expectedName, "kit unwraps into a different item")

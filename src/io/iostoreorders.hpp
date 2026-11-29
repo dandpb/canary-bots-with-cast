@@ -12,6 +12,7 @@ namespace IOStoreOrders {
 		uint32_t offerId;
 		bool transferable;
 		uint32_t amount;
+		uint32_t normalCoinsUsed;
 		std::string detail;
 		std::string state;
 	};

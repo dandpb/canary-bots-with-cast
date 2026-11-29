@@ -63,6 +63,19 @@ TEST(DatabaseMigration, RefusalKeepsVersionAndBlocksLaterMigrationsUntilRetry) {
 	EXPECT_EQ(DatabaseManager::getDatabaseVersion(), 58);
 	EXPECT_TRUE(DatabaseManager::getDatabaseConfig("migration_test", marker));
 	EXPECT_EQ(marker, 1);
+
+	std::ofstream(directory / "59.lua") << "function onUpdateDatabase() return true end\n";
+	std::ofstream(directory / "60.lua") << "function onUpdateDatabase() return true end\n";
+	EXPECT_TRUE(DatabaseManager::updateDatabase(directory, "db_version", 59));
+	EXPECT_EQ(DatabaseManager::getDatabaseVersion(), 59);
+
+	std::ofstream(directory / "1.lua") << "function onUpdateDatabase() return true end\n";
+	EXPECT_TRUE(DatabaseManager::updateDatabase(directory, "bot_schema_version", 1));
+	EXPECT_TRUE(DatabaseManager::getDatabaseConfig("bot_schema_version", marker));
+	EXPECT_EQ(marker, 1);
+	EXPECT_EQ(DatabaseManager::getDatabaseVersion(), 59);
+	EXPECT_TRUE(DatabaseManager::updateDatabase(directory));
+	EXPECT_EQ(DatabaseManager::getDatabaseVersion(), 60);
 }
 
 TEST(DatabaseTransaction, FalseCallbackRollsBackAllPreviousStatements) {

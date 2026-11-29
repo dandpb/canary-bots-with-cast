@@ -1,4 +1,5 @@
 -- Run from the repository root with Lua or LuaJIT.
+package.path = "data/libs/?.lua;" .. package.path
 local stored, blocked, usedCapacity, premiumResult, vipGranted, vipUntil
 local returns = { success = 0, refusal = 5 }
 RETURNVALUE_NOERROR = returns.success
@@ -20,6 +21,11 @@ end }
 
 function Condition()
 	return {}
+end
+
+function BatchUpdate(actor)
+	assert(actor == Player)
+	return { add = function() end, delete = function() end }
 end
 
 function ItemType(id)

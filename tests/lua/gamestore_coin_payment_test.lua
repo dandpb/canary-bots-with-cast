@@ -1,4 +1,5 @@
 -- Run from the repository root with Lua or LuaJIT.
+package.path = "data/libs/?.lua;" .. package.path
 local actionPath = arg and arg[1] or "data/scripts/actions/items/store_coins.lua"
 local paymentPath = arg and arg[2] or "data/libs/gamestore/player.lua"
 local action = { id = function() end, register = function() end }
@@ -35,6 +36,7 @@ assert(action.onUse(actor, token))
 assert(redemptions == 3 and messages == 1 and effects == 1, "removal of an already credited token cannot report another credit")
 
 local balances, history, boostCount, charged, reportedBalance = 0, {}, 2, nil, 100
+local combinedCharge
 package.preload["gamestore.senders"] = function()
 	return { sendStoreBalanceUpdating = function() balances = balances + 1 end }
 end
@@ -57,6 +59,10 @@ local buyer = setmetatable({
 		return approve
 	end,
 	removeTransferableCoins = function() return approve end,
+	removeTransferableAndTibiaCoins = function(_, amount)
+		combinedCharge = amount
+		return approve
+	end,
 	addTibiaCoins = function() return approve end,
 	addTransferableCoins = function() return approve end,
 	kv = function()
@@ -76,5 +82,15 @@ reportedBalance = 100
 approve = true
 assert(buyer:makeCoinTransaction(offer))
 assert(balances == 1 and history[1] == -20 and boostCount == 3 and charged == 20 and offer.price == 8)
+
+reportedBalance = 6
+local transferableOffer = { price = 10, name = "Fixture", coinType = GameStore.CoinType.Transferable }
+assert(buyer:canPayForOffer(transferableOffer.price, transferableOffer.coinType), "eligible offers can use both coin balances")
+approve = false
+assert(not buyer:makeCoinTransaction(transferableOffer))
+assert(combinedCharge == 10 and balances == 1 and #history == 1, "combined debit failure cannot publish a purchase")
+approve = true
+assert(buyer:makeCoinTransaction(transferableOffer))
+assert(balances == 2 and history[2] == -10)
 
 print("PASS: Store Coins retain refused tokens and propagate actual payment results")

@@ -24,6 +24,7 @@ The `src/io` component implements Canary's binary file loaders (`OTB::Loader`, `
 
 ## Invariants
 
+- `IOMapSerialize` writes house tile stacks back to front. Restoration inserts saved items before others in the same top layer to keep the stack order stable across restarts and read existing saves.
 - `[fileloader.hpp:PropStream::read]` / `[fileloader.hpp:PropWriteStream::write]` / `[filestream.cpp:FileStream::read]` — Static assertion requires `std::is_trivially_copyable_v<T>`.
 - `[iologindata.cpp:IOLoginData::capturePlayerSave]` / `[iologindata.cpp:IOLoginData::persistPlayerSave]` / `[iologindata.cpp:IOLoginData::acknowledgePlayerSave]` — `capturePlayerSave` must run on the dispatcher thread using a statement-capturing `Database::ScopedConnection` without touching the live SQL connection; `persistPlayerSave` captures `db.transactionContext()` inside `DBTransaction::executeWithinTransaction` on the SQL worker (retrying up to 5 times with exponential backoff only on InnoDB deadlock `db.canRetryDeadlock(connection)`); `acknowledgePlayerSave` commits the storage and forge deltas back to the in-memory `Player` only after persistence succeeds.
 - `[iologindata.cpp:IOLoginData::saveOnlyDataForOnlinePlayer]` — Immediately returns without writing if `player->isOffline()`, preventing partial offline player loads from overwriting forge, bosstiary, wheel, or storage tables.

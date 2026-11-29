@@ -1,5 +1,6 @@
 -- Lua orchestration preserves the authoritative native handoff and live cache.
 Position = function(x,y,z) return {x=x,y=y,z=z} end
+configKeys = setmetatable({}, { __index = function(_, name) return name end })
 local errors, commands, ticks = {}, {}, 0
 logger = {info=function() end,warn=function() end,error=function(message) errors[#errors+1]=message end}
 db = {query=function() return true end,storeQuery=function() return false end}

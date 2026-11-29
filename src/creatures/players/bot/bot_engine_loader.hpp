@@ -10,6 +10,7 @@
 #include "creatures/players/bot/bot_engine_interface.hpp"
 
 #include <filesystem>
+#include <memory>
 
 class BotEngineLoader {
 public:
@@ -35,35 +36,13 @@ public:
 #endif
 	}
 
-	// Hot-reload: verify the new .so's ABI marker, then destroy engine, dlclose, dlopen
-	// the new .so, create engine. A refused library leaves the running engine untouched
-	// (isLoaded() stays true) and returns false; lastError() says why.
-	//
-	// Windows returns false WITHOUT touching the engine. It deliberately does not
-	// destroy-and-recreate in place: the engine's ~200 file-scope `inline` globals
-	// (party sessions, gang sessions, loot runs, per-guid cooldowns) are wiped on
-	// Linux only because dlclose unloads the whole image. Statically linked they
-	// would survive, and a fresh BotEngine reading stale guid-keyed state is exactly
-	// the failure class the "fresh engine every load" design was bought to avoid
-	// (see bot_engine_impl.hpp:6362). Restarting the process reproduces the Linux
-	// guarantee exactly -- and on a local dev box a restart costs seconds, which is
-	// the whole reason hot-reload exists on the production host and not here.
+	// Prepare a distinct module first, then hand off the roster on the dispatcher.
+	// Any failure before the ownership swap preserves the active engine.
 	bool reload();
 
-	// ABI pre-flight (#58): read the ABI marker out of the library file (no dlopen) and
-	// compare it with this executable's tag. Used by `/cavebot reload` before it touches
-	// any bot. On success detail holds a short tag; on failure the reason.
-	// #114: it stages the private copy reload() will open and verifies THAT, so one
-	// `/cavebot reload` scans the library once, and the bytes verified are the bytes loaded.
-	// Fails ("restart required") when no engine is loaded: reload() cannot start one.
-	// Windows (#114 item 3): there is no library file and nothing to swap in, so it always
-	// fails with a "restart the server" detail and scans/stages nothing. Failing HERE is what
-	// keeps `/cavebot reload` zero-residue: the Lua flow would otherwise force-deactivate and
-	// re-activate every awake bot before Game.botReload() refused.
+	// Snapshot and verify the ABI marker before loading any module code.
 	bool checkLibrary(std::string& detail);
 
-	// #114 (review): drop the copy checkLibrary() staged when the reload that was meant to use it
-	// is aborted (the Lua flow's CSV pre-flight or prefix failure). Idempotent.
 	void discardLibraryCheck() {
 		dropPreflightCopy();
 	}
@@ -73,10 +52,7 @@ public:
 		return lastError_;
 	}
 
-	// Two-phase ticket API (our fork) layered over the same single-shot reload flow, so the
-	// Lua prepare/commit/cancel bindings and the native reload() share one ownership model.
-	// prepareReload() runs the ABI pre-flight and stages the private copy; commitReload()
-	// consumes it via reload() + initialize(); cancelReload() drops the staged copy.
+	// Prepare owns the validated, initialized module until the matching ticket commits or cancels.
 	bool prepareReload();
 	bool commitReload(uint64_t ticket);
 	void cancelReload(uint64_t ticket);
@@ -101,6 +77,7 @@ public:
 	BotEngineLoader& operator=(const BotEngineLoader&) = delete;
 
 private:
+	friend struct std::default_delete<BotEngineLoader>;
 	BotEngineLoader() = default;
 	~BotEngineLoader();
 
@@ -117,13 +94,7 @@ private:
 	std::string soPath_;
 	std::string loadedCopyPath_; // temp copy path used during hot-reload (unique inode)
 	std::string lastError_;
-	// #114: a copy staged + verified by checkLibrary(), consumed by the reload() right after it.
 	std::string preflightCopyPath_;
-	std::string preflightDetail_;
-	int64_t preflightAtMs_ = 0;
-	// Identity of soPath_ when the copy was staged: reload() reuses the copy only if it still matches.
-	uintmax_t preflightSrcSize_ = 0;
-	std::filesystem::file_time_type preflightSrcMtime_ {};
 
 	// Factory function types exported by the .so
 	using CreateFunc = IBotEngine* (*)();
@@ -135,6 +106,8 @@ private:
 	// Ticket/phase state for the prepare/commit/cancel API (our fork).
 	std::string phase_ = "idle";
 	uint64_t preparedTicket_ = 0;
+	uint64_t nextTicket_ = 0;
+	std::unique_ptr<BotEngineLoader> candidate_;
 	// One-shot guard: loadHuntData() runs exactly once per engine instance. reload()
 	// initializes the fresh engine before restoring the captured roster, so the
 	// initialize() call in commitReload() afterwards must be a no-op rather than a
