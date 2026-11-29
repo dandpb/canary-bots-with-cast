@@ -38,3 +38,23 @@ character list to follow it and wake it if it is hibernating. For a human
 broadcasting with `!livestream on`, connect as `@livestream`. To use the fork's
 separate human `/cast on` command, enable `allowPlayerCast` on the server and
 connect as `@cast`. The server controls whether a human cast appears.
+
+## Linux without an audio device
+
+The [OTClient 4.2 audio patch](otclient-4.2-no-audio-device.patch) prevents
+OpenAL errors from interrupting the client when it has no audio device.
+It applies to OTClient Redemption tag `4.2` at commit
+`4955a3fa22d5f5456ec6c658187fd2901545b750`.
+
+From the directory containing both checkouts, apply the patch to a clean
+`otclient` checkout of that tag and rebuild the client using the
+[OTClient build guide](https://github.com/opentibiabr/otclient/blob/4955a3fa22d5f5456ec6c658187fd2901545b750/docs/building/ubuntu.md).
+
+```sh
+git -C otclient apply --check ../canary-bots-with-cast/deployment/client/otclient-4.2-no-audio-device.patch
+git -C otclient apply ../canary-bots-with-cast/deployment/client/otclient-4.2-no-audio-device.patch
+```
+
+In Linux QA, a diagnostic build with these audio changes kept a bot cast
+connected and moving for 8 minutes and 45 seconds through two bot engine
+reloads, with 10 bots loaded and no virtual audio device.
