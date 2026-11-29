@@ -1240,7 +1240,7 @@ bool BotEngine::brainPartyMove(BotState &bot, const Position &leaderPosition) {
 		const auto purchased = brainSupplyItems(player, npc);
 		const bool stocked = !purchased.empty() && std::all_of(purchased.begin(), purchased.end(), [&](const auto &item) { return player->getItemTypeCount(item.itemId) >= 20; });
 		if (stocked && brainPotions(player) > session.potions) {
-			if (!player->getParty() && brain_->isAutonomous(bot.guid)) {
+				if (!player->getParty() && brain_->isAutonomous(bot.guid)) {
 				finishBrain(bot, "completed", "supplies_bought");
 				return true;
 			}
