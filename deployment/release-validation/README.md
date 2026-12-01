@@ -34,7 +34,8 @@ project for every run and removes that project's test volumes when finished.
 
 ## Load comparison
 
-Run the workflow manually with `run_load` selected, or run locally:
+Run the workflow manually with `run_load` selected or push a release QA
+branch named `qa/release-*`. To compare performance locally:
 
 ```sh
 python3 deployment/release-validation/validate_stack.py --scenario load \

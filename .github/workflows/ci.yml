@@ -3,7 +3,7 @@ name: CI
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [main, "qa/release-*"]
   workflow_dispatch:
     inputs:
       run_load:
@@ -222,7 +222,7 @@ jobs:
             --output "$RUNNER_TEMP/canary-release-qa"
 
       - name: Measure load at 10, 50 and 500 bots
-        if: ${{ inputs.run_load }}
+        if: ${{ inputs.run_load || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/qa/release-')) }}
         run: >-
           python deployment/release-validation/validate_stack.py --scenario load
           --image canary-release-qa:local --map "$RUNNER_TEMP/otservbr.otbm"
