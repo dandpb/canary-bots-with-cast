@@ -157,11 +157,15 @@ class Stack:
             assert self.sql("SELECT value FROM server_config WHERE config='db_version'") == "64"
             assert self.sql("SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() "
                             "AND TABLE_NAME='players' AND COLUMN_NAME='expert_pvp_mode'") == "0"
-        player = self.player()
-        assert player, "Expected the ordinary test character before starting Canary"
+        # The fresh seed has a position of (0, 0, 0), which the server resolves to the temple.
+        # Give the checkpoint a real tile on the pinned map and a nonzero bank balance.
+        self.sql(f"UPDATE players SET posx=32069, posy=31901, posz=6, balance=12345 WHERE name='{PLAYER}'")
+        checkpoint = self.player()
+        assert checkpoint, "Expected the ordinary test character before starting Canary"
         self.run("up", "-d", "--build", timeout=600)
         self.ready()
-        assert self.player() == player, "Player changed during startup or schema migration"
+        current = self.player()
+        assert current == checkpoint, f"Player changed during startup or schema migration: {checkpoint!r} -> {current!r}"
 
     def player(self):
         return self.sql(
