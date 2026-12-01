@@ -1,0 +1,8 @@
+# Exportações da instalação particular do cliente 15.25.
+/assets/native/
+/assets/native-monsters.js
+/assets/native-spells.js
+/guia-de-iniciantes.pdf
+/index-local.html
+*.zip
+__pycache__/

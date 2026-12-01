@@ -1,0 +1,25 @@
+.native-media { min-width: 0; }
+.native-media-choice { margin-bottom: .55rem; }
+.native-media-choice label { display: block; font-weight: 700; font-size: .9rem; }
+.native-media-choice select { min-height: 2.75rem; width: 100%; color: var(--ink); background: var(--paper-light); border: 1px solid #817456; border-radius: .25rem; padding: .3rem .48rem; }
+.native-media-stage {
+  min-height: 8.6rem;
+  display: grid;
+  place-items: center;
+  border: 1px solid #596858;
+  border-radius: .29rem;
+  background-color: #11241a;
+  background-image: linear-gradient(90deg, #adc7ab16 1px, transparent 1px), linear-gradient(#adc7ab16 1px, transparent 1px);
+  background-size: 1.1rem 1.1rem;
+  padding: .55rem;
+}
+.native-media-stage canvas { width: clamp(5.5rem, 55%, 11rem); max-width: 100%; max-height: 9.75rem; object-fit: contain; image-rendering: pixelated; }
+.native-media p { font-size: .85rem; line-height: 1.4; overflow-wrap: anywhere; }
+.native-media-caption { font-weight: 650; }
+.native-media-frame { opacity: .9; font-variant-numeric: tabular-nums; }
+.native-media-controls { display: flex; flex-wrap: wrap; gap: .36rem; margin-top: .6rem; }
+.native-media-controls button { border: 1px solid #ac956c; border-radius: .27rem; min-height: 2.75rem; padding: .3rem .58rem; color: var(--ink); background: var(--gold); font-size: .85rem; font-weight: 700; }
+.native-media-controls .native-media-step { color: var(--ink); background: var(--paper-light); }
+.native-media-controls button:hover { background: #f5daac; }
+.native-media-status:empty { display: none; }
+.spell-original-icon { display: inline-block; vertical-align: middle; margin-inline-end: .4rem; image-rendering: pixelated; }

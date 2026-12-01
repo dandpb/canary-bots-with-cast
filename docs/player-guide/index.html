@@ -1,0 +1,337 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <meta name="description" content="Aprenda a jogar no Canary. Compare vocações e magias, consulte o bestiário, explore caças no mapa e descubra o Brain, o mercado e as casas.">
+  <title>Guia Canary | Seu primeiro dia no jogo</title>
+  <link rel="icon" href="data:,">
+  <link rel="preload" as="image" href="assets/capa.png">
+  <link rel="stylesheet" href="assets/guia.css">
+  <link rel="stylesheet" href="assets/bestiario.css">
+  <link rel="stylesheet" href="assets/spell-visuals.css">
+  <link rel="stylesheet" href="assets/native-media.css">
+  <script defer src="assets/map-data.js"></script>
+  <script defer src="assets/atlas.js"></script>
+  <script defer src="assets/monster-data.js"></script>
+  <!-- Local client catalogs -->
+  <script defer src="assets/native-media.js"></script>
+  <script defer src="assets/bestiario.js"></script>
+  <script defer src="assets/guia.js"></script>
+  <script defer src="assets/spell-visuals.js"></script>
+</head>
+<body id="topo">
+  <a class="skip-link" href="#conteudo">Ir para o conteúdo</a>
+  <header class="masthead">
+    <div class="wrap masthead-inner">
+      <a class="brand" href="#topo"><span class="compass" aria-hidden="true">✦</span> Guia Canary</a>
+      <nav aria-label="Capítulos do guia">
+        <a href="#comecar">Começar</a><a href="#vocacoes">Vocações e magias</a><a href="#cacas">Caças</a><a href="#monstros">Bestiário</a><a href="#brain">Brain</a><a href="#economia">Mercado e casas</a><a href="#videos">Vídeos</a>
+      </nav>
+      <a class="button button-outline pdf-link" href="guia-de-iniciantes-publico.pdf">PDF para imprimir</a>
+    </div>
+  </header>
+
+  <main id="conteudo">
+    <section class="hero" aria-labelledby="titular">
+      <div class="wrap hero-inner">
+        <h1 id="titular">Seu primeiro dia<br>no Canary</h1>
+        <p>Crie seu personagem, escolha uma caça e descubra como pedir ajuda no jogo.</p>
+        <div class="actions"><a class="button button-gold" href="#comecar">Começar a jogar</a><a class="button button-outline" href="#cacas">Explorar as caças</a></div>
+      </div>
+    </section>
+
+    <div class="quick-band">
+      <div class="wrap quick-grid">
+        <h2>Comece no seu ritmo</h2>
+        <a href="#login"><span class="quick-symbol" aria-hidden="true">◇</span><span><strong>Entre no jogo</strong><small>Conta, cliente e os primeiros controles.</small></span></a>
+        <a href="#mochila"><span class="quick-symbol" aria-hidden="true">▣</span><span><strong>Prepare sua mochila</strong><small>Configure a cura e leve o que precisa para voltar.</small></span></a>
+        <a href="#cacas"><span class="quick-symbol" aria-hidden="true">✧</span><span><strong>Planeje a primeira caça</strong><small>Escolha uma região e veja entrada, piso e retorno.</small></span></a>
+      </div>
+    </div>
+
+    <section id="comecar" class="wrap chapter" aria-labelledby="inicio-titulo">
+      <div class="chapter-intro">
+        <h2 id="inicio-titulo">Da conta à primeira saída</h2>
+        <p>Dedique a primeira sessão a encontrar o depósito, testar a cura e fazer uma saída curta. Voltar em segurança já é progresso.</p>
+      </div>
+      <div class="editorial-grid">
+        <div class="steps">
+          <article id="login">
+            <h3>Entre pelo OTClient</h3>
+            <p>Crie a conta e o personagem pelo site indicado pelo servidor. No OTClient Redemption 4.2, configure o protocolo <strong>1525</strong>, os assets correspondentes e <strong>HTTP login</strong>. Use o endereço de login fornecido pelo operador. No WSL local do projeto ele é <code>http://127.0.0.1:8080/login.php</code>. Em uma instalação pelo Compose genérico o endereço padrão é <code>http://127.0.0.1:8088/login</code>.</p>
+            <p>Ande com as setas ou clique no chão. Use a <strong>Battle List</strong> para selecionar um inimigo. Abra a mochila, acesse as opções de atalhos e teste a tecla de cura ou poção onde estiver seguro.</p>
+          </article>
+          <article>
+            <h3>Se começar em Dawnport</h3>
+            <p>Se escolheu Monk no MyAAC, siga <a href="#rota-monk">a rota para Blue Valley</a>. Para as quatro vocações clássicas, procure <strong>Inigo</strong> e fale <code>hi</code>, depois <code>hints</code> ou <code>vocations</code>. Experimente os equipamentos das saídas do posto e enfrente um monstro de cada vez. Ao nível 8, fale com <strong>Oressa</strong> no templo.</p>
+            <ul>
+              <li><strong>Knight</strong> — <code>hi</code> → <code>choosing</code> → <code>close</code> → <code>yes</code>.</li>
+              <li><strong>Paladin, Druid ou Sorcerer</strong> — <code>hi</code> → <code>decided</code> → nome da vocação em inglês → <code>yes</code>.</li>
+            </ul>
+            <p>Recolha o equipamento depois da porta da vocação. Com <strong>Captain Dreadnought</strong>, use <code>hi</code> → <code>passage</code> → cidade → <code>yes</code>. Thais e Venore estão entre os destinos de Dawnport.</p>
+            <p class="map-links"><a href="#atlas-workbench" data-map-landmark="npc-1">Inigo no mapa</a><a href="#atlas-workbench" data-map-landmark="npc-2">Oressa no mapa</a><a href="#atlas-workbench" data-map-landmark="npc-3">Capitão no mapa</a></p>
+            <p><a href="#vocacoes">Compare as vocações e veja as primeiras magias</a>.</p>
+          </article>
+          <article>
+            <h3>Encontre seus pontos de apoio</h3>
+            <p>Em Thais, o <strong>Guide Luke</strong>, perto do porto, marca lugares úteis no minimapa do jogo. Diga <code>hi</code> → <code>map</code> → <code>yes</code>. Identifique templo, depósito, banco e loja de suprimentos. Em seguida, marque a entrada da caça e o caminho da volta no cliente.</p>
+            <p>Para viajar de Thais a Venore, fale com <strong>Captain Bluebear</strong> no porto. Diga <code>hi</code>, <code>Venore</code>, leia o preço mostrado e confirme com <code>yes</code>.</p>
+            <p class="map-links"><a href="#atlas-workbench" data-map-landmark="npc-5">Guide Luke no mapa</a><a href="#atlas-workbench" data-map-landmark="poi-11">Depot de Thais no mapa</a></p>
+          </article>
+        </div>
+        <aside id="mochila" class="field-note">
+          <h3>Antes de sair</h3>
+          <p>Marque o que preparou. A lista fica guardada neste navegador quando disponível.</p>
+          <div class="checklist" id="mochila-lista">
+            <label><input type="checkbox" data-check="cura"> Cura e poções testadas</label>
+            <label><input type="checkbox" data-check="ferramentas"> Corda e pá na mochila</label>
+            <label><input type="checkbox" data-check="suprimentos"> Comida e munição, se usar</label>
+            <label><input type="checkbox" data-check="capacidade"> Espaço para recolher loot</label>
+            <label><input type="checkbox" data-check="volta"> Saída e ponto de retorno marcados</label>
+          </div>
+          <progress id="mochila-progresso" max="5" value="0" aria-label="Progresso da mochila"></progress>
+          <div class="note-bottom"><small id="mochila-status" aria-live="polite">0 de 5 itens</small><button id="mochila-reset" class="text-button" type="button">Limpar</button></div>
+          <hr>
+          <p><strong>Na primeira caça:</strong> pare após alguns monstros, teste a volta e reabasteça. Ao perder o caminho ou gastar suas reservas depressa, volte pelo trecho conhecido.</p>
+        </aside>
+      </div>
+    </section>
+
+    <section id="vocacoes" class="vocation-chapter" aria-labelledby="vocacoes-titulo">
+      <div class="wrap chapter">
+        <div class="chapter-intro"><h2 id="vocacoes-titulo">Vocações e magias</h2><p>Escolha como prefere lutar. Prepare uma tecla de cura, uma para o ataque principal e deixe as ferramentas de exploração à mão.</p></div>
+        <div class="vocation-grid">
+          <article><h3>Knight</h3><p>Linha de frente e combate próximo. Escolha espada, machado ou clava conforme a arma que pretende usar. Comece diante de um inimigo por vez.</p><small>Promoção: Elite Knight<br>Por nível: +15 HP, +5 mana</small><a href="#magias" data-spell-vocation="knight">Magias de Knight</a></article>
+          <article><h3>Paladin</h3><p>Luta à distância. Treine Distance Fighting e confira a munição. Abra espaço para recuar e evite fechar sua própria saída.</p><small>Promoção: Royal Paladin<br>Por nível: +10 HP, +15 mana</small><a href="#magias" data-spell-vocation="paladin">Magias de Paladin</a></article>
+          <article><h3>Druid</h3><p>Controle e cura no grupo. Treine Magic Level, alinhe ondas longe de inimigos extras e confira o nome do companheiro ao curá-lo.</p><small>Promoção: Elder Druid<br>Por nível: +5 HP, +30 mana</small><a href="#magias" data-spell-vocation="druid">Magias de Druid</a></article>
+          <article><h3>Sorcerer</h3><p>Dano mágico. Treine Magic Level e alterne elementos conforme a resistência do monstro. Planeje a saída antes de lutar em área.</p><small>Promoção: Master Sorcerer<br>Por nível: +5 HP, +30 mana</small><a href="#magias" data-spell-vocation="sorcerer">Magias de Sorcerer</a></article>
+          <article><h3>Monk</h3><p>Combate próximo com Fist Fighting. Alterne técnicas que geram Harmony com as que a gastam. Pratique primeiro num alvo isolado.</p><small>Promoção: Exalted Monk<br>Por nível: +10 HP, +10 mana</small><a href="#magias" data-spell-vocation="monk">Magias de Monk</a></article>
+        </div>
+        <div class="vocation-notes">
+          <details><summary>Como conseguir a promoção?</summary><p>Em Thais, o <strong>King Tibianus</strong> oferece promoção a partir do nível 20 por 20.000 gp. Use <code>hail king</code> → <code>promotion</code> → <code>yes</code> e confira o saldo e a resposta do NPC. Em Blue Valley, Monk pode pedir a promoção a <strong>Enpa Rudra</strong> com <code>hi</code> → <code>promote</code> → <code>yes</code>, pelo mesmo valor e nível. A tabela de magias indica as que exigem promoção.</p><p class="map-links"><a href="#atlas-workbench" data-map-landmark="npc-13">King Tibianus no mapa</a><a href="#atlas-workbench" data-map-landmark="npc-15">Enpa Rudra no mapa</a></p></details>
+          <details><summary>Como treinar enquanto estou fora do jogo?</summary><p>Se tiver Premium, use uma estátua de treino na cidade e escolha a habilidade para o equipamento que usa. A estátua desconecta o personagem. Fique fora por pelo menos dez minutos para o treino contar. O tempo de treino depende da reserva do personagem e de quanto tempo ficar fora.</p></details>
+        </div>
+        <section id="rota-monk" aria-labelledby="rota-monk-titulo">
+          <h3 id="rota-monk-titulo">Do MyAAC a Blue Valley como Monk</h3>
+          <ol>
+            <li>No MyAAC, selecione <strong>Monk</strong> em <strong>Character Vocation</strong> e crie o personagem. Entre pelo cliente. Você começa no nível 8, no templo de Dawnport, no piso 6.</li>
+            <li>A poucos passos a oeste, procure <strong>Ambassador Manop</strong> e diga <code>hi</code> → <code>invitation</code> → <code>yes</code>. A conversa libera os santuários de Dawnport para a missão.</li>
+            <li>Para chegar ao santuário oeste, suba pela escadaria norte do salão (<code>32063, 31890, 6</code>). Ao chegar ao piso 5, dê quatro passos para oeste, um para sul, dois para oeste e um para sul. Continue para oeste pelo lado sul do corredor até a escadaria da saída (<code>32051, 31890, 5</code>) e desça. Aproxime-se do santuário (<code>32048, 31888, 6</code>) e use-o com o botão direito do mouse. Basta usar um santuário.</li>
+            <li>Volte pelas mesmas escadas até Manop. Diga <code>hi</code> → <code>seeker</code> → <code>yes</code>. Ele leva você ao templo de <strong>Blue Valley</strong> no piso 7. Sua cidade natal passa a ser Thais.</li>
+            <li>Em Blue Valley, diga <code>hi</code> a <strong>Enpa Rudra</strong> e peça <code>spells</code>. Com <strong>Enpa-Deia Pema</strong>, diga <code>hi</code> e <code>pilgrimage</code> para receber orientações ou <code>trade</code> para ver equipamentos.</li>
+          </ol>
+          <p>Pratique em um alvo próximo. Use <strong>Swift Jab</strong> (<code>exori infir pug</code>) para gerar Harmony e <strong>Tiger Clash</strong> (<code>exori infir nia</code>) para gastá-la. Coloque <strong>Magic Patch</strong> (<code>exura infir</code>) no atalho de cura.</p>
+          <p class="map-links"><a href="#atlas-workbench" data-map-landmark="monk-start">Templo de Dawnport</a><a href="#atlas-workbench" data-map-landmark="npc-14">Manop</a><a href="#atlas-workbench" data-map-landmark="monk-stairs-hall">Escadaria norte do salão</a><a href="#atlas-workbench" data-map-landmark="monk-west-corridor">Desvio pelo sul</a><a href="#atlas-workbench" data-map-landmark="monk-stairs-west">Escadaria da saída oeste</a><a href="#atlas-workbench" data-map-landmark="monk-shrine-west">Santuário oeste</a><a href="#atlas-workbench" data-map-landmark="monk-arrival">Chegada a Blue Valley</a><a href="#atlas-workbench" data-map-landmark="npc-15">Enpa Rudra</a><a href="#atlas-workbench" data-map-landmark="npc-16">Enpa-Deia Pema</a></p>
+        </section>
+        <section id="magias" class="spellbook" aria-labelledby="magias-titulo">
+          <div class="chapter-intro"><h3 id="magias-titulo">Primeiras magias e próximos desbloqueios</h3><p>Abra <strong>Spell List</strong> ou pressione <kbd>Alt</kbd> + <kbd>L</kbd>. No WSL deste projeto, use as magias iniciais de Monk diretamente. Algumas magias têm aprendizado próprio. Se o jogo pedir para aprender uma magia, diga <code>hi</code> ao treinador, peça <code>spells</code>, diga o nome em inglês e confirme com <code>yes</code> depois de ler o preço.</p><p>Diga as palavras no chat ou clique com o botão direito num espaço da <strong>Action Bar</strong> e use <strong>Assign Spell</strong> e <strong>Assign Hotkey</strong>. Nas curas por nome, troque <code>Nome</code> pelo nome do aliado. Confira vocação, nível, mana, Premium e recarga. Runas são itens aplicados ao alvo ou ao piso, conforme a runa.</p></div>
+          <details class="spell-trainers"><summary>Onde encontro os treinadores?</summary><p class="map-links"><a href="#atlas-workbench" data-map-landmark="npc-9">Gregor (Knight)</a><a href="#atlas-workbench" data-map-landmark="npc-10">Elane (Paladin)</a><a href="#atlas-workbench" data-map-landmark="npc-11">Marvik (Druid)</a><a href="#atlas-workbench" data-map-landmark="npc-12">Muriel (Sorcerer)</a><a href="#atlas-workbench" data-map-landmark="npc-15">Enpa Rudra (Monk)</a></p><p>Enpa Rudra fica em Blue Valley. Gregor, Elane, Marvik e Muriel ficam em Thais.</p></details>
+          <div class="spell-visuals" id="spell-visuals"></div>
+          <search>
+            <form id="spell-filters" action="#magias" method="get" aria-labelledby="magias-titulo" class="spell-filters">
+              <div><label for="spell-search">Nome ou palavras</label><input id="spell-search" name="magia" type="search" spellcheck="false" autocapitalize="none" placeholder="Ex.: exura"></div>
+              <div><label for="spell-vocation">Vocação</label><select id="spell-vocation" name="vocacao"><option value="">Todas</option><option value="knight">Knight</option><option value="paladin">Paladin</option><option value="druid">Druid</option><option value="sorcerer">Sorcerer</option><option value="monk">Monk</option></select></div>
+              <div><label for="spell-level">Até o nível</label><input id="spell-level" name="nivel" type="number" min="1" step="1" inputmode="numeric" placeholder="Todos"></div>
+              <div><label for="spell-category">Finalidade</label><select id="spell-category" name="tipo"><option value="">Todas</option><option value="cura">Cura</option><option value="ataque">Ataque</option><option value="suporte">Suporte</option></select></div>
+              <button class="text-button" type="reset">Limpar filtros</button>
+            </form>
+          </search>
+          <p id="spell-count" class="small" role="status"></p>
+          <div class="spell-table-scroll" tabindex="0" role="region" aria-label="Tabela de magias">
+            <table class="spell-table" aria-label="Seleção de magias do Canary">
+              <thead><tr><th scope="col">Magia e palavras</th><th scope="col">Nível e mana</th><th scope="col">Uso e requisitos</th></tr></thead>
+              <tbody id="spell-rows">
+                <tr data-level="8" data-vocations="all" data-category="suporte"><th scope="row">Light <code>utevo lux</code></th><td>8 · 20 mana</td><td>Todas. Ilumina ao redor.</td></tr>
+                <tr data-level="9" data-vocations="all" data-category="suporte"><th scope="row">Magic Rope <code>exani tera</code></th><td>9 · 20 mana</td><td>Todas. Sobe em ponto próprio de corda. Premium.</td></tr>
+                <tr data-level="10" data-vocations="all" data-category="cura"><th scope="row">Cure Poison <code>exana pox</code></th><td>10 · 30 mana</td><td>Todas. Remove envenenamento.</td></tr>
+                <tr data-level="14" data-vocations="all" data-category="suporte"><th scope="row">Haste <code>utani hur</code></th><td>14 · 60 mana</td><td>Todas. Aumenta a velocidade. Premium.</td></tr>
+                <tr data-level="1" data-vocations="paladin druid sorcerer monk" data-category="cura"><th scope="row">Magic Patch <code>exura infir</code></th><td>1 · 6 mana</td><td>Paladin, Druid, Sorcerer e Monk. Primeira cura pessoal.</td></tr>
+                <tr data-level="8" data-vocations="paladin druid sorcerer monk" data-category="cura"><th scope="row">Light Healing <code>exura</code></th><td>8 · 20 mana</td><td>Paladin, Druid, Sorcerer e Monk. Cura pessoal.</td></tr>
+                <tr data-level="1" data-vocations="knight" data-category="cura"><th scope="row">Bruise Bane <code>exura infir ico</code></th><td>1 · 10 mana</td><td>Knight. Primeira cura pessoal.</td></tr>
+                <tr data-level="8" data-vocations="knight" data-category="cura"><th scope="row">Wound Cleansing <code>exura ico</code></th><td>8 · 40 mana</td><td>Knight. Cura pessoal.</td></tr>
+                <tr data-level="16" data-vocations="knight" data-category="ataque"><th scope="row">Brutal Strike <code>exori ico</code></th><td>16 · 30 mana</td><td>Knight. Ataque em alvo próximo.</td></tr>
+                <tr data-level="20" data-vocations="knight" data-category="suporte"><th scope="row">Challenge <code>exeta res</code></th><td>20 · 30 mana</td><td>Elite Knight. Atrai a atenção de criaturas próximas. Premium.</td></tr>
+                <tr data-level="28" data-vocations="knight" data-category="ataque"><th scope="row">Whirlwind Throw <code>exori hur</code></th><td>28 · 40 mana</td><td>Knight. Ataque direcionado. Premium.</td></tr>
+                <tr data-level="35" data-vocations="knight" data-category="ataque"><th scope="row">Berserk <code>exori</code></th><td>35 · 115 mana</td><td>Knight. Ataque em área ao seu redor. Premium.</td></tr>
+                <tr data-level="1" data-vocations="paladin" data-category="ataque"><th scope="row">Lesser Ethereal Spear <code>exori infir con</code></th><td>1 · 6 mana</td><td>Paladin. Ataque à distância em alvo. Premium.</td></tr>
+                <tr data-level="23" data-vocations="paladin" data-category="ataque"><th scope="row">Ethereal Spear <code>exori con</code></th><td>23 · 25 mana</td><td>Paladin. Ataque à distância em alvo. Premium.</td></tr>
+                <tr data-level="35" data-vocations="paladin" data-category="cura"><th scope="row">Divine Healing <code>exura san</code></th><td>35 · 160 mana</td><td>Paladin. Cura pessoal.</td></tr>
+                <tr data-level="40" data-vocations="paladin" data-category="ataque"><th scope="row">Divine Missile <code>exori san</code></th><td>40 · 20 mana</td><td>Paladin. Dano sagrado em alvo. Premium.</td></tr>
+                <tr data-level="50" data-vocations="paladin" data-category="ataque"><th scope="row">Divine Caldera <code>exevo mas san</code></th><td>50 · 160 mana</td><td>Paladin. Dano sagrado em área. Premium.</td></tr>
+                <tr data-level="1" data-vocations="druid" data-category="ataque"><th scope="row">Mud Attack <code>exori infir tera</code></th><td>1 · 6 mana</td><td>Druid. Dano de terra em alvo.</td></tr>
+                <tr data-level="13" data-vocations="druid sorcerer" data-category="ataque"><th scope="row">Terra Strike <code>exori tera</code></th><td>13 · 20 mana</td><td>Druid e Sorcerer. Dano de terra em alvo.</td></tr>
+                <tr data-level="18" data-vocations="druid" data-category="cura"><th scope="row">Heal Friend <code>exura sio "Nome"</code></th><td>18 · 120 mana</td><td>Druid. Cura outro jogador pelo nome. Premium.</td></tr>
+                <tr data-level="18" data-vocations="druid" data-category="ataque"><th scope="row">Ice Wave <code>exevo frigo hur</code></th><td>18 · 25 mana</td><td>Druid. Onda de gelo à frente.</td></tr>
+                <tr data-level="30" data-vocations="druid sorcerer" data-category="cura"><th scope="row">Ultimate Healing <code>exura vita</code></th><td>30 · 160 mana</td><td>Druid e Sorcerer. Cura pessoal forte.</td></tr>
+                <tr data-level="1" data-vocations="sorcerer" data-category="ataque"><th scope="row">Buzz <code>exori infir vis</code></th><td>1 · 6 mana</td><td>Sorcerer. Dano de energia em alvo.</td></tr>
+                <tr data-level="12" data-vocations="druid sorcerer" data-category="ataque"><th scope="row">Energy Strike <code>exori vis</code></th><td>12 · 20 mana</td><td>Druid e Sorcerer. Dano de energia em alvo. Premium.</td></tr>
+                <tr data-level="14" data-vocations="druid sorcerer" data-category="ataque"><th scope="row">Flame Strike <code>exori flam</code></th><td>14 · 20 mana</td><td>Druid e Sorcerer. Dano de fogo em alvo. Premium.</td></tr>
+                <tr data-level="14" data-vocations="druid sorcerer" data-category="suporte"><th scope="row">Magic Shield <code>utamo vita</code></th><td>14 · 50 mana</td><td>Druid e Sorcerer. Escudo que usa mana para absorver dano.</td></tr>
+                <tr data-level="18" data-vocations="sorcerer" data-category="ataque"><th scope="row">Fire Wave <code>exevo flam hur</code></th><td>18 · 25 mana</td><td>Sorcerer. Onda de fogo à frente. Premium.</td></tr>
+                <tr data-level="23" data-vocations="sorcerer" data-category="ataque"><th scope="row">Energy Beam <code>exevo vis lux</code></th><td>23 · 40 mana</td><td>Sorcerer. Feixe de energia à frente.</td></tr>
+                <tr data-level="0" data-vocations="monk" data-category="ataque"><th scope="row">Swift Jab <code>exori infir pug</code></th><td>Inicial · 3 mana</td><td>Monk. Alvo adjacente. Gera Harmony.</td></tr>
+                <tr data-level="0" data-vocations="monk" data-category="ataque"><th scope="row">Tiger Clash <code>exori infir nia</code></th><td>Inicial · 3 mana</td><td>Monk. Alvo adjacente. Gasta Harmony.</td></tr>
+                <tr data-level="14" data-vocations="monk" data-category="ataque"><th scope="row">Double Jab <code>exori pug</code></th><td>14 · 30 mana</td><td>Monk. Alvo adjacente. Gera Harmony.</td></tr>
+                <tr data-level="18" data-vocations="monk" data-category="ataque"><th scope="row">Greater Tiger Clash <code>exori nia</code></th><td>18 · 50 mana</td><td>Monk. Alvo adjacente. Gasta Harmony. Premium.</td></tr>
+                <tr data-level="18" data-vocations="monk" data-category="cura"><th scope="row">Restore Balance <code>exura tio sio "Nome"</code></th><td>18 · 120 mana</td><td>Monk. Cura outro jogador pelo nome. Premium.</td></tr>
+                <tr data-level="35" data-vocations="monk" data-category="ataque"><th scope="row">Flurry of Blows <code>exori mas pug</code></th><td>35 · 110 mana</td><td>Monk. Ataque em área que gera Harmony. Premium.</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <p class="small">Seleção de magias do datapack do Canary. As duas técnicas iniciais de Monk podem ser ensinadas por Enpa Rudra a partir do nível 1. Se um comando falhar, confira a Spell List, a mensagem do servidor e a configuração do mundo.</p>
+        </section>
+      </div>
+    </section>
+
+    <section id="cacas" class="atlas-chapter" aria-labelledby="atlas-titulo">
+      <div class="wrap chapter">
+        <div class="chapter-intro atlas-intro">
+          <h2 id="atlas-titulo">Explore as caças no mapa</h2>
+          <p>Escolha uma cidade ou procure uma caça. Veja os alvos, o andar e os pontos de aproximação, caça e volta sobre o mapa do jogo.</p>
+        </div>
+        <div class="quick-picks" aria-label="Cidades para começar">
+          <button data-hunt-quick="Dawnport" type="button">Dawnport</button>
+          <button data-hunt-quick="Thais" type="button">Thais</button>
+          <button data-hunt-quick="Venore" type="button">Venore</button>
+        </div>
+        <div class="atlas-frame" id="atlas-workbench">
+          <div class="atlas-visual">
+            <div class="map-toolbar">
+              <label for="atlas-floor">Piso</label><select id="atlas-floor"><option value="7">7 · Superfície</option></select>
+              <button type="button" data-map-command="zoom-out" aria-label="Diminuir zoom">−</button>
+              <button type="button" data-map-command="zoom-in" aria-label="Aumentar zoom">+</button>
+              <button type="button" data-map-command="overview">Visão geral</button>
+            </div>
+            <div class="map-surface"><canvas id="atlas-map" tabindex="0" role="img" aria-label="Mapa das caças do Canary" aria-describedby="atlas-instrucao atlas-map-status">Use a lista de caças e coordenadas ao lado.</canvas></div>
+            <p class="map-help" id="atlas-instrucao">Arraste ou use as setas para mover. Teclas + e − para zoom. Home volta à visão geral.</p>
+            <p class="map-status" id="atlas-map-status" aria-live="polite">Carregando a cartografia…</p>
+          </div>
+          <div class="catalog">
+            <form id="hunt-filters" class="filters" role="search" aria-label="Filtrar catálogo de caças">
+              <label class="search-field">Buscar caça ou monstro<input id="hunt-search" type="search" placeholder="Ex.: Swamp Trolls"></label>
+              <label>Nível<input id="hunt-level" type="number" min="0" step="1" placeholder="Todos"></label>
+              <label>Cidade<select id="hunt-town"><option value="">Todas</option></select></label>
+              <label>Vocação<select id="hunt-vocation"><option value="">Todas</option><option value="Knight">Knight</option><option value="Paladin">Paladin</option><option value="Druid">Druid</option><option value="Sorcerer">Sorcerer</option></select></label>
+              <label>Tipo<select id="hunt-kind"><option value="">Todos</option><option value="hunt">Caça</option><option value="quest">Quest</option><option value="traveling">Caça em percurso</option></select></label>
+              <button type="reset" id="hunt-reset" class="text-button">Limpar filtros</button>
+            </form>
+            <p id="hunt-count" class="result-count" aria-live="polite">Carregando o catálogo…</p>
+            <ul id="hunt-results" class="hunt-results" aria-label="Caças encontradas"></ul>
+            <button id="hunt-more" class="button button-small" type="button" hidden>Mostrar mais caças</button>
+          </div>
+        </div>
+        <section class="hunt-detail" id="hunt-detail" aria-labelledby="hunt-name">
+          <div>
+            <h3 id="hunt-name">Uma caça por vez</h3>
+            <p id="hunt-summary">Selecione uma caça na lista para ver os dados.</p>
+            <p id="hunt-targets"></p>
+            <p class="coordinate-line"><span id="hunt-coordinates"></span> <button type="button" id="hunt-coordinate-copy" class="text-button" disabled>Copiar coordenadas</button></p>
+            <p id="hunt-copy-status" class="small" aria-live="polite"></p>
+            <p class="small" id="hunt-route-note"></p>
+            <details class="route-points"><summary>Pontos da etapa</summary><ol id="route-list"></ol></details>
+          </div>
+          <div class="route-console" aria-label="Animação da rota">
+            <label>Etapa<select id="hunt-phase"><option value="travel_to">Aproximação</option><option value="hunt_patrol">Caça</option><option value="travel_from">Volta</option></select></label>
+            <div class="actions"><button id="route-play" class="button button-gold button-small" type="button">Animar rota</button><button id="route-step" class="button button-outline button-small" type="button">Avançar ponto</button><button id="route-reset" class="button button-outline button-small" type="button">Reiniciar</button></div>
+            <p id="route-progress" class="small" aria-live="polite">Escolha uma rota para começar.</p><p id="route-position" class="small"></p>
+          </div>
+        </section>
+        <p class="atlas-footnote">Faixas e vocações vêm do catálogo dos bots. Use-as como referência, avalie o risco no jogo e confira acessos, obstáculos e ferramentas. As linhas ligam pontos da rota registrada. Cartografia de <a href="https://tibiamaps.io/">TibiaMaps</a>, reutilizada do World Map do Canary (<a href="../../deployment/web/voxel-explorer/public/data/LICENSE-map.txt">licença MIT</a>).</p>
+        <noscript><p>O catálogo interativo precisa de JavaScript. Consulte os exemplos abaixo ou abra o <a href="guia-de-iniciantes-publico.pdf">PDF para imprimir</a>.</p></noscript>
+        <div class="starter-routes">
+          <article><h3>Venore · Swamp Trolls</h3><p>Primeiro ponto de caça em <code>32935, 32137, 6</code>. Leve corda e observe as escadas. Rotworm, Swampling e Marsh Stalker também constam na rota.</p><a href="#atlas-workbench" data-hunt-id="65">Abrir Swamp Trolls no mapa</a></article>
+          <article><h3>Thais · Wasp Cave</h3><p>A referência de entrada com pá é <code>32428, 32314, 7</code>. A saída com corda fica logo abaixo, no piso 8. Confira a volta antes de avançar.</p><a href="#atlas-workbench" data-hunt-id="77">Abrir Wasp Cave no mapa</a></article>
+          <article><h3>Venore · Rotworm Southeast</h3><p>Pá em <code>33109, 32104, 7</code> e corda no piso 8, na mesma coluna. Há Carrion Worm no catálogo. Explore um trecho de cada vez.</p><a href="#atlas-workbench" data-hunt-id="60">Abrir Rotworm Southeast no mapa</a></article>
+        </div>
+      </div>
+    </section>
+
+    <section id="monstros" class="bestiary-chapter" aria-labelledby="bestiario-titulo">
+      <div class="wrap chapter">
+        <div class="chapter-intro"><h2 id="bestiario-titulo">Bestiário de caça</h2><p>Veja como os ataques funcionam, prepare sua defesa e abra as rotas em que o monstro aparece no catálogo.</p></div>
+        <div id="bestiario-app"></div>
+        <noscript><p>O bestiário interativo precisa de JavaScript. Consulte os exemplos no <a href="guia-de-iniciantes-publico.pdf">PDF para imprimir</a>.</p></noscript>
+      </div>
+    </section>
+
+    <section id="brain" class="wrap chapter" aria-labelledby="brain-titulo">
+      <div class="chapter-intro"><h2 id="brain-titulo">Brain e party</h2><p>Peça uma coisa por vez. Comece com um companheiro por perto e confirme a ação no jogo antes de seguir para a caça.</p></div>
+      <div class="editorial-grid">
+        <div class="steps">
+          <article><h3>Convide e espere a reunião</h3><p>Clique com o botão direito no bot e escolha <strong>Invite to Party</strong>. Também é possível pedir uma formação nativa com <code>/party ek,ed</code> para um Knight e um Druid disponíveis. Espere o grupo se reunir. Para dispensar os bots convocados, use <code>/party leave</code>.</p></article>
+          <article><h3>Peça ajuda em português</h3><p>Digite <code>/brain</code> para ver a ajuda. Para dar objetivos à party, seja o líder humano e tenha um companheiro habilitado para o Brain. Se o grupo tiver vários pilotos, use <code>/brain ed siga comigo</code> para o Druid ou <code>/brain Nome do Bot siga comigo</code> com o nome real. Você também pode enviar PM ao companheiro habilitado.</p></article>
+          <article><h3>Siga o guia e confirme o resultado</h3><p>Se o companheiro aceitar guiar uma caça elegível, ande no mesmo piso e tente ficar a até seis casas. Quando pedir suprimentos, o bot compra para o próprio estoque e tenta voltar ao grupo. A confirmação no chat informa que o pedido chegou. Observe se ele começa e termina a ação.</p><p>Disponibilidade depende da configuração, do bot, da equipe e da rota. Fora de uma party, o pedido pode chegar ao explorador do servidor e diz respeito às ações dele. Se o Brain estiver indisponível, você ainda pode usar ordens nativas no canal <strong>Party</strong>, como <code>help</code>, <code>@ek follow</code> e <code>@ed heal me</code> para o companheiro apropriado e próximo.</p></article>
+        </div>
+        <aside class="field-note commands">
+          <h3>Pedidos para experimentar</h3>
+          <p>Copie um pedido e cole no chat do jogo.</p>
+          <div class="command"><code>/brain siga comigo</code><button type="button" data-copy="/brain siga comigo" class="text-button" aria-label="Copiar pedido para seguir">Copiar</button></div>
+          <div class="command"><code>/brain fique aqui por um momento</code><button type="button" data-copy="/brain fique aqui por um momento" class="text-button" aria-label="Copiar pedido para esperar">Copiar</button></div>
+          <div class="command"><code>/brain me leva numa hunt perto daqui</code><button type="button" data-copy="/brain me leva numa hunt perto daqui" class="text-button" aria-label="Copiar pedido de caça">Copiar</button></div>
+          <div class="command"><code>/brain vamos comprar poções antes da próxima hunt</code><button type="button" data-copy="/brain vamos comprar poções antes da próxima hunt" class="text-button" aria-label="Copiar pedido de poções">Copiar</button></div>
+          <p id="comando-status" class="small" aria-live="polite"></p>
+          <a href="#video-brain">Ver o vídeo do Brain</a>
+        </aside>
+      </div>
+    </section>
+
+    <section id="economia" class="economy chapter" aria-labelledby="economia-titulo">
+      <div class="wrap">
+        <div class="chapter-intro"><h2 id="economia-titulo">Mercado e casas</h2><p>Use o depósito para negociar. Confira o saldo do banco, a taxa e a situação do imóvel antes de confirmar.</p></div>
+        <div class="editorial-grid">
+          <article id="mercado" class="steps">
+            <div><h3>Compre e venda no Market</h3><p>Abra seu locker no <strong>Depot</strong> e use o compartimento <strong>Market</strong>. Em <strong>Sell Offers</strong>, escolha uma oferta de venda para comprar. Confira o preço por peça e a quantidade, clique em <strong>Accept</strong> e recolha os itens na <strong>Inbox</strong>. Em <strong>Buy Offers</strong>, você vende para quem já anunciou uma compra. Guarde os itens negociáveis no Depot. O ouro da venda entra no banco.</p></div>
+            <div><h3>Crie uma oferta</h3><p>Escolha <strong>Create Offer</strong>, depois <strong>Buy</strong> ou <strong>Sell</strong>. Revise <strong>Piece Price</strong>, quantidade e <strong>Fee</strong> antes de <strong>Create</strong>. A configuração padrão exige Premium para criar ofertas. Veja ofertas ativas em <strong>My Offers</strong> → <strong>Current Offers</strong>. Use <strong>Cancel Offer</strong> para cancelar o saldo pendente, com devolução dos itens à Inbox ou do ouro ao banco conforme o tipo da oferta.</p><p>Bots abastecem o mercado e podem aceitar ofertas. A execução depende de preço, estoque e seleção do servidor. Se a oferta demorar, compare com ofertas concorrentes e revise o valor.</p></div>
+          </article>
+          <aside class="field-note">
+            <h3>Simule uma oferta de venda</h3><p>O cálculo usa a taxa do servidor para criar uma oferta. Negociar uma oferta existente dispensa essa taxa de anúncio.</p>
+            <form id="market-calculator" class="market-form">
+              <label>Unidades<input id="market-qty" type="number" min="1" max="1000000" step="1" value="20" inputmode="numeric"></label>
+              <label>Preço por unidade (gp)<input id="market-price" type="number" min="1" max="1000000000" step="1" value="50" inputmode="numeric"></label>
+            </form>
+            <dl class="calculation" aria-live="polite"><div><dt>Valor da venda</dt><dd id="market-total">1.000 gp</dd></div><div><dt>Taxa estimada</dt><dd id="market-fee">20 gp</dd></div><div><dt>Líquido se vender tudo</dt><dd id="market-net">980 gp</dd></div></dl>
+            <p id="market-notice" class="small">A tela de confirmação do cliente governa a transação.</p>
+          </aside>
+        </div>
+        <div id="casas" class="house-section">
+          <h3>Encontre sua casa</h3>
+          <div class="house-grid">
+            <article><h4>Casa pelo leilão</h4><p>Abra a <strong>Cyclopedia</strong> → <strong>Houses</strong>, selecione a cidade e procure imóveis disponíveis ou em leilão. Confira aluguel, tamanho, local e prazo. Clique em <strong>Bid</strong> e escolha um limite que caiba no seu saldo. O banco precisa cobrir o lance máximo mais o aluguel nominal. A conta precisa atender aos requisitos do servidor, incluindo vocação e Premium nesse fluxo.</p><p>Alguns servidores usam <code>!buyhouse</code> diante da porta quando a Cyclopedia de casas está desativada. Confira a configuração local.</p></article>
+            <article><h4>Casa ocupada por um bot</h4><p>Use <strong>Look</strong> na porta para descobrir o nome exato e confirmar se o dono é um bot. Troque <code>Nome exato</code> pelo texto do imóvel e mantenha as aspas.</p><ul><li><code>/house "Nome exato" sub-owner</code> dá acesso. A propriedade continua com o bot.</li><li><code>/house "Nome exato" owner</code> pede a titularidade. Você precisa estar sem casa e ter saldo que cubra o aluguel nominal. A mobília do bot é retirada.</li><li><code>/house "Nome exato" release</code> entrega a casa. Retire seus pertences antes. A restauração da mobília do bot é feita em ciclo posterior para casas registradas.</li></ul></article>
+          </div>
+          <p class="rule-note"><strong>Banco de Thais:</strong> com Naji, diga <code>hi</code> → <code>deposit all</code> → <code>yes</code> e consulte <code>balance</code>. O agendamento de aluguel e as regras de inatividade dependem do servidor. <a href="#atlas-workbench" data-map-landmark="npc-7">Ver Naji no mapa</a>.</p>
+          <p>Para treinar, localize <a href="#atlas-workbench" data-map-landmark="house-2881">Alai Flats, Flat 01 no mapa</a> e use <strong>Look</strong> quando estiver diante da porta. Confira o titular e a disponibilidade no jogo.</p>
+          <details><summary>Como dou acesso à minha casa?</summary><p>Dentro da casa, <code>aleta sio</code> edita a lista de convidados e <code>aleta som</code> edita a de subdonos. Para editar o acesso de uma porta quando tiver permissão, fique voltado para ela e diga <code>aleta grav</code>.</p></details>
+        </div>
+      </div>
+    </section>
+
+    <section id="videos" class="wrap chapter" aria-labelledby="videos-titulo">
+      <div class="chapter-intro"><h2 id="videos-titulo">Veja como fazer</h2><p>Dois tutoriais ilustrados em português. Use os controles do vídeo ou consulte os passos por escrito.</p></div>
+      <div class="video-grid">
+        <article id="video-caca"><h3>Planeje sua primeira caça</h3><video controls playsinline preload="none" poster="assets/video/planeje-sua-caca.webp" aria-label="Tutorial em vídeo: planeje sua primeira caça"><source src="assets/video/planeje-sua-caca.mp4" type="video/mp4"><track kind="captions" srclang="pt-BR" label="Português" data-caption-file="assets/video/planeje-sua-caca.vtt" src="data:text/vtt;charset=utf-8,WEBVTT%0A%0A00%3A00.080%20--%3E%2000%3A06.400%0AFiltre%20por%20n%C3%ADvel%20e%20cidade.%20Para%20a%20primeira%20sa%C3%ADda%2C%20escolha%20um%20lugar%20perto%20do%20seu%20ponto%20de%20retorno.%0A%0A00%3A06.580%20--%3E%2000%3A12.900%0AAnote%20as%20coordenadas%20e%20o%20andar%20do%20primeiro%20ponto%20da%20rota.%20No%20jogo%2C%20reconhe%C3%A7a%20o%20caminho%20de%20volta.%0A%0A00%3A13.080%20--%3E%2000%3A19.400%0ALeve%20po%C3%A7%C3%B5es%20e%20espa%C3%A7o%20livre.%20Enfrente%20poucos%20monstros%20e%20observe%20o%20quanto%20precisa%20se%20curar.%0A%0A00%3A19.580%20--%3E%2000%3A25.900%0AQuando%20as%20po%C3%A7%C3%B5es%20come%C3%A7arem%20a%20acabar%2C%20retorne%20%C3%A0%20cidade.%20Reabaste%C3%A7a%20antes%20de%20tentar%20uma%20rota%20maior.%0A"><a href="assets/video/planeje-sua-caca.mp4">Abrir vídeo MP4</a></video><details><summary>Passos por escrito</summary><ol><li>Escolha um local conhecido e veja alvos e piso no catálogo.</li><li>Confira a aproximação e a volta, leve cura, corda e pá.</li><li>Experimente o primeiro trecho e retorne com reserva.</li></ol></details></article>
+        <article id="video-brain"><h3>Peça ajuda ao Brain</h3><video controls playsinline preload="none" poster="assets/video/use-o-brain.webp" aria-label="Tutorial em vídeo: peça ajuda ao Brain"><source src="assets/video/use-o-brain.mp4" type="video/mp4"><track kind="captions" srclang="pt-BR" label="Português" data-caption-file="assets/video/use-o-brain.vtt" src="data:text/vtt;charset=utf-8,WEBVTT%0A%0A00%3A00.080%20--%3E%2000%3A06.400%0AProcure%20um%20companheiro%20habilitado%20para%20o%20Brain%20e%20convide-o%20para%20a%20party%20pelo%20cliente.%0A%0A00%3A06.580%20--%3E%2000%3A12.900%0AComo%20l%C3%ADder%20da%20party%2C%20digite%20um%20pedido%20de%20cada%20vez.%20Experimente%20pedir%20que%20o%20companheiro%20espere.%0A%2Fbrain%20fique%20aqui%20por%20um%20momento%0A%0A00%3A13.080%20--%3E%2000%3A19.400%0AAguarde%20a%20resposta%20e%20confira%20o%20que%20o%20bot%20faz.%20A%20reposi%C3%A7%C3%A3o%20de%20po%C3%A7%C3%B5es%20depende%20da%20rota%2C%20da%20loja%20e%20dos%20recursos%20dele.%0A%0A00%3A19.580%20--%3E%2000%3A25.900%0AChegue%20perto%2C%20pe%C3%A7a%20para%20ele%20seguir%20e%20acompanhe%20o%20primeiro%20trecho.%20Se%20houver%20dist%C3%A2ncia%2C%20pare.%0A%2Fbrain%20siga%20comigo%0A"><a href="assets/video/use-o-brain.mp4">Abrir vídeo MP4</a></video><details><summary>Passos por escrito</summary><ol><li>Convide um companheiro habilitado e espere o grupo se reunir.</li><li>Como líder, peça <code>/brain siga comigo</code> ou <code>/brain fique aqui por um momento</code>.</li><li>Confira a execução no jogo antes de seguir.</li></ol></details></article>
+      </div>
+    </section>
+
+    <section id="duvidas" class="help-chapter chapter" aria-labelledby="ajuda-titulo">
+      <div class="wrap">
+        <div class="chapter-intro"><h2 id="ajuda-titulo">Quando bater uma dúvida</h2></div>
+        <div class="answers">
+          <details><summary>Como assisto a alguém?</summary><p>Use a configuração de HTTP login com suporte a casts. Entre com <code>@cast</code> e senha vazia para ver transmissões de bots. Para ver jogadores transmitindo, use <code>@livestream</code>, também sem senha. Um jogador inicia a própria transmissão com <code>!livestream on</code>. O World Map, quando instalado, fica no site MyAAC em <code>/index.php/worldmap</code>.</p></details>
+          <details><summary>Perdi o caminho ou o Brain parou. O que faço?</summary><p>Pare num lugar seguro. Veja se o companheiro chegou à party, está próximo e é habilitado para o Brain. Tente uma ordem simples, como <code>/brain siga comigo</code>. Se estiver no subsolo, volte pelo último ponto conhecido e confira se a saída pede corda, pá, escada ou outra condição.</p></details>
+          <details><summary>Onde foi parar o item que comprei?</summary><p>Confira a Inbox do Depot e o histórico em <strong>My Offers</strong>. Criar uma ordem de compra deixa a oferta pendente até alguém vender. Ao aceitar uma oferta de venda existente, olhe também a quantidade executada.</p></details>
+          <details><summary>Onde vejo as tarefas do personagem?</summary><p>Abra <strong>Task Hunt</strong> no painel do OTClient para consultar <strong>Bounty</strong> e <strong>Weekly</strong>. Veja primeiro o que seu personagem já pode cumprir. Escolha um alvo que você reconheça no catálogo e acompanhe o progresso no cliente.</p></details>
+          <details><summary>O cliente não conecta. O que confiro?</summary><p>Confira o endereço com o operador, o modo HTTP login, a versão 1525 e os assets do cliente. Use <code>127.0.0.1</code> apenas se estiver rodando a instalação na sua máquina. Se o mundo local usa 8080 para o site e 8088 para login, use a porta indicada pelas instruções da sua instalação.</p></details>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap"><a class="brand" href="#topo"><span class="compass" aria-hidden="true">✦</span> Guia Canary</a><p>Manual para jogadores · Protocolo 15.25 · Edição de dezembro de 2026</p><a href="guia-de-iniciantes-publico.pdf">Baixar o PDF</a></div>
+  </footer>
+</body>
+</html>

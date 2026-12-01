@@ -3,6 +3,7 @@ text eol=lf
 .gitattributes text eol=lf
 .dockerignore text eol=lf
 *.md text eol=lf
+docs/**/*.pdf binary
 *.ps1 text eol=lf
 *.sh text eol=lf
 .github/**/*.sh text eol=lf

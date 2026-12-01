@@ -1,0 +1,123 @@
+.spell-visuals {
+  --spell-panel: #14271f;
+  --spell-border: #566c5d;
+  --spell-text: #f5eddd;
+  margin-block: 1.35rem;
+  scroll-margin-block-start: 8.5rem;
+}
+
+.spell-visuals:empty { display: none; }
+
+.spell-visuals-panel {
+  padding: clamp(1rem, 2.5vw, 1.65rem);
+  border: 1px solid var(--spell-border);
+  border-radius: .5rem;
+  background: var(--spell-panel);
+  color: var(--spell-text);
+}
+
+.spell-visuals-panel h4 {
+  margin: 0;
+  font-family: var(--serif, Georgia, serif);
+  font-size: clamp(1.55rem, 2.8vw, 2.15rem);
+  line-height: 1.12;
+}
+
+.spell-visuals-layout:has(> .spell-visuals-native[hidden]) { grid-template-columns: minmax(0, 1fr); }
+.spell-visuals-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.1fr) minmax(0, 2.1fr);
+  gap: clamp(.8rem, 2.3vw, 1.45rem);
+  margin-top: 1.1rem;
+  align-items: start;
+}
+
+.spell-visuals-native {
+  min-width: 0;
+  padding: .74rem;
+  border: 1px solid var(--spell-border);
+  border-radius: .27rem;
+  background: #233d30;
+}
+
+.spell-visuals-native h5 { margin: 0 0 .65rem; font-size: 1rem; }
+
+.spell-visuals-native-note {
+  color: #c4d3c7;
+  font-size: .86rem;
+  margin-top: .4rem;
+}
+
+.spell-visuals-native-note:empty { display: none; }
+
+.spell-visuals-selection { min-width: 0; }
+.spell-visuals-selection label { display: block; margin-bottom: .3rem; font-weight: 700; font-size: .9rem; }
+
+.spell-visuals-select {
+  width: 100%;
+  min-height: 3rem;
+  padding: .48rem .65rem;
+  color: #171d17;
+  background: #fff7e9;
+  border: 1px solid #a69571;
+  border-radius: .23rem;
+  font: inherit;
+}
+
+.spell-visuals-stage {
+  width: 100%;
+  display: block;
+  margin-top: .8rem;
+  border: 1px solid var(--spell-border);
+  border-radius: .28rem;
+  background: #0b1b15;
+}
+
+.spell-visuals-info { margin-block: .65rem 0; font-size: .94rem; }
+.spell-visuals-info code { background: #294038; color: #fcdfab; }
+.spell-visuals-controls { display: flex; flex-wrap: wrap; gap: .52rem; margin-top: .72rem; }
+
+.spell-visuals-controls button {
+  min-height: 2.8rem;
+  padding: .47rem .8rem;
+  border: 1px solid #98aa9a;
+  border-radius: .22rem;
+  background: transparent;
+  color: var(--spell-text);
+  font: inherit;
+  font-size: .88rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.spell-visuals-controls .spell-visuals-play { background: #f0d19a; border-color: #f0d19a; color: #1d241d; }
+.spell-visuals-controls button:hover { background: #314d40; }
+.spell-visuals-controls .spell-visuals-play:hover { background: #ffe4b1; }
+.spell-visuals-controls button:disabled { opacity: .62; cursor: default; }
+.spell-visuals-controls button[hidden] { display: none; }
+.spell-visuals-status { color: #d1ddcf; margin-block: .52rem 0; font-size: .85rem; min-height: 1.3em; }
+.spell-visuals-note { color: #d1ddcf; margin: .75rem 0 0; font-size: .82rem; }
+
+.spell-visuals-row-action {
+  display: inline-block;
+  border: 0;
+  padding: .2rem .3rem .2rem 0;
+  min-height: 1.85rem;
+  margin-top: .25rem;
+  background: transparent;
+  color: #5c3b20;
+  font: inherit;
+  font-size: .79rem;
+  font-weight: 700;
+  text-decoration: underline;
+  text-underline-offset: .2em;
+  cursor: pointer;
+}
+
+.spell-visuals [hidden] { display: none; }
+.spell-visuals button:focus-visible,
+.spell-visuals select:focus-visible { outline: 2px solid #ffd793; outline-offset: 3px; }
+
+@media (max-width: 48rem) {
+  .spell-visuals-layout { grid-template-columns: minmax(0, 1fr); }
+}

@@ -5,6 +5,8 @@ MMORPG server that adds **autonomous bot players** and a **cast (spectator)
 system** — so a fresh server feels populated, and anyone can watch a live
 character (including bots) without an account.
 
+New player? See the [Guia de iniciantes em português](docs/player-guide/README.md) for an interactive hunt map, the Brain companion, market and housing walkthroughs, and the printable PDF.
+
 - **Bot players** hunt, travel between cities, chat, trade on the market, own
   houses, form parties, and defend themselves. You choose how many are online
   (0 → ~997).
