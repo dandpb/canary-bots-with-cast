@@ -1,0 +1,62 @@
+import importlib
+import json
+from pathlib import Path
+
+import pytest
+
+
+@pytest.fixture
+def release_tools(monkeypatch):
+    directory = Path(__file__).resolve().parents[2] / "deployment/release-validation"
+    monkeypatch.syspath_prepend(str(directory))
+    return importlib.import_module("manifest"), importlib.import_module("validate_stack")
+
+
+def test_source_contract_matches_the_deployment_profiles(release_tools):
+    manifest, _ = release_tools
+    data = manifest.compatibility()
+    assert data["protocol"] == 1525
+    assert data["schema"]["db_version"] >= 59
+    assert data["schema"]["bot_schema_version"] >= 3
+    assert data["profiles"]["bots-compose"]["default_bots"] == 10
+
+
+def test_player_ping_is_taken_from_the_observation_window(release_tools, tmp_path):
+    _, validation = release_tools
+    trace = tmp_path / "cli-p1.ndjson"
+    events = [
+        {"ts": 0, "k": "stat", "ping": 99},
+        {"ts": 12, "k": "stat", "ping": -1},
+        {"ts": 15, "k": "stat", "ping": 20},
+        {"ts": 20, "k": "stat", "ping": 30},
+        {"ts": 30, "k": "game_end"},
+    ]
+    trace.write_text("".join(json.dumps(event) + "\n" for event in events), encoding="utf-8")
+    assert validation.player_latency(trace, 10, 20) == {
+        "samples": 2, "p50_ms": 25, "p95_ms": 30, "max_ms": 30,
+    }
+    with pytest.raises(RuntimeError, match="game_end"):
+        validation.player_latency(trace, 10, 30)
+    with pytest.raises(RuntimeError, match="No in-game ping samples"):
+        validation.player_latency(trace, 10, 14)
+
+
+def test_manifest_refuses_to_pair_mismatched_binaries(release_tools, tmp_path, monkeypatch):
+    manifest, _ = release_tools
+    map_path = tmp_path / "otservbr.otbm"
+    map_path.write_bytes(b"test map")
+    monkeypatch.setattr(manifest, "compatibility", lambda: {"map": {"sha256": manifest.digest(map_path)}})
+    revision = manifest.subprocess.check_output(
+        ["git", "rev-parse", "HEAD"], cwd=manifest.ROOT,
+    ).strip()
+    abi_tag = b"a" * 64
+    engine = tmp_path / "libbot_engine.so"
+    engine.write_bytes(revision + b" BOTENGINE_ABI_TAG=" + abi_tag)
+    server = tmp_path / "canary"
+    server.write_bytes(b"invalid tag")
+    with pytest.raises(ValueError, match="different ABI tags"):
+        manifest.build_manifest(tmp_path, map_path)
+    server.write_bytes(abi_tag)
+    result = manifest.build_manifest(tmp_path, map_path)
+    assert result["canary_revision"] == revision.decode()
+    assert result["artifacts"]["abi_tag"] == abi_tag.decode()

@@ -1,5 +1,9 @@
 # syntax=docker/dockerfile:1.7
 
+# CI can package the binaries it just tested through the canary_binaries
+# named context. The default still compiles both binaries from source.
+ARG CANARY_BINARIES_STAGE=build
+
 # Stage 1: Download all dependencies
 FROM ubuntu:24.04 AS dependencies
 
@@ -92,6 +96,11 @@ RUN export VCPKG_ROOT=/opt/vcpkg/ && \
     cmake --preset linux-release -DTOGGLE_BIN_FOLDER=ON -DVCPKG_MANIFEST_INSTALL=OFF -DVCPKG_INSTALLED_DIR=/srv/vcpkg_installed && \
     cmake --build --preset linux-release
 
+FROM scratch AS ci-binaries
+COPY --from=canary_binaries /canary /libbot_engine.so /srv/build/linux-release/bin/
+
+FROM ${CANARY_BINARIES_STAGE} AS runtime-binaries
+
 # Stage 3: load data and execute
 FROM ubuntu:24.04
 ARG DEBIAN_FRONTEND=noninteractive
@@ -99,7 +108,7 @@ ENV DEBIAN_FRONTEND=${DEBIAN_FRONTEND}
 ENV TZ=Etc/UTC
 VOLUME [ "/data" ]
 
-COPY --from=build /srv/build/linux-release/bin/canary /srv/build/linux-release/bin/libbot_engine.so /canary/
+COPY --from=runtime-binaries /srv/build/linux-release/bin/canary /srv/build/linux-release/bin/libbot_engine.so /canary/
 COPY LICENSE *.sql key.pem /canary/
 COPY database/bots /canary/database/bots
 COPY data /canary/data

@@ -1,0 +1,22 @@
+{
+  "otclient": {
+    "repository": "https://github.com/dandpb/tibia-otclient",
+    "revision": "d04c11070414aec5e091de13c92ab97b68e747e5"
+  },
+  "map": {
+    "url": "https://github.com/opentibiabr/canary/releases/download/v3.6.1/otservbr.otbm",
+    "sha256": "a80de1dda6a9aca3956a9d5b7fb2e0caebb451570d26853fc21beb40d5f31da2"
+  },
+  "profiles": {
+    "bots-compose": {
+      "login_url": "http://127.0.0.1:8088/login",
+      "cast_url": "http://127.0.0.1:8080/login.php",
+      "default_bots": 10
+    },
+    "wsl": {
+      "login_url": "http://127.0.0.1:8080/login.php",
+      "cast_url": "http://127.0.0.1:8080/login.php",
+      "default_bots": 500
+    }
+  }
+}

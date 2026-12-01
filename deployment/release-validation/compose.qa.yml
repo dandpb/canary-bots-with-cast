@@ -1,0 +1,10 @@
+services:
+  server:
+    ports: !override ["127.0.0.1:17172:17172"]
+    stop_grace_period: 180s
+    volumes:
+      - ${CANARY_QA_MAP:?Set the verified map path}:/canary/data-otservbr-global/world/otservbr.otbm:ro
+  myaac:
+    ports: !override ["127.0.0.1:18080:80"]
+  login-server:
+    ports: !override ["127.0.0.1:18088:18088"]
