@@ -130,10 +130,21 @@ jobs:
           key: ccache-ci-linux-x64-gcc13
           restore-keys: ccache-ci-linux-x64
 
-      - uses: lukka/run-vcpkg@v11
-        with:
-          vcpkgGitURL: "https://github.com/microsoft/vcpkg.git"
-          vcpkgGitCommitId: ${{ env.VCPKG_COMMIT }}
+      - name: Install the pinned Linux vcpkg
+        run: |
+          set -euo pipefail
+          destination="$RUNNER_TEMP/vcpkg"
+          git clone --quiet --no-checkout https://github.com/microsoft/vcpkg.git "$destination"
+          git -C "$destination" checkout --quiet --detach "$VCPKG_COMMIT"
+          source "$destination/scripts/vcpkg-tool-metadata.txt"
+          # A fresh URL avoids a cached and expired release-asset redirect.
+          asset="https://github.com/microsoft/vcpkg-tool/releases/download/$VCPKG_TOOL_RELEASE_TAG/vcpkg-glibc"
+          curl --fail --location --retry 3 --retry-all-errors --max-time 120 \
+            "$asset?ci_run=$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" -o "$destination/vcpkg"
+          printf '%s  %s\n' "$VCPKG_GLIBC_SHA" "$destination/vcpkg" | sha512sum -c -
+          chmod +x "$destination/vcpkg"
+          touch "$destination/vcpkg.disable-metrics"
+          echo "VCPKG_ROOT=$destination" >> "$GITHUB_ENV"
 
       - name: Configure (tests enabled)
         run: |
@@ -197,8 +208,9 @@ jobs:
           output="$RUNNER_TEMP/canary-release-qa"
           mkdir -p "$output"
           python deployment/release-validation/manifest.py > "$output/compatibility.json"
-          curl --fail --location --retry 3 --max-time 240 \
-            "$(jq -r .map.url "$output/compatibility.json")" -o "$RUNNER_TEMP/otservbr.otbm"
+          curl --fail --location --retry 3 --retry-all-errors --max-time 240 \
+            "$(jq -r .map.url "$output/compatibility.json")?ci_run=$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" \
+            -o "$RUNNER_TEMP/otservbr.otbm"
           binaries=build/linux-release-enabled-tests/bin
           python deployment/release-validation/manifest.py --bin-dir "$binaries" \
             --map "$RUNNER_TEMP/otservbr.otbm" --output "$output/release-manifest.json"
