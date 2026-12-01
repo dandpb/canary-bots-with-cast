@@ -180,19 +180,27 @@ class Stack:
         )
 
     def online_player(self):
-        return self.sql(
-            f"SELECT p.id FROM players_online o JOIN players p ON p.id=o.player_id WHERE p.name='{PLAYER}'"
+        # The website's players_online table is synchronized periodically.
+        # A short load test needs the game's immediate login and logout events.
+        events = re.findall(
+            rf"\] {re.escape(PLAYER)} has logged (in|out)\b", self.server_log()
         )
+        return bool(events) and events[-1] == "in"
+
+    def server_log(self):
+        return self.run("logs", "--no-color", "server", capture=True)
 
     def roster(self):
         return self.sql(
             "SELECT p.name FROM bot_active_players b JOIN players p ON p.id=b.player_id ORDER BY p.name"
         ).splitlines()
 
-    def ready(self):
+    def ready(self, prior_log=""):
+        marker = f"[BOT_BATCH] completed {self.population}/{self.population}; loaded={self.population}"
+        prior_completions = prior_log.count(marker)
         wait_for(
-            f"all {self.population} bots", lambda: f"completed {self.population}/{self.population}; loaded={self.population}"
-            in self.run("logs", "--no-color", "server", capture=True), timeout=max(300, self.population * 2),
+            f"all {self.population} bots", lambda: self.server_log().count(marker) > prior_completions,
+            timeout=max(300, self.population * 2),
         )
         schema = compatibility()["schema"]
         assert self.sql("SELECT value FROM server_config WHERE config='bot_schema_version'") == str(schema["bot_schema_version"])
@@ -245,8 +253,8 @@ class Stack:
             ["docker", "inspect", "--format", "{{.State.ExitCode}}", container], env=self.env, text=True,
         ).strip()
         assert exit_code == "0", "Canary did not finish its normal shutdown"
-        since = self.run("logs", "--no-color", "server", capture=True)
-        save = last_player_save(since)
+        prior_log = self.server_log()
+        save = last_player_save(prior_log)
         assert self.player() == checkpoint, "Save changed the player checkpoint"
         # In-game activity may legitimately change house tiles before shutdown.
         house_snapshot = "SELECT COUNT(*), BIT_XOR(CRC32(CONCAT(house_id, ':', HEX(data)))) FROM tile_store"
@@ -254,10 +262,7 @@ class Stack:
         tile_count = int(saved_tiles.split("\t")[0])
         assert tile_count > 0, "No house tile rows remained after save"
         self.run("start", "server")
-        wait_for("new bot startup", lambda: "completed " in self.run(
-            "logs", "--no-color", "server", capture=True
-        ).removeprefix(since), timeout=max(300, self.population * 2))
-        assert self.ready() == roster
+        assert self.ready(prior_log) == roster
         assert self.player() == checkpoint and self.sql(house_snapshot) == saved_tiles, "Restart changed the saved checkpoint"
         return {"graceful_stop_ms": elapsed, "saved_house_tiles": tile_count, **save}
 
