@@ -55,6 +55,7 @@ target_sources(
             # #50: objects that can outlive libbot_engine.so (dispatcher Tasks, Players) are
             # allocated here, so their shared_ptr control blocks use the executable's vtables.
             players/bot/bot_host.cpp
+            players/bot/bot_loadout.hpp
 )
 
 # ===========================================================================

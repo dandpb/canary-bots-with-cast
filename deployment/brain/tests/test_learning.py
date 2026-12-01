@@ -1,5 +1,7 @@
 import random
 
+import pytest
+
 from canary_brain.learning import Policy, episode_reward
 from canary_brain.store import Store
 
@@ -21,12 +23,39 @@ def test_experience_changes_preferences_and_survives_restart(tmp_path):
 def test_equivalent_hunts_remain_varied_instead_of_repeating_forever(tmp_path):
     policy = Policy(Store(tmp_path / "brain.db"), random.Random(3))
     choices = [f"hunt:{index}" for index in range(5)]
-    selected = [
-        policy.choose(7, "party", choices, preferred="hunt:0").candidate_id
-        for _ in range(100)
-    ]
+    selected = []
+    for _ in range(100):
+        candidate = policy.choose(7, "party", choices, preferred="hunt:0").candidate_id
+        policy.confirm(7, candidate)
+        selected.append(candidate)
     assert len(set(selected)) >= 4
     assert all(len(set(selected[index : index + 4])) > 1 for index in range(97))
+
+
+def test_unconfirmed_proposals_do_not_change_hunt_history(tmp_path):
+    store = Store(tmp_path / "brain.db")
+    policy = Policy(store, random.Random(3), epsilon=0)
+    choices = ["hunt:a", "hunt:b"]
+    for _ in range(4):
+        assert policy.choose(7, "solo", choices, "hunt:a").candidate_id == "hunt:a"
+    assert store.get("recent", "7") is None
+    policy.confirm(7, "hunt:a")
+    before = store.get("recent", "7")
+    assert before["actions"] == ["hunt:a"]
+    assert policy.choose(7, "solo", choices, "hunt:a").candidate_id == "hunt:b"
+    assert store.get("recent", "7") == before
+
+
+def test_hunt_recency_rolls_back_with_episode_and_excludes_other_activities(tmp_path):
+    store = Store(tmp_path / "brain.db")
+    policy = Policy(store)
+    with pytest.raises(RuntimeError, match="episode write failed"), store.atomic():
+        policy.confirm(7, "hunt:a")
+        raise RuntimeError("episode write failed")
+    for candidate in ("follow", "resupply"):
+        with pytest.raises(ValueError, match="only hunts"):
+            policy.confirm(7, candidate)
+    assert store.get("recent", "7") is None
 
 
 def test_learning_does_not_change_another_context_and_idle_does_not_farm_rewards(

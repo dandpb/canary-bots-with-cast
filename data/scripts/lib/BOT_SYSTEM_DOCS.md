@@ -483,11 +483,9 @@ gold-NPC shop items, currency-aware):
 
 ## 9. Equipment, forge & item drops
 
-- **Equipment** is assigned per **level + vocation** (`bot_equipment`): bots
-  spawn wearing level-appropriate gear for their class.
-- **Forge tiers** are applied up to a cap (tier 6), and gear carries
-  **imbuements**, so bots look and fight like geared players.
-- Bots keep an active **dwarven ring** equipped (decay frozen for bots).
+- A new, unequipped bot receives **equipment for its level and vocation** from the [equipment catalog](../../bot/authored/equipment.csv). On restart, an existing bot keeps its saved backpack, loot and remaining charges.
+- Eligible catalog gear receives **forge tiers** and **imbuements**. When a level or vocation change replaces an equipped item, the bot keeps the old item in its backpack. The upgrade waits if the backpack has no room.
+- The starter kit includes an active **dwarven ring**. Reactivation preserves a different ring or an empty ring slot.
 - **Item drops (fidget)** — occasionally a bot drops a low-value item near itself
   to leave "litter" that makes areas feel used. Controlled by `botFidgetChancePct`,
   `botFidgetInterval*`, and `botFidgetMaxItemValueGp` (only cheap items; scattered

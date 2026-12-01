@@ -172,11 +172,27 @@ function useHash(focus = true) {
 
 function renderOverview() {
   const { world, usage, coverage, bots } = state.data;
-  write("metric-bots", fmt(world.tracked_bots ?? world.selected_count));
-  write("metric-bots-note", world.tracked_bots != null ? `${fmt(world.hibernating)} hibernados`
-    : world.selected_count != null ? "No mapa salvo" : "Total do jogo indisponível");
+  const botCount = (value, singular) => `${fmt(value)} ${singular}${value === 1 ? "" : "s"}`;
+  write("metric-bots", fmt(world.registered));
+  write("metric-bots-note", world.active != null ? `${botCount(world.active, "ativo")} · ${botCount(world.hibernated, "hibernado")}` : "Total global indisponível");
   write("metric-awake", fmt(world.awake));
   write("metric-awake-note", `${fmt(coverage.brain_fresh)} com telemetria recente`);
+  const population = [
+    ["Online (protocolo 7173)", world.online], ["Bots ativos", world.active],
+    ["Bots hibernados", world.hibernated], ["Bots materializados", world.materialized],
+    ["Humanos no jogo", world.humans], ["Bots com público real", world.watched_bots],
+    ["Espectadores de cast", world.viewers], ["Âncoras de vigília", world.anchors],
+  ];
+  $("population-counts").replaceChildren(...population.map(([name, value]) => {
+    const group = element("div");
+    group.append(element("dt", name), element("dd", fmt(value)));
+    return group;
+  }));
+  const source = { 1: "Censo Lua legado (v1)", 2: "Censo nativo do jogo (v2)" }[world.population_version] ?? "Censo";
+  const timestamp = world.hibernation_at != null ? ` · ${when(world.hibernation_at)}` : "";
+  const observed = world.legacy_tracked != null
+    ? ` · Amostra legada de ${botCount(world.legacy_tracked, "bot")} (${botCount(world.legacy_awake, "acordado")}, ${botCount(world.legacy_hibernated, "hibernado")})` : "";
+  write("population-source", `${source} · ${sourceStatus[world.population_state] ?? "Indisponível"}${timestamp}${observed}`);
   write("metric-decisions", fmt(usage.endpoints.find((row) => row.endpoint === "decisions")?.attempts ?? 0));
   write("metric-decisions-note", `${fmt(usage.totals.attempts)} chamadas no total`);
   write("metric-cost", cents(usage.totals.spent_nanousd));
@@ -190,8 +206,8 @@ function renderOverview() {
     write("hero-objective", actionType(bot.objective));
     $("hero-track").disabled = false;
   }
-  const observed = bots.filter((item) => item.id != null).sort(byRecent).slice(0, 5);
-  $("overview-bots").replaceChildren(...(observed.length ? observed.map(botRow) : [messageRow("Nenhum bot observado pelo Brain.", 5)]));
+  const observedBots = bots.filter((item) => item.id != null).sort(byRecent).slice(0, 5);
+  $("overview-bots").replaceChildren(...(observedBots.length ? observedBots.map(botRow) : [messageRow("Nenhum bot observado pelo Brain.", 5)]));
 }
 
 function renderBots() {
@@ -571,11 +587,9 @@ function sceneFromLesson(policy, evidence) {
   const id = policy.bot === 65001 && policy.action === "hunt:1223" && completed ? "farmine"
     : supply && (!episode || completed) ? "supplies" : "hunt";
   const [title, alt] = sceneArt[id];
-  const result = supply
-    ? completed ? "Reabastecimento concluído" : "Reabastecimento interrompido"
-    : completed ? "Caçada concluída" : "Caçada interrompida";
   const caption = episode ? [
-    "Ilustração inspirada no episódio", result, when(episode.started),
+    "Ilustração inspirada no episódio", supply ? "Reabastecimento" : "Caçada",
+    label(episode.status, outcomes), when(episode.started),
     episode.xp_delta != null && `${episode.xp_delta > 0 ? "+" : ""}${fmt(episode.xp_delta)} XP`,
     episode.defeats_delta != null && `${fmt(episode.defeats_delta)} abates`,
   ].filter(Boolean).join(" · ") : "Cena temática deste aprendizado. O histórico disponível tem zero episódios correspondentes.";

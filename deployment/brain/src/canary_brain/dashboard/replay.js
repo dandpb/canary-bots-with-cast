@@ -14,7 +14,7 @@ const colors = ["#b9e894", "#7ccbd8", "#e8bb7f", "#c4a8ec"],
 		sample: "Estado",
 		decision: "Decisão",
 		proposal: "Proposta",
-		intent: "Ação enviada",
+		intent: "Intenção registrada",
 		outcome: "Resultado do servidor",
 		request: "Chamada ao modelo",
 		operator: "Supervisão",
@@ -24,6 +24,13 @@ const colors = ["#b9e894", "#7ccbd8", "#e8bb7f", "#c4a8ec"],
 		level: "Nível ganho",
 		configuration: "Configuração",
 	};
+const admissionLabels = {
+	persisted_for_send: "Persistidas para envio",
+	shadow: "Simuladas (shadow)",
+	continue: "Continuar sem nova ação",
+	vetoed: "Vetadas",
+	unknown: "Admissão desconhecida",
+};
 const fmt = (n, d = 0) =>
 	n === null || n === undefined
 		? "indisponível"
@@ -185,6 +192,8 @@ function layout() {
 				: `US$ ${fmt(m.reserved_nanousd / 1e9, 6)}`,
 		);
 		metric(p, "XP / hora ativa", fmt(m.xp_per_active_hour, 1));
+		for (const [status, title] of Object.entries(admissionLabels))
+			metric(p, title, fmt(m.admission_outcomes?.[status]));
 		for (const h of m.milestones.slice(0, 30)) {
 			const b = document.createElement("button");
 			b.textContent = `${clock(h.t_ms)} · ${h.text}`;
@@ -359,7 +368,10 @@ async function inspect() {
 				const item = document.createElement("details");
 				item.className = "event";
 				const heading = document.createElement("summary");
-				heading.textContent = `${clock(event.t_ms)} · ${labels[event.kind] || event.kind} · ${event.data.phase || event.data.status || event.data.kind || ""}`;
+				const phase = event.kind === "decision" && event.data.phase === "admission"
+					? admissionLabels[event.data.status] || admissionLabels.unknown
+					: event.data.phase || event.data.status || event.data.kind || "";
+				heading.textContent = `${clock(event.t_ms)} · ${labels[event.kind] || event.kind} · ${phase}`;
 				const data = document.createElement("pre");
 				data.textContent = JSON.stringify(event.data, null, 2);
 				item.append(heading, data);

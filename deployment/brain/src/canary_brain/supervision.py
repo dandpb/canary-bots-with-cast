@@ -153,15 +153,17 @@ class Supervisor:
             raise ValueError("O personagem precisa estar vivo e a IA ativa.")
         return snapshot
 
-    def interrupt(self, bot: int) -> None:
+    def interrupt(self, bot: int, *, keep_action: str | None = None) -> None:
         self.revision[bot] = self.revision.get(bot, 0) + 1
         for (target, _), task in list(self.controller.pending.items()):
             if target == bot:
                 task.cancel()
-        self.store.delete("plan", str(bot))
+        plan = self.store.get("plan", str(bot))
+        if plan:
+            self.controller.archive_plan(bot, plan, "paused", "operator_intervention")
         # Do not retransmit a superseded proposal after an operator intervention.
         for key, row in self.store.records("pending", 1000):
-            if row["intent"]["bot_id"] == bot:
+            if row["intent"]["bot_id"] == bot and key != keep_action:
                 row.update(status="querying", at=time.monotonic())
                 self.store.put("pending", key, row)
 
@@ -172,20 +174,28 @@ class Supervisor:
         phase: str,
         *,
         retry_retreat: bool = False,
+        selection: dict[str, Any] | None = None,
+        interrupt: bool = False,
     ) -> str:
-        if candidate not in {
-            item.id
-            for item in self.offers(snapshot, retry_retreat=retry_retreat).actions
-        }:
-            raise ValueError("Essa ação não está disponível neste momento.")
-        action_id = self.controller._apply(
+        result = self.controller._apply(
             snapshot,
             candidate,
-            {"source": "operator"},
+            selection,
             operator=True,
+            retry_retreat=retry_retreat,
+            source="recovery_policy" if selection else "operator",
         )
-        if action_id is None:
-            raise ValueError("O servidor não ofereceu uma ação executável.")
+        if result.status != "persisted_for_send" or result.action_id is None:
+            raise ValueError(f"A ação não pôde ser solicitada ({result.reason}).")
+        action_id = result.action_id
+        if interrupt:
+            self.interrupt(snapshot.bot.id, keep_action=action_id)
+        self.track_sent(snapshot, candidate, phase, action_id)
+        return action_id
+
+    def track_sent(
+        self, snapshot: Observation, candidate: str, phase: str, action_id: str
+    ) -> None:
         state = self.state(snapshot.bot.id)
         state.update(
             phase=phase,
@@ -198,11 +208,10 @@ class Supervisor:
         self.event(
             snapshot.bot.id,
             "proposed",
-            f"Ação enviada: {candidate}; aguardando confirmação.",
+            f"Pedido registrado para {candidate}. Aguardando confirmação do servidor.",
             action_id=action_id,
             candidate=candidate,
         )
-        return action_id
 
     def command(
         self,
@@ -289,9 +298,9 @@ class Supervisor:
         required = "retreat" if operation == "retreat" else "hold"
         if operation != "resume" and required not in offered:
             raise ValueError("Essa ação não foi oferecida pelo servidor.")
-        self.interrupt(bot)
-        state["paused"] = operation == "pause"
         if operation == "resume":
+            self.interrupt(bot)
+            state["paused"] = False
             state.update(phase="choose", world=snapshot.world)
             self.save(bot)
             self.event(
@@ -303,10 +312,17 @@ class Supervisor:
                 "retreat",
                 "waiting_action",
                 retry_retreat=not automatic_recovery,
+                interrupt=True,
             )
+            state["paused"] = False
+            self.save(bot)
         else:
+            recovering_candidate = (
+                self.current_candidate(bot) if operation == "recover" else None
+            )
+            self.send(snapshot, "hold", "waiting_hold", interrupt=True)
+            state["paused"] = operation == "pause"
             if operation == "recover":
-                recovering_candidate = self.current_candidate(bot)
                 if recovering_candidate:
                     self.avoid(bot, recovering_candidate, 1800, "Rota em recuperação")
                 state["last_recovery"] = time.time()
@@ -327,7 +343,7 @@ class Supervisor:
                     "recovery",
                     "Recuperação iniciada: pausa, nova observação e outra ação elegível.",
                 )
-            self.send(snapshot, "hold", "waiting_hold")
+            self.save(bot)
         return {"status": "requested", "phase": state["phase"]}
 
     def avoid(self, bot: int, candidate: str, seconds: int, reason: str) -> None:
@@ -400,11 +416,14 @@ class Supervisor:
             return
         self.acknowledged.append(acknowledgement)
         episode = self.store.get("episode", outcome.action_id) or {}
-        if (episode.get("selection") or {}).get("source") == "operator":
+        if (
+            episode.get("operator")
+            or (episode.get("selection") or {}).get("source") == "operator"
+        ):
             self.event(
                 outcome.bot_id,
                 "outcome",
-                f"Servidor: {outcome.status} ({outcome.reason}).",
+                f"Ação: {outcome.status} ({outcome.reason}).",
                 action_id=outcome.action_id,
                 candidate=episode.get("candidate"),
             )
@@ -548,6 +567,7 @@ class Supervisor:
             offers = self.offers(snapshot).actions
             actions = {item.id: item for item in offers}
             candidate = None
+            selection = None
             if snapshot.bot.health < 80 and "retreat" in actions:
                 candidate = "retreat"
             elif "resupply" in actions and snapshot.bot.potions < 20:
@@ -555,13 +575,20 @@ class Supervisor:
             else:
                 hunts = [item.id for item in offers if item.action == "hunt"]
                 if hunts:
-                    candidate = self.controller.policy.choose(
+                    choice = self.controller.policy.choose(
                         bot, self.controller.context(snapshot), hunts
-                    ).candidate_id
+                    )
+                    candidate = choice.candidate_id
+                    selection = {
+                        "version": choice.policy_version,
+                        "probability": choice.probability,
+                        "exploring": choice.exploring,
+                        "offered": hunts,
+                    }
                 elif "retreat" in actions:
                     candidate = "retreat"
             if candidate:
-                self.send(snapshot, candidate, "waiting_action")
+                self.send(snapshot, candidate, "waiting_action", selection=selection)
             elif snapshot.bot.objective != "hold" or not snapshot.bot.objective_running:
                 state["phase"] = "idle"
                 self.save(bot)
@@ -744,9 +771,10 @@ class Supervisor:
         )[-30:]
         self.store.put("operator_chat", str(bot), conversation)
         self.controller.require_model_admission()
+        offered = self.offers(snapshot)
         try:
             proposal = await self.controller.model.converse(
-                self.offers(snapshot),
+                offered,
                 text,
                 act,
                 history + self.advice(bot) + facts,
@@ -761,8 +789,19 @@ class Supervisor:
             raise ValueError(
                 "A IA não respondeu agora; tente novamente. Nenhuma ordem foi aplicada."
             ) from None
-        self.controller.require_model_admission()
-        latest = self.snapshot(bot)
+        try:
+            self.controller.require_model_admission()
+            latest = self.snapshot(bot)
+        except ValueError:
+            if act:
+                self.controller._apply(
+                    offered,
+                    proposal.candidate_id,
+                    operator=True,
+                    source="operator_chat",
+                    veto="operator_context_changed",
+                )
+            raise
         applied = None
         valid = (
             latest.world == snapshot.world
@@ -771,9 +810,20 @@ class Supervisor:
             and self.revision.get(bot, 0) == revision
             and not self.managed(bot)
         )
-        if act and proposal.candidate_id != "continue" and valid:
-            self.interrupt(bot)
-            applied = self.send(latest, proposal.candidate_id, "waiting_action")
+        if act:
+            result = self.controller._apply(
+                offered,
+                proposal.candidate_id,
+                operator=True,
+                source="operator_chat",
+                veto=None if valid else "operator_context_changed",
+            )
+            if result.status == "persisted_for_send" and result.action_id:
+                applied = result.action_id
+                self.interrupt(bot, keep_action=applied)
+                self.track_sent(
+                    latest, proposal.candidate_id, "waiting_action", applied
+                )
         conversation = self.store.get("operator_chat", str(bot)) or conversation
         conversation["entries"] = (
             conversation["entries"]

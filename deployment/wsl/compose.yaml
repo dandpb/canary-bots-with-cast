@@ -166,6 +166,8 @@ services:
     build:
       context: ../..
       dockerfile: deployment/wsl/Web.Dockerfile
+      args:
+        MYAAC_BASE_IMAGE: ${CANARY_MYAAC_BASE_IMAGE:-canary-myaac-base:309bf4886a9e}
     restart: unless-stopped
     environment:
       CANARY_DB_HOST: database
@@ -177,6 +179,7 @@ services:
       CANARY_STATUS_PORT: 7173
       MYAAC_CLIENT_VERSION: 1525
       MYAAC_SITE_URL: http://127.0.0.1:8080
+      CANARY_ENABLE_MONK_CREATION: "1"
     ports:
       - 127.0.0.1:8080:80
     depends_on:

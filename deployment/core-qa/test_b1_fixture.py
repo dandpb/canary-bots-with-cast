@@ -382,7 +382,7 @@ class EquipmentOverlayTests(unittest.TestCase):
                 self.assertEqual(before, after)
         self.assertEqual(changed, len(fx.OVERLAY_LEVELS) * len(fx.LOADOUT))
 
-    def test_the_engine_re_equips_the_overlay_row_on_activation(self):
+    def test_the_engine_uses_the_overlay_slot_mapping_for_new_loadouts(self):
         data = (BOT / "bot_data.cpp").read_text()
         engine = (BOT / "bot_engine.cpp").read_text()
         self.assertIn(
@@ -392,8 +392,8 @@ class EquipmentOverlayTests(unittest.TestCase):
             'eq.weapon = static_cast<uint16_t>(t.getIntOr(i, "slot_right"', data
         )
         self.assertIn("uint32_t key = level * 10 + baseVoc;", data)
-        self.assertIn('{CONST_SLOT_LEFT, eq.weapon, "weapon"}', data)
-        self.assertIn('{CONST_SLOT_RIGHT, eq.shield, "shield"}', data)
+        self.assertRegex(data, r"\{CONST_SLOT_LEFT, eq\.weapon,")
+        self.assertRegex(data, r"\{CONST_SLOT_RIGHT, eq\.shield,")
         self.assertIn("\tequipBot(bot);", engine)
         self.assertIn(
             'BOT_AUTHORED_DIR = "data/bot/authored"',

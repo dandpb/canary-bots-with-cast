@@ -6,8 +6,9 @@ import time
 import uuid
 from collections import deque
 from collections.abc import Callable
+from dataclasses import dataclass
 from functools import partial
-from typing import Any, Protocol
+from typing import Any, Literal, Protocol
 
 from . import tracing
 from .benchmark_stops import Stops
@@ -40,6 +41,13 @@ class Model(Protocol):
         memory: list[dict[str, Any]] | None = None,
         deep: bool = False,
     ) -> Proposal: ...
+
+
+@dataclass(frozen=True)
+class ApplicationResult:
+    status: Literal["persisted_for_send", "shadow", "continue", "vetoed"]
+    reason: str
+    action_id: str | None = None
 
 
 class Controller:
@@ -92,6 +100,7 @@ class Controller:
         self.last_decision: dict[int, tuple[float, str]] = {}
         self.leader_message: dict[int, str] = {}
         self.world = ""
+        self.game_clock_offset_ms: float | None = None
         self.supervisor = Supervisor(self)
         self.admission_ended = False
         self.model_admission_closed = False
@@ -275,6 +284,12 @@ class Controller:
         self._world(snapshot.world)
         previous_observation = self.latest.get(bot)
         if (
+            previous_observation
+            and previous_observation.world == snapshot.world
+            and snapshot.captured_ms < previous_observation.captured_ms
+        ):
+            return
+        if (
             self.benchmark_stops
             and previous_observation
             and previous_observation.world == snapshot.world
@@ -312,6 +327,10 @@ class Controller:
             self._forget_bot(bot)
         self.latest[bot] = snapshot
         self.last_seen_monotonic[bot] = now_mono
+        # A delayed or duplicate datagram must never rewind the game's clock.
+        offset = snapshot.captured_ms - now_mono * 1000
+        if self.game_clock_offset_ms is None or offset > self.game_clock_offset_ms:
+            self.game_clock_offset_ms = offset
         if self.benchmark_stops:
             self.benchmark_stops.observe(snapshot.model_dump(), time.monotonic())
         if self.store.get("run_clock", "start") is None:
@@ -408,6 +427,13 @@ class Controller:
         plan = self.store.get("plan", str(bot))
         if (
             plan
+            and plan.get("phase") == "planning"
+            and (bot, "replan") not in self.pending
+        ):
+            self.archive_plan(bot, plan, "paused", "replan_interrupted")
+            plan = None
+        if (
+            plan
             and plan.get("phase") == "ready"
             and (bot, "dialogue") not in self.pending
         ):
@@ -416,7 +442,7 @@ class Controller:
                 or plan["leader"] != self.authority(snapshot)
                 or time.time() - plan["started"] > 7200
             ):
-                self.store.delete("plan", str(bot))
+                self.archive_plan(bot, plan, "paused", "plan_context_expired")
             else:
                 self._spawn(bot, "replan", partial(self._replan, snapshot, plan))
         fingerprint = json.dumps(
@@ -463,6 +489,7 @@ class Controller:
         self.last_decision.clear()
         self.leader_message.clear()
         self.world = world
+        self.game_clock_offset_ms = None
         self.send({"version": 1, "type": "heartbeat", "world": world})
         for action_id, pending in self.store.records("pending", 1000):
             intent = pending["intent"]
@@ -480,6 +507,70 @@ class Controller:
                     )
                 )
 
+    def _game_time_ms(self, latest: Observation) -> float:
+        now = time.monotonic()
+        if self.game_clock_offset_ms is not None:
+            return max(latest.captured_ms, now * 1000 + self.game_clock_offset_ms)
+        received = self.last_seen_monotonic.get(latest.bot.id, now)
+        return latest.captured_ms + max(0.0, now - received) * 1000
+
+    def _admission_reason(
+        self,
+        snapshot: Observation,
+        latest: Observation | None,
+        candidate: str,
+        operator: bool,
+        retry_retreat: bool,
+        awake_pilot: bool | None,
+    ) -> str | None:
+        if self.model_admission_closed:
+            return "admission_closed"
+        if latest is None:
+            return "observation_unavailable"
+        if (latest.world, latest.lease, latest.objective_generation) != (
+            snapshot.world,
+            snapshot.lease,
+            snapshot.objective_generation,
+        ):
+            return "obsolete_generation"
+        if self.authority(snapshot) != self.authority(latest) or (
+            latest.party is None and not (snapshot.autonomous and latest.autonomous)
+        ):
+            return "authority_changed"
+        if not latest.bot.alive:
+            return "bot_unavailable"
+        if latest.bot.position[2] != snapshot.bot.position[2]:
+            return "floor_changed"
+        offer = next((item for item in snapshot.actions if item.id == candidate), None)
+        if offer is None:
+            return "unknown_candidate"
+        current = next((item for item in latest.actions if item.id == candidate), None)
+        if current is None:
+            return "candidate_no_longer_eligible"
+        # Project elapsed time onto the game's monotonic clock, including the
+        # interval since the most recent observation arrived at this worker.
+        if self._game_time_ms(latest) > min(
+            snapshot.captured_ms + offer.ttl_ms, latest.captured_ms + current.ttl_ms
+        ):
+            return "expired"
+        if latest.autonomous and latest.party is None:
+            if not operator and self.supervisor.managed(latest.bot.id):
+                return "blocked_by_supervision"
+            if candidate not in {
+                item.id
+                for item in self.supervisor.offers(
+                    latest, retry_retreat=retry_retreat
+                ).actions
+            }:
+                return "blocked_by_supervision"
+        if awake_pilot is not None:
+            automatic = self._automatic_offers(latest, awake_pilot=awake_pilot)
+            if automatic is None or candidate not in {
+                item.id for item in automatic.actions
+            }:
+                return "candidate_no_longer_eligible"
+        return None
+
     def _apply(
         self,
         snapshot: Observation,
@@ -488,49 +579,82 @@ class Controller:
         tool_call: dict[str, Any] | None = None,
         *,
         operator: bool = False,
-    ) -> str | None:
-        if self.model_admission_closed:
-            return None
+        retry_retreat: bool = False,
+        source: str = "controller",
+        veto: str | None = None,
+        awake_pilot: bool | None = None,
+    ) -> ApplicationResult:
+        latest = self.latest.get(snapshot.bot.id)
+        decision_id = request_context.get()[1] or uuid.uuid4().hex
         self.record(
             snapshot.bot.id,
             "proposal",
             {
-                "decision_id": request_context.get()[1],
+                "decision_id": decision_id,
                 "candidate": candidate,
-                "source": "operator" if operator else "controller",
+                "source": source,
                 "selection": selection,
                 "observation_sequence": snapshot.sequence,
                 "world": snapshot.world,
             },
         )
-        if candidate == "continue":
-            return None
-        if snapshot.autonomous and snapshot.party is None:
-            if candidate in self.supervisor.blocked(snapshot.bot.id):
-                return None
-            if (
-                candidate == "retreat"
-                and not operator
-                and self.supervisor.retreat_unavailable(snapshot)
-            ):
-                return None
-            if not operator and self.supervisor.managed(snapshot.bot.id):
-                return None
-        pending_limit = max(24, self.max_active_bots * 4)
-        if len(self.store.records("pending", pending_limit + 1)) >= pending_limit:
-            return None
-        intent = intent_for(snapshot, candidate, uuid.uuid4().hex)
-        self.record(
-            snapshot.bot.id,
-            "intent",
-            {
-                **intent.model_dump(),
-                "decision_id": request_context.get()[1],
-                "mode": self.mode,
-                "operator": operator,
-            },
-            "intent:" + intent.action_id,
+
+        def finish(result: ApplicationResult) -> ApplicationResult:
+            self.record(
+                snapshot.bot.id,
+                "decision",
+                {
+                    "phase": "admission",
+                    "decision_id": decision_id,
+                    "candidate": candidate,
+                    "source": source,
+                    "world": snapshot.world,
+                    "observation_sequence": snapshot.sequence,
+                    "latest_sequence": latest.sequence if latest is not None else None,
+                    "status": result.status,
+                    "reason": result.reason,
+                    **({"action_id": result.action_id} if result.action_id else {}),
+                },
+            )
+            return result
+
+        reason = veto or self._admission_reason(
+            snapshot, latest, candidate, operator, retry_retreat, awake_pilot
         )
+        if reason:
+            return finish(ApplicationResult("vetoed", reason))
+        if candidate == "continue":
+            return finish(ApplicationResult("continue", "no_new_command"))
+        active = (
+            self.mode == snapshot.mode == "active"
+            and latest is not None
+            and latest.mode == "active"
+        )
+        pending_limit = max(24, self.max_active_bots * 4)
+        if active:
+            pending = self.store.records("pending", pending_limit + 1)
+            if len(pending) >= pending_limit:
+                return finish(ApplicationResult("vetoed", "pending_limit"))
+            if awake_pilot is not None and any(
+                row["intent"]["bot_id"] == snapshot.bot.id
+                and row["intent"]["lease"] == snapshot.lease
+                and row["intent"]["objective_generation"]
+                == snapshot.objective_generation
+                and row["intent"]["candidate_id"] == candidate
+                for _, row in pending
+            ):
+                return finish(ApplicationResult("vetoed", "already_pending"))
+        intent = intent_for(snapshot, candidate, uuid.uuid4().hex)
+        if latest is not None:
+            current = next(item for item in latest.actions if item.id == candidate)
+            intent = intent.model_copy(
+                update={
+                    "expires_ms": min(
+                        intent.expires_ms, latest.captured_ms + current.ttl_ms
+                    )
+                }
+            )
+        packet = intent.model_dump()
         episode = {
             "bot": snapshot.bot.id,
             "world": snapshot.world,
@@ -538,27 +662,85 @@ class Controller:
             "candidate": candidate,
             "selection": selection,
             "started": time.time(),
+            "operator": operator,
             "status": "proposed",
-            "terminal": self.mode != "active" or snapshot.mode != "active",
+            "terminal": not active,
+            "policy_recency_pending": bool(
+                active
+                and selection
+                and selection.get("version")
+                and candidate.startswith("hunt:")
+                and self.memory_mode != "frozen"
+            ),
             "tool_call": tool_call,
         }
-        self.store.put("episode", intent.action_id, episode)
-        if self.mode == "active" and snapshot.mode == "active":
-            packet = intent.model_dump()
-            self.store.put(
-                "pending",
+        with self.store.atomic():
+            self.store.put("episode", intent.action_id, episode)
+            if active:
+                assert latest is not None
+                self.store.put(
+                    "pending",
+                    intent.action_id,
+                    {
+                        "intent": packet,
+                        "attempts": 1,
+                        "status": "proposed",
+                        "at": time.monotonic(),
+                        "local_expires_at": time.monotonic()
+                        + (intent.expires_ms - self._game_time_ms(latest)) / 1000,
+                    },
+                )
+                if source in {
+                    "model",
+                    "single_candidate_rule",
+                    "local_policy",
+                    "policy",
+                }:
+                    self.store.put(
+                        "activity_recent",
+                        str(snapshot.bot.id),
+                        {
+                            "candidate": candidate,
+                            "at": time.time(),
+                            "action_id": intent.action_id,
+                        },
+                    )
+        result = finish(
+            ApplicationResult(
+                "persisted_for_send" if active else "shadow",
+                "queued" if active else "shadow_mode",
                 intent.action_id,
+            )
+        )
+        self.record(
+            snapshot.bot.id,
+            "intent",
+            {
+                **packet,
+                "decision_id": decision_id,
+                "mode": "active" if active else "shadow",
+                "operator": operator,
+            },
+            "intent:" + intent.action_id,
+        )
+        if active:
+            tracing.begin_action(packet)
+            self._send_pending(packet)
+        return result
+
+    def _send_pending(self, packet: dict[str, Any]) -> None:
+        try:
+            self.send(packet)
+        except OSError:
+            self.record(
+                packet["bot_id"],
+                "lifecycle",
                 {
-                    "intent": packet,
-                    "attempts": 1,
-                    "status": "proposed",
-                    "at": time.monotonic(),
+                    "phase": "send_failed",
+                    "action_id": packet["action_id"],
+                    "packet_type": packet["type"],
                 },
             )
-            tracing.begin_action(packet)
-            self.send(packet)
-
-        return intent.action_id
 
     def reconcile(self) -> None:
         """Recover lost datagrams using one stable identity, including after worker restart."""
@@ -578,12 +760,12 @@ class Controller:
             if (
                 pending["status"] == "proposed"
                 and pending["attempts"] < 3
-                and now * 1000 < intent["expires_ms"]
+                and now < pending.get("local_expires_at", intent["expires_ms"] / 1000)
             ):
-                self.send(intent)
+                self._send_pending(intent)
                 pending["attempts"] += 1
             else:
-                self.send(
+                self._send_pending(
                     {
                         "version": 1,
                         "type": "query",
@@ -596,26 +778,22 @@ class Controller:
             pending["at"] = now
             self.store.put("pending", action_id, pending)
 
-    async def _decide(
-        self, snapshot: Observation, *, awake_pilot: bool = False
-    ) -> None:
+    def _automatic_offers(
+        self, snapshot: Observation, *, awake_pilot: bool
+    ) -> Observation | None:
         if awake_pilot and snapshot.bot.objective_running:
-            return
+            return None
         snapshot = self.supervisor.offers(snapshot)
         # A repeated retreat resets the native floor planner. Let it finish;
         # explicit human requests can still supersede it through dialogue.
         if snapshot.bot.objective_running and snapshot.bot.objective == "retreat":
-            return
+            return None
         # Holding is useful only when requested; autonomous idle loops earn no work.
         snapshot = snapshot.model_copy(
             update={
                 "actions": [item for item in snapshot.actions if item.action != "hold"]
             }
         )
-        if awake_pilot and not any(
-            item.action in {"hunt", "resupply", "retreat"} for item in snapshot.actions
-        ):
-            return
         has_work = any(item.action in {"hunt", "resupply"} for item in snapshot.actions)
         if (
             snapshot.autonomous
@@ -638,20 +816,6 @@ class Controller:
                     ]
                 }
             )
-        context = self.context(snapshot)
-        statistics = self.policy.statistics(snapshot.bot.id, context)
-        eligible = {item.id for item in snapshot.actions}
-        memory = {
-            "operator_advice": self.supervisor.advice(snapshot.bot.id),
-            "actions": {
-                key: value for key, value in statistics.items() if key in eligible
-            },
-            "strategy_hypothesis": self.store.get(
-                "autonomous_strategy", str(snapshot.bot.id)
-            )
-            if snapshot.autonomous
-            else None,
-        }
         if snapshot.bot.objective_running:
             actions = [
                 item
@@ -660,7 +824,7 @@ class Controller:
             ]
             snapshot = snapshot.model_copy(update={"actions": actions})
             if not snapshot.nearby and snapshot.bot.health >= 50:
-                return
+                return None
         now_mono = time.monotonic()
         guides = [
             item.bot.id
@@ -682,6 +846,33 @@ class Controller:
                     ]
                 }
             )
+        if awake_pilot and not any(
+            item.action in {"hunt", "resupply", "retreat"} for item in snapshot.actions
+        ):
+            return None
+        return snapshot if snapshot.actions else None
+
+    async def _decide(
+        self, observation: Observation, *, awake_pilot: bool = False
+    ) -> None:
+        snapshot = self._automatic_offers(observation, awake_pilot=awake_pilot)
+        if snapshot is None:
+            return
+        now_mono = time.monotonic()
+        context = self.context(snapshot)
+        statistics = self.policy.statistics(snapshot.bot.id, context)
+        eligible = {item.id for item in snapshot.actions}
+        memory = {
+            "operator_advice": self.supervisor.advice(snapshot.bot.id),
+            "actions": {
+                key: value for key, value in statistics.items() if key in eligible
+            },
+            "strategy_hypothesis": self.store.get(
+                "autonomous_strategy", str(snapshot.bot.id)
+            )
+            if snapshot.autonomous
+            else None,
+        }
         self.record(
             snapshot.bot.id,
             "decision",
@@ -738,16 +929,7 @@ class Controller:
         )
         # Raw observations may still contain options removed from this request.
         if selected not in {item.id for item in snapshot.actions}:
-            return
-        latest = self.latest.get(snapshot.bot.id)
-        if (
-            latest is None
-            or (latest.world, latest.lease, latest.objective_generation)
-            != (snapshot.world, snapshot.lease, snapshot.objective_generation)
-            or latest.bot.position[2] != snapshot.bot.position[2]
-        ):
-            return
-        if selected not in {item.id for item in latest.actions}:
+            self._apply(snapshot, selected, source=source, veto="unknown_candidate")
             return
         activity = self.store.get("activity_recent", str(snapshot.bot.id)) or {}
         if (
@@ -755,6 +937,7 @@ class Controller:
             and activity.get("candidate") == selected
             and time.time() - activity.get("at", 0) < 120
         ):
+            self._apply(snapshot, selected, source=source, veto="recent_activity")
             return
         if any(
             (snapshot.bot.id, kind) in self.pending for kind in ("dialogue", "replan")
@@ -763,6 +946,7 @@ class Controller:
             for item in snapshot.actions
             if item.action in {"target", "retreat", "continue"}
         }:
+            self._apply(snapshot, selected, source=source, veto="player_order_pending")
             return
         selection = None
         if (
@@ -799,13 +983,13 @@ class Controller:
             },
         )
         # The original tactical deadline remains authoritative despite newer observations.
-        action_id = self._apply(snapshot, selected, selection)
-        if action_id is not None:
-            self.store.put(
-                "activity_recent",
-                str(snapshot.bot.id),
-                {"candidate": selected, "at": time.time(), "action_id": action_id},
-            )
+        self._apply(
+            snapshot,
+            selected,
+            selection,
+            source="policy" if selected != proposed else source,
+            awake_pilot=awake_pilot,
+        )
 
     async def _autonomous_strategy(self, snapshot: Observation) -> None:
         snapshot = self.supervisor.offers(snapshot)
@@ -963,6 +1147,13 @@ class Controller:
 
         latest = self.latest.get(bot)
         if latest is None or latest.world != snapshot.world:
+            if candidate_id is not None and authorized:
+                self._apply(
+                    snapshot,
+                    candidate_id,
+                    source="dialogue",
+                    veto="obsolete_generation",
+                )
             return
         if self.mode == "active" and latest.mode == "active":
             self.send(
@@ -991,41 +1182,53 @@ class Controller:
         )
         if candidate_id is None:
             return
+        veto = None
         if not authorized or not self.authorized(latest, message.player_id):
+            veto = "authority_changed"
+        elif self.leader_message.get(bot) != message.id:
+            veto = "order_superseded"
+        result = self._apply(
+            snapshot,
+            candidate_id,
+            selection=selection,
+            tool_call=tool_call,
+            source="dialogue",
+            veto=veto,
+        )
+        if result.status != "persisted_for_send":
             return
-        if latest.objective_generation != snapshot.objective_generation:
-            return
-        if self.leader_message.get(bot) != message.id:
-            return
-        if candidate_id in {item.id for item in latest.actions}:
-            action_id = self._apply(
-                latest, candidate_id, selection=selection, tool_call=tool_call
+        previous = self.store.get("plan", str(bot))
+        if previous:
+            self.archive_plan(bot, previous, "paused", "order_superseded")
+        if allow_plan and any(
+            word in message.text.lower()
+            for word in ("depois", "antes", "planej", "em seguida")
+        ):
+            self.store.put(
+                "plan",
+                str(bot),
+                {
+                    "id": message.id,
+                    "world": snapshot.world,
+                    "leader": self.authority(snapshot),
+                    "text": message.text,
+                    "started": time.time(),
+                    "remaining": 2,
+                    "failures": 0,
+                    "phase": "waiting",
+                    "action_id": result.action_id,
+                    "outcomes": [],
+                },
+            )
+
+    def archive_plan(
+        self, bot: int, plan: dict[str, Any], phase: str, reason: str
+    ) -> None:
+        with self.store.atomic():
+            self.store.put(
+                "plan_history", plan["id"], {**plan, "phase": phase, "reason": reason}
             )
             self.store.delete("plan", str(bot))
-            if (
-                allow_plan
-                and action_id
-                and any(
-                    word in message.text.lower()
-                    for word in ("depois", "antes", "planej", "em seguida")
-                )
-            ):
-                self.store.put(
-                    "plan",
-                    str(bot),
-                    {
-                        "id": message.id,
-                        "world": snapshot.world,
-                        "leader": self.authority(snapshot),
-                        "text": message.text,
-                        "started": time.time(),
-                        "remaining": 2,
-                        "failures": 0,
-                        "phase": "waiting",
-                        "action_id": action_id,
-                        "outcomes": [],
-                    },
-                )
 
     def _outcome(self, outcome: Outcome) -> None:
         with self.store.atomic():
@@ -1048,6 +1251,14 @@ class Controller:
             reason=outcome.reason,
             metrics=outcome.metrics,
         )
+        if episode.get("policy_recency_pending") and outcome.status in {
+            "accepted",
+            "running",
+            "completed",
+        }:
+            if self.memory_mode != "frozen":
+                self.policy.confirm(outcome.bot_id, episode["candidate"])
+            episode["policy_recency_pending"] = False
         reward = episode_reward(outcome.status, outcome.metrics, episode["candidate"])
         if (
             terminal
@@ -1072,21 +1283,22 @@ class Controller:
             self.store.delete("pending", outcome.action_id)
             plan = self.store.get("plan", str(outcome.bot_id))
             if plan and plan["action_id"] == outcome.action_id:
-                if (
-                    outcome.status in {"cancelled", "expired", "rejected"}
-                    or plan["remaining"] <= 0
-                ):
-                    self.store.put(
-                        "plan_history",
-                        plan["id"],
-                        {**plan, "terminal": outcome.model_dump()},
-                    )
-                    self.store.delete("plan", str(outcome.bot_id))
+                plan["outcomes"].append(outcome.model_dump())
+                if outcome.status == "completed":
+                    plan["last_confirmed_step"] = outcome.model_dump()
+                if outcome.status in {"cancelled", "expired", "rejected"}:
+                    self.archive_plan(outcome.bot_id, plan, "paused", outcome.reason)
+                elif plan["remaining"] <= 0:
+                    self.archive_plan(outcome.bot_id, plan, "step_limit", "step_limit")
                 else:
                     plan["failures"] += int(outcome.status == "failed")
-                    plan["outcomes"].append(outcome.model_dump())
-                    plan["phase"] = "ready" if plan["failures"] < 2 else "stopped"
-                    self.store.put("plan", str(outcome.bot_id), plan)
+                    if plan["failures"] >= 2:
+                        self.archive_plan(
+                            outcome.bot_id, plan, "paused", "repeated_failure"
+                        )
+                    else:
+                        plan["phase"] = "ready"
+                        self.store.put("plan", str(outcome.bot_id), plan)
             if (
                 self.memory_mode != "frozen"
                 and episode.get("tool_call")
@@ -1128,47 +1340,79 @@ class Controller:
         plan["attempts"] = plan.get("attempts", 0) + 1
         self.store.put("plan", str(snapshot.bot.id), plan)
         if plan["attempts"] > 3:
-            plan["phase"] = "stopped"
-            self.store.put("plan", str(snapshot.bot.id), plan)
+            self.archive_plan(snapshot.bot.id, plan, "step_limit", "attempt_limit")
             return
-        proposal = await self.model.converse(
-            snapshot,
-            "Continue this bounded leader plan only if its next step is currently offered. "
-            "Choose continue if finished or clarification/resources are needed. Never repeat a failed purchase without changed resources. "
-            + json.dumps(
-                {
-                    "leader_request": plan["text"],
-                    "authoritative_outcomes": plan["outcomes"],
-                },
-                ensure_ascii=False,
-            ),
-            True,
-            [],
-            False,
-        )
+        try:
+            proposal = await self.model.converse(
+                snapshot,
+                "Continue this bounded leader plan only if its next step is currently offered. "
+                "Choose continue if finished or clarification/resources are needed. Never repeat a failed purchase without changed resources. "
+                + json.dumps(
+                    {
+                        "leader_request": plan["text"],
+                        "authoritative_outcomes": plan["outcomes"],
+                    },
+                    ensure_ascii=False,
+                ),
+                True,
+                [],
+                False,
+            )
+        except (Exception, asyncio.CancelledError) as error:
+            current = self.store.get("plan", str(snapshot.bot.id))
+            if (
+                current
+                and current["id"] == plan["id"]
+                and current["phase"] == "planning"
+            ):
+                reason = (
+                    "interrupted"
+                    if isinstance(error, asyncio.CancelledError)
+                    else "provider_unavailable"
+                )
+                self.archive_plan(snapshot.bot.id, current, "paused", reason)
+            raise
         latest = self.latest.get(snapshot.bot.id)
         current = self.store.get("plan", str(snapshot.bot.id))
-        if (
+        if current is None or current["id"] != plan["id"]:
+            self._apply(
+                snapshot,
+                proposal.candidate_id,
+                source="replan",
+                veto="order_superseded",
+            )
+            return
+        veto = None
+        if self.leader_message.get(snapshot.bot.id) not in {None, plan["id"]}:
+            veto = "order_superseded"
+        elif (
             latest is None
-            or current is None
-            or current["id"] != plan["id"]
-            or self.leader_message.get(snapshot.bot.id) not in {None, plan["id"]}
             or latest.world != plan["world"]
             or self.authority(latest) != plan["leader"]
-            or latest.objective_generation != snapshot.objective_generation
         ):
-            return
-        action_id = self._apply(
-            latest, proposal.candidate_id, tool_call=proposal.tool_call
+            veto = "plan_context_changed"
+        result = self._apply(
+            snapshot,
+            proposal.candidate_id,
+            tool_call=proposal.tool_call,
+            source="replan",
+            veto=veto,
         )
-        if action_id is None:
-            self.store.put("plan_history", plan["id"], {**plan, "phase": "completed"})
-            self.store.delete("plan", str(snapshot.bot.id))
-        else:
+        if result.status == "persisted_for_send":
             plan.update(
-                action_id=action_id, remaining=plan["remaining"] - 1, phase="waiting"
+                action_id=result.action_id,
+                remaining=plan["remaining"] - 1,
+                phase="waiting",
             )
             self.store.put("plan", str(snapshot.bot.id), plan)
+        elif result.status == "vetoed":
+            self.archive_plan(snapshot.bot.id, plan, "vetoed", result.reason)
+        elif result.status == "continue":
+            self.archive_plan(
+                snapshot.bot.id, plan, "needs_clarification", "no_next_step"
+            )
+        else:
+            self.archive_plan(snapshot.bot.id, plan, "paused", result.reason)
 
     async def drain(self) -> None:
         while self.pending:

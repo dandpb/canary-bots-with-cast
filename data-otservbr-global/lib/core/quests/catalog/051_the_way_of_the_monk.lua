@@ -14,7 +14,7 @@ local quest = {
 			states = {
 				[1] = function(player)
 					return string.format(
-						"You have learned about the Three-Fold Path from ambassador Manop on Dawnport. Follow the way of Merudri, train hard and you will become a true warrior monk. Start by visiting the four Merudri shrines on Dawnport and report back to Manop.\n\nVisited the first shrine: %s/1\nVisited the second shrine: %s/1\nVisited the third shrine: %s/1\nVisited the fourth shrine: %s/1",
+						"You have learned about the Three-Fold Path from ambassador Manop on Dawnport. Follow the way of Merudri, train hard and you will become a true warrior monk. Visit at least one of the four Merudri shrines on Dawnport. At level 8 or higher, return to Manop and say 'seeker'.\n\nVisited the first shrine: %s/1\nVisited the second shrine: %s/1\nVisited the third shrine: %s/1\nVisited the fourth shrine: %s/1",
 						player:getStorageValue(Storage.Quest.U14_15.TheWayOfTheMonk.DawnportFirstShrine) or 0,
 						player:getStorageValue(Storage.Quest.U14_15.TheWayOfTheMonk.DawnportSecondShrine) or 0,
 						player:getStorageValue(Storage.Quest.U14_15.TheWayOfTheMonk.DawnportThirdShrine) or 0,
@@ -27,7 +27,7 @@ local quest = {
 						shrinesCount = 0
 					end
 					return string.format(
-						"You have chosen the path of the monk. Find the Blue Valley and visit the Enpa to learn more about the warrior monks and the way of the Merudri. Visit all %d shrines of the Merudri to complete your pilgrimage on the Tree-Fold Path. Consult Enpa-Dela Pema in the Blue Valley to reveal more about this journey.\n\nMost recent visited Merudri shrine: %s/%d",
+						"You have chosen the path of the monk. Find the Blue Valley and visit the Enpa to learn more about the warrior monks and the way of the Merudri. Visit all %d shrines of the Merudri to complete your pilgrimage on the Three-Fold Path. Consult Enpa-Deia Pema in the Blue Valley to reveal more about this journey.\n\nMost recent visited Merudri shrine: %s/%d",
 						monkQuestTotalShrines,
 						shrinesCount,
 						monkQuestTotalShrines

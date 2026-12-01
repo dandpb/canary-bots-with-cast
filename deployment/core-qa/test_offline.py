@@ -342,6 +342,11 @@ class DailyShutdownContractTests(unittest.TestCase):
              patch.dict(IMAGE_LOCK["game_base"], FAKE_GAME_BASE):
             with patch("preflight.command", return_value=rendered(QA_GAME_ENV)):
                 self.assertRegex(assert_compose(), r"^[0-9a-f]{64}$")
+            alternate_base = json.loads(rendered(QA_GAME_ENV))
+            alternate_base["services"]["web"]["build"]["args"] = {"MYAAC_BASE_IMAGE": "another-base:latest"}
+            with patch("preflight.command", return_value=json.dumps(alternate_base)), \
+                 self.assertRaisesRegex(RuntimeError, "QA web base image differs from the image lock"):
+                assert_compose()
             without = {key: value for key, value in QA_GAME_ENV.items() if key != SHUTDOWN_FLAG}
             with patch("preflight.command", return_value=rendered(without)), \
                  self.assertRaisesRegex(RuntimeError, f"QA game must set {SHUTDOWN_FLAG}=1"):

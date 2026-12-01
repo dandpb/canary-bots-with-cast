@@ -133,6 +133,35 @@ Record save counts, capture/queue durations, dispatcher gaps and DB/CPU load for
 population being measured. A small fixture does not establish 997-bot overhead.
 The full hot-reload Player handoff consumes this contract in #12/B.
 
+### Inventory on first activation and restart
+
+Load `local check = dofile("tests/lua/bot_loadout_test.lua")` in a disposable
+server with native bots. Begin with a bot seed and a human character on a separate
+account, each with zero `player_items` rows, plus a bot with just a saved store
+inbox. Allow the normal first-boot migrations to save all three offline. Before
+the native bots activate, call `check.offlineSeedMarker(guid, 0)` for the seed
+and `check.offlineSeedMarker(guid, nil)` for the human and the inbox-only bot.
+For a seed that started with zero rows in `player_items`, activate
+it and run `check.seed(player)`. Save the string from `check.prepare(player)`
+outside the process. After a normal shutdown, restart and restoration of the
+same bot, run `check.restored(player, savedString)`. This compares equipped
+slots, nested item paths, stack counts, exercise charges and the custom armor
+description. It expects the equipped dwarven ring to be active after restoration.
+
+For older inventories, seed only the store inbox in slot 11 and activate the
+bot. Verify `check.legacy(player)`. Repeat with a 3355 helmet and no backpack
+using `check.legacy(player, 3355)`. On two separate fresh knights from the
+standard equipment catalog with space in the bag, run `check.upgrade(player, false)`
+and `check.upgrade(player, true)`. Both cross the level-37 to level-38 weapon
+change and repeat activation. The second case removes the old weapon's
+provenance to exercise adoption of legacy catalog equipment.
+Run `check.imbuedUpgrade(player, false)` and `check.imbuedUpgrade(player, true)`
+on fresh knights to cover the level-55 giant sword and the level-58 upgrade.
+The previous sword must remain in the bag with its imbuement and duration.
+On another fresh knight, `check.fullBackpackUpgrade(player)` fills the main and
+nested bags at level 37. At level 38 the old weapon stays equipped until the
+fixture frees a slot, then the next activation completes the upgrade once.
+
 ## Integrated cast acceptance (#13)
 
 `tools/bot_brain/test_cast_lifecycle.py` uses the labelled lifecycle stack and a

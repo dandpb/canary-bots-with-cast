@@ -216,7 +216,7 @@ A special POI type that turns into a guided dungeon trip on arrival:
   - **Mode 2 — exercise dummy training**: random Lasting Exercise weapon picked from `{35285 sword, 35286 axe, 35287 club, 44067 shield, 50295 wraps, 35288 bow, 35289 rod, 35290 wand}`. Melee weapons → adjacent tile to dummy at `(32196, 32296, 7)` via `collectAdjacentFree`. Ranged → radius-5 same-z tile with LOS via `collectFreeWithLOS` (`g_game().map.isSightClear`, same API the bot's combat targeting uses). On arrival, `g_actions().useItemEx(player, weapon, dummyPos, dummyStackPos, weapon, false)` triggers the real `exercise_training_weapons.lua` action — bot trains for **180-1800s (3-30 min)** with all visual effects (hit-area + distance animation), gaining real skill/mana via the action's `addSkillTries`/`addManaSpent`. **Dummy stackpos resolved at runtime** via `Tile::getThingIndex(dummyItem)` after locating the dummy via `Item::isDummy()` — passing the default stackpos=0 would resolve to the ground tile and the action would silently no-op.
 - **z-gate on sub-activity**: chest/dummy are on z=7; sub-activity rolls only fire when the chosen idle waypoint is also on z=7. If `pickAdventurerStoneIdleIdx()` returns a z=6 waypoint (wps 12-15), force mode 0. Prevents cross-floor walk-to-target deadlock (`goTo` refuses FC while `followingCityRoute=true`).
 - **30s walk deadline (phase 1)**: from idle-wp arrival to dwell-target arrival. Hit → demote to mode 0 (clear weapon/target, start 60-300s dwell at current pos). Covers tile-occupied races between trip-start scan and arrival.
-- **Lasting Exercise weapons in inventory**: each bot's backpack receives all 8 weapons with 14400 charges at first `equipBot()` call. Per-id idempotent via `g_game().findItemOfType(player, id, true, -1)` — silent no-op on subsequent activations. Persisted in `player_items` so daily restarts don't add duplicates. 14400 charges = ~8h continuous training; daily server restart implicit reset is plenty.
+- **Lasting Exercise weapons in inventory.** A new, unequipped bot receives eight weapons with 14,400 charges each in its starter backpack (about eight hours of continuous training per weapon). Subsequent activations and daily server restarts preserve the remaining charges and the contents saved in `player_items`.
 - **Trip end**: bot steps on forcefield → server-side `aid:4253` MoveEvent (`data-otservbr-global/scripts/movements/teleport/adventurers_guild.lua`) reads the storage and teleports the bot back to the matched town's temple. The trip handler detects the position-jump via temple-range membership (not raw distance), with a 30s deadline as fail-safe.
 - **No reservation**: multiple bots can be in the dungeon at once. Implicit cap on Mode 2 melee concurrency = 8 (dummy adjacent slots); ranged Mode 2 spreads across radius-5 minus occupied; overflow rolls demote to mode 0.
 - **Excluded towns**: Ankrahmun (10), Darashia (13), Gray Beach (18 — has range but no temple POI). Bots from these towns never roll the POI; if manually teleported into a known temple range they can still trigger the trip.
@@ -268,12 +268,9 @@ When attacked, the bot makes a one-time decision:
 
 ### 4. Combat Mechanics
 
-**Equipment**: Loaded from MySQL `bot_equipment` table (key = level×10 + baseVoc). `equipBot()`
-runs on activation and hunt reroll. Paladin level 150+: jungle bow (35518) + jungle quiver
-(35524) + 100× non-decaying diamond arrows (35901, auto-loaded into quiver). Ammo never
-consumed (`isBotPlayer()` bypass in weapons.cpp).
+**Equipment.** The engine reads the level and vocation catalog from [equipment.csv](../../bot/authored/equipment.csv). On its first activation after upgrading from an older release, a bot with a saved inventory keeps its existing items and empty slots. On later level or vocation changes, an eligible equipment upgrade moves the previous item into the backpack. A full backpack postpones that replacement. For example, the level-150 paladin row specifies a jungle bow (35518) and jungle quiver (35524). A newly issued quiver receives 100 diamond arrows (35901). Bot attacks preserve the ammunition.
 
-**Bot Equipment Buffs** (imbuements + forge tiers — applied automatically by `equipBot`):
+**Bot equipment buffs.** `equipBot()` applies imbuements and forge tiers to the eligible catalog gear it manages.
 
 *Imbuements (lv 50+)*. `applyBotImbuements` walks a per-`(baseVoc, slot)` priority list and
 applies the first accepted tier-3 ("Powerful") imbuement to each empty imbuement subslot.

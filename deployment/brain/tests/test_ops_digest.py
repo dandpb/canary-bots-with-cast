@@ -1,7 +1,7 @@
 """Exercise the operational digest's application-log date contract without Docker."""
 
 import importlib.util
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
 
@@ -168,3 +168,88 @@ def test_historical_restarts_and_party_admission_guard_are_informational():
     result = DIGEST.evaluate(report)
     assert result["verdict"] == "GREEN"
     assert any("35" in finding and "party" in finding for finding in result["findings"])
+
+
+NATIVE_POPULATION = (
+    "[BotPopulation] v2 registered=502 active=500 awake=0 hibernated=500 "
+    "materialized=0 humans=0 watched_bots=0 viewers=0 anchors=0"
+)
+LEGACY_POPULATION = "[BotHibernation] 0 bots: hibernated=0 awake=0, 0 real players"
+
+
+def scan_census(samples):
+    now = datetime(2026, 12, 1, 20, tzinfo=UTC)
+    lines = []
+    for age, message in samples:
+        stamp = (now - timedelta(seconds=age)).isoformat().replace("+00:00", "Z")
+        # Simulates a rollback image whose local application clock is behind Docker.
+        lines.append(f"{stamp} [2026-01-12 17:00:00.000] [info] {message}")
+    with (
+        patch.object(DIGEST.time, "time", return_value=now.timestamp()),
+        patch.object(DIGEST, "run", return_value=("\n".join(lines), "", 0)),
+    ):
+        scan, error = DIGEST.scan_logs({"game": {"container": "fake"}}, "game", 60)
+    assert error is None
+    return scan
+
+
+def test_native_census_survives_newer_legacy_zero_and_public_visibility():
+    scan = scan_census([(30, NATIVE_POPULATION), (2, LEGACY_POPULATION)])
+    report = healthy_report()
+    report["status"]["players_online"] = 0
+    # Isolate the population verdict from the rollback image's separate clock warning.
+    report["logs"] = {"game": {"error_lines": 0, "census": scan["census"]}}
+    result = DIGEST.evaluate(report)
+    assert result["verdict"] == "GREEN"
+    assert result["population"]["online"] == 0
+    census = scan["census"]
+    assert census["age_seconds"] == 30
+    assert census["counts"]["registered"] == 502
+    assert census["counts"]["hibernated"] == 500
+    assert scan["save_health"]["tracked_bots"] == 500
+    report["generated_at"] = "2026-12-01"
+    assert "- hibernated: 500" in DIGEST.render(report)
+
+
+def test_public_online_count_cannot_hide_an_empty_bot_roster():
+    census = scan_census(
+        [
+            (
+                1,
+                (
+                    "[BotPopulation] v2 registered=0 active=0 awake=0 hibernated=0 "
+                    "materialized=0 humans=12 watched_bots=0 viewers=0 anchors=12"
+                ),
+            )
+        ]
+    )["census"]
+    report = healthy_report()
+    report["status"]["players_online"] = 12
+    report["logs"] = {"game": {"error_lines": 0, "census": census}}
+    assert DIGEST.evaluate(report)["verdict"] == "RED"
+    assert any("zero active bots" in finding for finding in report["findings"])
+
+
+@pytest.mark.parametrize(
+    ("samples", "version", "state"),
+    [
+        ([(121, NATIVE_POPULATION), (0, LEGACY_POPULATION)], 1, "available"),
+        ([(121, NATIVE_POPULATION)], 2, "stale"),
+        (
+            [(60, NATIVE_POPULATION), (1, "[BotPopulation] v2 unavailable")],
+            2,
+            "unavailable",
+        ),
+    ],
+)
+def test_expired_and_unavailable_censuses_do_not_fabricate_counts(
+    samples, version, state
+):
+    scan = scan_census(samples)
+    census = scan["census"]
+    assert "tracked_bots" not in scan["save_health"]
+    assert (census["version"], census["state"]) == (version, state)
+    assert census["counts"].get("active") is None
+    assert census["counts"].get("humans") is None
+    if version == 1:
+        assert census["counts"]["anchors"] == 0

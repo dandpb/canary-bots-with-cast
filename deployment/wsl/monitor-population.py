@@ -1,19 +1,22 @@
 """Publish the native hibernation census for the read-only WSL monitor."""
 
 import argparse
-import fcntl
 import json
 import os
-import re
 import subprocess
+import sys
 import time
+from datetime import UTC, datetime
 from pathlib import Path
 
+# Installed next to this script in WSL, or available in the Brain source checkout.
+if not Path(__file__).with_name("population_census.py").is_file():
+    sys.path.insert(
+        0, str(Path(__file__).resolve().parents[1] / "brain/src/canary_brain")
+    )
+from population_census import choose_census
+
 PROJECT = "canary-bots-wsl"
-CENSUS = re.compile(
-    r"^(\d{4}-\d{2}-\d{2}T[\d:.]+Z).*?\[BotHibernation\]\s+(\d+) bots:"
-    r"\s+hibernated=(\d+) awake=(\d+)(?:, (\d+) real players)?"
-)
 
 
 def container_call(*args: str) -> str:
@@ -31,18 +34,27 @@ def container_call(*args: str) -> str:
     return result.stdout + result.stderr if result.returncode == 0 else ""
 
 
-def native_census() -> str:
+def native_census(previous: str = "") -> str:
     logs = container_call("logs", "--timestamps", "--tail", "350", f"{PROJECT}-game-1")
-    for line in reversed(logs.splitlines()):
-        if match := CENSUS.match(line):
-            at, total, hibernated, awake, players = match.groups()
-            if int(total) == int(hibernated) + int(awake):
-                people = f", {players} real players" if players is not None else ""
-                return (
-                    f"{at} [BotHibernation] {total} bots: "
-                    f"hibernated={hibernated} awake={awake}{people}\n"
-                )
-    return ""
+    samples = []
+    # A busy game can rotate a still-current native sample out of the bounded tail.
+    for line in [previous, *logs.splitlines()]:
+        if "[BotPopulation]" not in line and "[BotHibernation]" not in line:
+            continue
+        stamp, _, message = line.partition(" ")
+        if not stamp.endswith("Z"):
+            continue
+        try:
+            at = datetime.fromisoformat(stamp).timestamp()
+        except (ValueError, OverflowError, OSError):
+            continue
+        samples.append((at, message))
+    latest = choose_census(samples, time.time())
+    if latest is None:
+        return ""
+    at, _, message = latest
+    stamp = datetime.fromtimestamp(at, UTC).isoformat().replace("+00:00", "Z")
+    return f"{stamp} {message}\n"
 
 
 def publish_settings(directory: Path) -> None:
@@ -89,6 +101,8 @@ def main() -> None:
     if args.prepare:
         publish_settings(args.directory)
         return
+    import fcntl
+
     with (args.directory / "population.lock").open("a", encoding="utf-8") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -96,12 +110,17 @@ def main() -> None:
             return
         output = args.directory / "population.log"
         temporary = args.directory / ".population.tmp"
+        previous = ""
+        if output.is_file():
+            with output.open(encoding="utf-8", errors="replace") as prior:
+                previous = prior.readline(512)
         while True:
             running = container_call(
                 "inspect", "--format", "{{.State.Running}}", f"{PROJECT}-monitor-1"
             ).strip()
-            if running == "true" and (line := native_census()):
-                temporary.write_text(line, encoding="utf-8")
+            if running == "true":
+                previous = native_census(previous)
+                temporary.write_text(previous, encoding="utf-8")
                 temporary.chmod(0o644)
                 temporary.replace(output)
             time.sleep(15)

@@ -59,11 +59,16 @@
 
       <section class="view" id="view-overview" aria-label="Visão geral">
         <div class="metric-strip">
-          <article class="metric"><span class="metric-label">Bots no mundo</span><strong class="metric-value" id="metric-bots">—</strong><small class="metric-note" id="metric-bots-note"></small></article>
+          <article class="metric"><span class="metric-label">Bots cadastrados</span><strong class="metric-value" id="metric-bots">—</strong><small class="metric-note" id="metric-bots-note"></small></article>
           <article class="metric"><span class="metric-label">Bots acordados</span><strong class="metric-value" id="metric-awake">—</strong><small class="metric-note" id="metric-awake-note"></small></article>
           <article class="metric"><span class="metric-label">Decisões</span><strong class="metric-value" id="metric-decisions">—</strong><small class="metric-note" id="metric-decisions-note"></small></article>
           <article class="metric"><span class="metric-label">Custo do modelo</span><strong class="metric-value" id="metric-cost">—</strong><small class="metric-note">Uso liquidado no período</small></article>
         </div>
+        <section class="panel roster-panel" aria-labelledby="population-title">
+          <div class="panel-heading"><h2 id="population-title">População do jogo</h2></div>
+          <dl class="population-counts" id="population-counts"></dl>
+          <p class="meta" id="population-source"></p>
+        </section>
         <div class="overview-grid">
           <section class="panel chart-panel">
             <div class="panel-heading"><h2>Atividade do Brain</h2><div class="legend" aria-hidden="true"><span class="legend-decisions">Decisions</span><span class="legend-responses">Responses</span></div></div>

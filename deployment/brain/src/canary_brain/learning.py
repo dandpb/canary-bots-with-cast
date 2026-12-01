@@ -85,10 +85,12 @@ class Policy:
         if not candidates or len(set(candidates)) != len(candidates):
             raise ValueError("unique eligible candidates are required")
         actions = self.statistics(bot, context)
-        recent = (self.store.get("recent", str(bot)) or {}).get("actions", [])[-12:]
+        history = self.store.get("recent", str(bot)) or {}
+        recent = history.get("actions", [])[-12:]
         eligible = list(candidates)
-        last = (self.store.get("recent", str(bot)) or {}).get("last", {})
-        cooled = [item for item in eligible if time.time() - last.get(item, 0) >= 120]
+        last = history.get("last", {})
+        now = time.time()
+        cooled = [item for item in eligible if now - last.get(item, 0) >= 120]
         if cooled:
             eligible = cooled
         if len(eligible) > 1 and len(recent) >= 3 and len(set(recent[-3:])) == 1:
@@ -118,20 +120,27 @@ class Policy:
         probability += (1 - self.epsilon) / len(best) if selected in best else 0
         if len(eligible) == 1:
             probability = 1.0
-        last[selected] = time.time()
-        self.store.put(
-            "recent",
-            str(bot),
-            {
-                "actions": (recent + [selected])[-12:],
-                "last": {
-                    key: value
-                    for key, value in last.items()
-                    if time.time() - value < 86400
-                },
-            },
-        )
         return Selection(selected, probability, exploring)
+
+    def confirm(self, bot: int, candidate: str) -> None:
+        """Record an admitted hunt within the caller's episode transaction."""
+        if not candidate.startswith("hunt:"):
+            raise ValueError("only hunts contribute to policy recency")
+        now = time.time()
+        with self.store.atomic():
+            history = self.store.get("recent", str(bot)) or {}
+            last = history.get("last", {})
+            last[candidate] = now
+            self.store.put(
+                "recent",
+                str(bot),
+                {
+                    "actions": (history.get("actions", []) + [candidate])[-12:],
+                    "last": {
+                        key: value for key, value in last.items() if now - value < 86400
+                    },
+                },
+            )
 
 
 def episode_reward(

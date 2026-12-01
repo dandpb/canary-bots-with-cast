@@ -157,6 +157,25 @@ def test_select_events_joins_clock_and_drops_private_fields():
         replay.select_events(Reader(), "run", {**info, "bot_id": 8}, 25)
 
 
+def test_visual_admission_preserves_candidate_status_and_reason():
+    admission = {
+        "phase": "admission",
+        "decision_id": "choice",
+        "candidate": "retreat",
+        "source": "policy",
+        "status": "vetoed",
+        "reason": "candidate_unavailable",
+        "observation_sequence": 4,
+        "latest_sequence": 5,
+    }
+    event = {"kind": "decision", "data": {**admission, "private": "omit"}}
+    assert replay.event_projection(event) == admission
+    caption = replay.subtitles(
+        [{"kind": "decision", "visual_ms": 50, "data": admission}], 0, 2000, 1
+    )
+    assert "vetoed · retreat" in caption
+
+
 def test_video_milestones_are_observed_and_do_not_bridge_a_gap():
     def sample(at, floor, xp):
         return {

@@ -145,9 +145,19 @@ def event_projection(event: dict[str, Any]) -> dict[str, Any] | None:
         }
     if kind not in FIELDS:
         return None
+    fields = FIELDS[kind]
+    if kind == "decision" and data.get("phase") == "admission":
+        fields += (
+            "status",
+            "reason",
+            "world",
+            "observation_sequence",
+            "latest_sequence",
+            "action_id",
+        )
     projected = {
         key: data[key][:120] if isinstance(data[key], str) else data[key]
-        for key in FIELDS[kind]
+        for key in fields
         if isinstance(data.get(key), (str, int, float, bool))
     }
     if kind == "outcome" and isinstance(data.get("metrics"), dict):
@@ -397,6 +407,8 @@ def subtitles(events: list[dict[str, Any]], start: int, end: int, speed: float) 
             "gap": data.get("reason") or "lacuna de telemetria",
             "milestone": data.get("label"),
         }[kind]
+        if kind == "decision" and data.get("phase") == "admission":
+            label = f"{data.get('status', 'unknown')} · {data.get('candidate', '')}"
         text = " ".join(str(label or kind).split()).replace("<", "").replace(">", "")
         block = blocks.setdefault(int((at - start) / speed) // 1000 * 1000, [])
         line = f"{CAPTIONS[kind]} — {text}"

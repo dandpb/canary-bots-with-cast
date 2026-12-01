@@ -79,6 +79,7 @@ private:
 	static int luaGameBotWake(lua_State* L);
 	static int luaGameBotRecoverOrphanForReload(lua_State* L);
 	static int luaGameGetBotHibernationStates(lua_State* L);
+	static int luaGameGetBotPopulationCensus(lua_State* L);
 	static int luaGameBotHibernateAllEligible(lua_State* L);
 	static int luaGameBotWakeAllHibernated(lua_State* L);
 

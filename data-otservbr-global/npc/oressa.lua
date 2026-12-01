@@ -281,7 +281,7 @@ local function creatureSayCallback(npc, creature, type, message)
 		npcHandler:setTopic(playerId, 8)
 		-- Choosing dialog start
 	elseif MsgContains(message, "decided") and npcHandler:getTopic(playerId) == 0 then
-		npcHandler:say("So tell me, which {vocation} do you want to choose: {knight}, {sorcerer}, {paladin} or {druid}?", npc, creature)
+		npcHandler:say("So tell me, which {vocation} do you want to choose: {knight}, {sorcerer}, {paladin} or {druid}? If you are interested in the {monk} vocation, I can direct you to Ambassador Manop.", npc, creature)
 		-- Say vocations name
 	elseif MsgContains(message, "sorcerer") and npcHandler:getTopic(playerId) == 0 then
 		local message = {
@@ -346,9 +346,7 @@ local function creatureSayCallback(npc, creature, type, message)
 			"If you want to be a tough melee fighter who can resist much longer than anyone else, \z
 				you should consider choosing the knight vocation.",
 		}
-	elseif MsgContains(message, "monk") and npcHandler:getTopic(playerId) == 0 then
-		npcHandler:say("If you are interested in becoming a monk, please speak to Ambassador Manop.", npc, creature)
-		npcHandler:setTopic(playerId, 0)
+
 		if player:getLevel() >= 8 then
 			table.insert(message, "DO YOU WISH TO BECOME A VALIANT KNIGHT? Answer with a proud {YES} if that is your choice!")
 			npcHandler:setTopic(playerId, 5)
@@ -357,6 +355,8 @@ local function creatureSayCallback(npc, creature, type, message)
 		end
 
 		npcHandler:say(message, npc, creature, 10)
+	elseif MsgContains(message, "monk") and npcHandler:getTopic(playerId) == 0 then
+		npcHandler:say("If you are interested in becoming a monk, speak to Ambassador Manop on this floor, west of the outpost's temple.", npc, creature)
 	elseif (npcHandler:getTopic(playerId) >= 5) and (npcHandler:getTopic(playerId) <= 8) then
 		if MsgContains(message, "yes") then
 			for index, value in pairs(topicTable) do

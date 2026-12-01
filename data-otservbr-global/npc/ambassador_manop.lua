@@ -45,7 +45,7 @@ local function addMainItems(player)
 	}
 	for slot, item in pairs(firstItems.slots) do
 		local ret = player:addItemEx(item, false, slot)
-		if not ret then
+		if ret ~= RETURNVALUE_NOERROR then
 			player:addItemEx(item, false, INDEX_WHEREEVER, 0)
 		end
 	end
@@ -121,50 +121,68 @@ local function creatureSayCallback(npc, creature, type, message)
 		return false
 	end
 
-	local hasQuestLine = player:getStorageValue(Storage.Quest.U14_15.TheWayOfTheMonk.QuestLine) > 0
-	local hasAtLeastOneShrine = player:getStorageValue(Storage.Quest.U14_15.TheWayOfTheMonk.DawnportFirstShrine) > 0 or player:getStorageValue(Storage.Quest.U14_15.TheWayOfTheMonk.DawnportSecondShrine) > 0 or player:getStorageValue(Storage.Quest.U14_15.TheWayOfTheMonk.DawnportThirdShrine) > 0 or player:getStorageValue(Storage.Quest.U14_15.TheWayOfTheMonk.DawnportFourthShrine) > 0
+	local quest = Storage.Quest.U14_15.TheWayOfTheMonk
+	local isMonk = player:getVocation():getBaseId() == VOCATION.BASE_ID.MONK
+	local hasQuestLine = player:getStorageValue(quest.QuestLine) > 0
+	local hasAtLeastOneShrine = player:getStorageValue(quest.DawnportFirstShrine) > 0 or player:getStorageValue(quest.DawnportSecondShrine) > 0 or player:getStorageValue(quest.DawnportThirdShrine) > 0 or player:getStorageValue(quest.DawnportFourthShrine) > 0
+	local hasLeftDawnport = player:getStorageValue(Storage.Dawnport.Mainland) > 0
+	local topic = npcHandler:getTopic(playerId)
 
-	-- Heal and help dialog
-	if MsgContains(message, "invitation") and npcHandler:getTopic(playerId) == 0 then
-		npcHandler:say("Your path has led you to an ambassador of the {Merudri}. I am Manop and will do my best to explain to you our {purpose}, legacy and your role in it. Shall I continue?", npc, creature)
-		npcHandler:setTopic(playerId, 1)
-	elseif MsgContains(message, "yes") and player:getVocation():getBaseId() == VOCATION.BASE_ID.MONK then
-		if npcHandler:getTopic(playerId) == 1 and player:getStorageValue(Storage.Quest.U14_15.TheWayOfTheMonk.QuestLine) < 1 then
-			npcHandler:say("I am glad to make your acquaintance, {seeker}. You must have a lot of questions for which I would gladly provide answers. If you are interested in joining us as a true warrior {monk}, just ask.", npc, creature)
+	if MsgContains(message, "invitation") and topic == 0 then
+		if not isMonk then
+			npcHandler:say("Try the monk vocation at the monk pedestal in the outpost and then return to me.", npc, creature)
+		elseif hasQuestLine then
+			npcHandler:say("We have already spoken about the Three-Fold Path, {seeker}.", npc, creature)
+		else
+			npcHandler:say("Your path has led you to an ambassador of the {Merudri}. I am Manop and will do my best to explain to you our {purpose}, legacy and your role in it. Shall I continue?", npc, creature)
+			npcHandler:setTopic(playerId, 1)
+		end
+	elseif MsgContains(message, "yes") and isMonk then
+		if topic == 1 and not hasQuestLine then
+			npcHandler:say("Use any one of the four Merudri shrines on Dawnport. Once you are at least level 8, return and say {seeker} to continue the Three-Fold Path.", npc, creature)
 			npcHandler:setTopic(playerId, 0)
-			player:setStorageValue(Storage.Quest.U14_15.TheWayOfTheMonk.QuestLine, 1)
-			player:setStorageValue(Storage.Quest.U14_15.TheWayOfTheMonk.Missions.TreeFoldPath, 1)
-			player:setStorageValue(Storage.Quest.U14_15.TheWayOfTheMonk.DawnportFirstShrine, 0)
-			player:setStorageValue(Storage.Quest.U14_15.TheWayOfTheMonk.DawnportSecondShrine, 0)
-			player:setStorageValue(Storage.Quest.U14_15.TheWayOfTheMonk.DawnportThirdShrine, 0)
-			player:setStorageValue(Storage.Quest.U14_15.TheWayOfTheMonk.DawnportFourthShrine, 0)
-		elseif npcHandler:getTopic(playerId) == 2 and hasAtLeastOneShrine then
-			removeMainlandSmugglingItems(player)
+			player:setStorageValue(quest.QuestLine, 1)
+			player:setStorageValue(quest.Missions.TreeFoldPath, 1)
+			for _, shrine in ipairs({ quest.DawnportFirstShrine, quest.DawnportSecondShrine, quest.DawnportThirdShrine, quest.DawnportFourthShrine }) do
+				if player:getStorageValue(shrine) < 0 then
+					player:setStorageValue(shrine, 0)
+				end
+			end
+		elseif topic == 2 then
+			npcHandler:setTopic(playerId, 0)
+			if not hasQuestLine or not hasAtLeastOneShrine or hasLeftDawnport or player:getLevel() < 8 then
+				npcHandler:say("Tell me what you seek again and we can see if you are ready.", npc, creature)
+				return true
+			end
+
 			local town = Town(TOWNS_LIST.THAIS)
+			if not town or not player:teleportTo(Position(33614, 31494, 7)) then
+				npcHandler:say("I cannot send you to the Blue Valley right now, {seeker}. Please try again.", npc, creature)
+				return true
+			end
+
+			removeMainlandSmugglingItems(player)
 			player:setTown(town)
-			player:teleportTo(Position(33614, 31494, 7)) -- Teleport to Blue Valley
 			addMainItems(player)
 			player:getPosition():sendMagicEffect(CONST_ME_TELEPORT)
 			player:setStorageValue(Storage.Dawnport.Mainland, 1)
-			player:setStorageValue(Storage.Quest.U14_15.TheWayOfTheMonk.Missions.TreeFoldPath, 2)
-			-- Only initialize the counter: this acceptance branch can be reached again and
-			-- shrines.lua uses it as the sole progress state -- resetting it would allow
-			-- redoing the shrines and collecting their rewards again.
-			if player:getStorageValue(Storage.Quest.U14_15.TheWayOfTheMonk.ShrinesCount) < 1 then
-				player:setStorageValue(Storage.Quest.U14_15.TheWayOfTheMonk.ShrinesCount, 1)
+			player:setStorageValue(quest.Missions.TreeFoldPath, 2)
+			if player:getStorageValue(quest.ShrinesCount) < 1 then
+				player:setStorageValue(quest.ShrinesCount, 1)
 			end
-			npcHandler:setTopic(playerId, 0)
 			npcHandler:say("You are now a pilgrim on the Three-Fold Path. Welcome to the Blue Valley, seeker. ...", npc, creature)
 		end
-	elseif MsgContains(message, "seeker") and npcHandler:getTopic(playerId) == 0 and player:getVocation():getBaseId() == VOCATION.BASE_ID.MONK then
-		if player:getLevel() < 8 and hasQuestLine then
+	elseif MsgContains(message, "seeker") and topic == 0 and isMonk then
+		if hasLeftDawnport then
+			npcHandler:say("You have already left Dawnport, {seeker}.", npc, creature)
+		elseif not hasQuestLine then
+			npcHandler:say("Let us begin with my {invitation}, seeker.", npc, creature)
+		elseif player:getLevel() < 8 then
 			npcHandler:say("Congratulations, you are one step closer to becoming a true warrior monk. Once you have reached level 8, talk to me again and we will see if you are ready to join us on our pilgrimage.", npc, creature)
-		elseif hasQuestLine and not hasAtLeastOneShrine then
+		elseif not hasAtLeastOneShrine then
 			npcHandler:say("If you want to join our pilgrimage and take on the Three-Fold Path, you should visit at least one of our shrines here in the area. When you are experienced enough, return to me.", npc, creature)
 		else
-			npcHandler:say("Like an orphan, fate has put your soul gently on the doorstep of a new world. You will view this reality with different eyes...", npc, creature)
-			npcHandler:say("You will change your ways and adapt as you follow the Three-Fold Path. It has guided the most powerful warriors across countless planes of existence to a higher state of consciousness. ...", npc, creature, 1000)
-			npcHandler:say("If you accept, I will send you our temple in the Blue Valley as a MONK. Once you walk this arduous path, there will be NO TURNING BACK. Will you accept this gift and burden like generations of Merudri before you?", npc, creature, 1000)
+			npcHandler:say("You have taken your first step on the Three-Fold Path. I can send you to our temple in the Blue Valley as a monk. This will end your stay on Dawnport. Are you ready to leave? Say {yes} to accept.", npc, creature)
 			npcHandler:setTopic(playerId, 2)
 		end
 	end

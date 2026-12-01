@@ -9,9 +9,8 @@ from pathlib import Path
 
 import pytest
 from test_protocol import observation
-from test_supervised_admission import CAPS, SOURCE
+from test_supervised_admission import CAPS, SOURCE, inject_cutoff_reason
 
-from canary_brain.benchmark_stops import Stops
 from canary_brain.recording import (
     Manifest,
     Recorder,
@@ -67,19 +66,11 @@ async def test_real_supervised_worker_native_contract(tmp_path, mode, monkeypatc
     )
     stopped = asyncio.Event()
     loop = asyncio.get_running_loop()
-    original_observe = Stops.observe
-    cutoff_reasons = []
-
-    def observe_at_cutoff(stops, packet, now):
-        original_observe(stops, packet, now)
-        if packet["type"] == "observation" and packet["captured_ms"] == 1801000:
-            if mode == "cutoff_stalled":
-                stops.progress_at = now - 601
-            elif mode == "cutoff_proposal_timeout":
-                stops.opportunity = now - 31
-            cutoff_reasons.append(stops.check(now))
-
-    monkeypatch.setattr(Stops, "observe", observe_at_cutoff)
+    cutoff_reasons = (
+        inject_cutoff_reason(monkeypatch, mode.removeprefix("cutoff_"))
+        if mode.startswith("cutoff_")
+        else []
+    )
     original_close = Recorder.close
     original_proof = SupervisedNative.durable_complete
 
@@ -201,7 +192,7 @@ async def test_real_supervised_worker_native_contract(tmp_path, mode, monkeypatc
                             "capabilities": CAPS,
                         }
                     )
-                else:
+                elif not mode.startswith("cutoff_"):
                     await send(
                         {
                             "version": 1,
@@ -240,10 +231,12 @@ async def test_real_supervised_worker_native_contract(tmp_path, mode, monkeypatc
                 assert ending["reason"] == expected
                 reader = ReplayReader(config.recording.path)
                 assert not reader.run("qa:7")["incomplete"]
-                assert any(
-                    e["key"] == "native-terminal-fence"
-                    for e in reader.all_events("qa:7")
-                )
+                # This peer withheld its fence reply. A scored stop finishes
+                # independently; only qualification waits for the native proof.
+                events = {e["key"]: e for e in reader.all_events("qa:7")}
+                assert events["horizon-final-sample"]["data"]["bot"]["xp"] == 1000
+                assert "native-terminal-fence" not in events
+                assert "supervisor-native-qualified" not in events
     finally:
         stopped.set()
         if not worker.done():

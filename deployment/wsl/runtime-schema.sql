@@ -8,7 +8,8 @@ CREATE TABLE IF NOT EXISTS bot_state_persistence (
     hunt_phase TINYINT UNSIGNED NULL,
     waypoint_idx INT UNSIGNED NULL,
     kill_count INT UNSIGNED NULL,
-    travel_dest_town_id INT UNSIGNED NULL
+    travel_dest_town_id INT UNSIGNED NULL,
+    saved_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 CREATE TABLE IF NOT EXISTS bot_startup_config (

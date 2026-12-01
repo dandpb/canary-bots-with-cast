@@ -208,12 +208,18 @@ canary_monitor_data="$HOME/canary-bots-wsl/deployment/wsl/runtime/monitor"
 python3 deployment/wsl/monitor-population.py --directory "$canary_monitor_data" --prepare
 docker compose -f deployment/wsl/monitor.compose.yaml up -d --build --wait monitor
 install -Dm0644 deployment/wsl/monitor-population.py "$HOME/.local/share/canary-monitor/monitor-population.py"
+install -Dm0644 deployment/brain/src/canary_brain/population_census.py "$HOME/.local/share/canary-monitor/population_census.py"
 install -Dm0644 deployment/wsl/canary-monitor-population.service "$HOME/.config/systemd/user/canary-monitor-population.service"
 systemctl --user daemon-reload
-systemctl --user enable --now canary-monitor-population.service
+systemctl --user enable canary-monitor-population.service
+systemctl --user restart canary-monitor-population.service
 ```
 
 O serviço de usuário `canary-monitor-population` publica o censo de bots acordados e hibernados a partir dos resumos do jogo. Com o `linger` ativo no Ubuntu, ele sobe quando o WSL inicia e aguarda os containers. O painel lê o resumo, as configurações públicas filtradas pelo comando de preparação, o status nativo e o World Map. O coletor `monitor-snapshot` abre o SQLite do Brain em modo de leitura e publica uma cópia consistente em memória a cada 8 segundos. O painel monta essa cópia e o arquivo de replay somente para leitura. As trajetórias novas são gravadas no volume próprio `monitor-history`, com retenção de 24 horas para o World Map e 4 horas para a telemetria do Brain.
+
+O painel preserva o horário UTC do Docker e prioriza o censo nativo v2 por até 120 segundos. Ele mostra bots cadastrados, ativos, acordados, hibernados e materializados, humanos no jogo, bots com público real, sessões de espectadores e âncoras de vigília. O protocolo 7173 fornece o total online de forma independente. Um censo vencido ou uma publicação v2 indisponível deixa as contagens em branco. Após rollback, a linha Lua antiga permite mostrar a amostra iterada e, quando presentes, suas âncoras. A contagem global de humanos depende de v2.
+
+Na atualização para v2, publique os leitores primeiro. O binding do censo pertence ao executável do Canary. Use o executável e a biblioteca `libbot_engine.so` da mesma compilação com o evento `bot_population.lua` correspondente.
 
 **Verificar ao vivo** consulta a última amostra de cada fonte. O painel verifica as fontes a cada 12 segundos enquanto está visível. Em **Aprendizados**, cada ação abre um diagrama com o contexto, a pontuação e os episódios ainda disponíveis. **Ver cena animada** apresenta uma ilustração com os dados do episódio usado como referência. A cena pode ser parada e baixada em WebP animado. A ficha de dados pode ser exportada em PNG no navegador.
 
@@ -350,15 +356,35 @@ responsável pelos bots.
 ## Build e dados
 
 O Dockerfile compila `canary` e `bot_engine` juntos, com o baseline vcpkg fixado,
-sem exigir credenciais de cache. O site deriva da imagem local já existente
-`otbr-myaac:latest`, com o login cast e o plugin worldmap deste repositório.
+sem exigir credenciais de cache. Em um host novo, construa a base web com a
+[receita pública do quickstart](../../docker/quickstart/myaac/Dockerfile) na raiz do repositório.
+O SHA seleciona a revisão do MyAAC usada pelos patches de status e criação de Monk.
+
+```bash
+docker build -f docker/quickstart/myaac/Dockerfile \
+  --build-arg MYAAC_REF=309bf4886a9e85a9ca17b4a6544adc51ccb5877c \
+  -t canary-myaac-base:309bf4886a9e docker
+```
+
+O build do serviço `web` usa essa tag e acrescenta o login cast e o plugin worldmap.
+Para ensaiar outra base local, defina `CANARY_MYAAC_BASE_IMAGE` ao chamar o Compose.
 O artwork opcional da visão geral do worldmap não é distribuído.
+
+O executável `canary` identifica o inventário inicial e a `libbot_engine.so` aplica o kit. Mantenha o par da mesma compilação e ensaie o rollback sobre uma cópia do banco. Ao reativar bots, a versão anterior pode substituir a mochila salva, descartar o loot e repor cargas já gastas.
 
 `patch-myaac-status.php` aceita a porta numérica retornada pelo MyAAC; o código
 original testava índices de string e recaía em 7171, exibindo offline mesmo com
 7173 configurada. O World Map usa URLs relativas à origem para funcionar tanto
 em `127.0.0.1` quanto em `localhost`. O smoke test verifica o banner online e a
 origem do endpoint de posições nas duas formas de acesso.
+
+O Compose WSL habilita a criação de Monk no site com `CANARY_ENABLE_MONK_CREATION=1`.
+O site lê as vocações do mesmo XML do jogo e acrescenta `9=Monk Sample` à
+configuração de personagens quando o Monk ainda não tem um modelo configurado.
+O modelo padrão nasce no nível 8 no templo de Dawnport. A escolha de cidade das
+outras vocações continua seguindo `core.character_towns`. Em um rollback da
+imagem web, recupere o valor anterior de `core.character_samples` no MyAAC
+antes de iniciar a imagem antiga.
 
 ```bash
 cd /home/daniel/canary-bots-wsl
@@ -373,6 +399,16 @@ pelo MariaDB apenas quando seu volume está vazio. Os volumes antigos `otbr_*`
 não são utilizados. O volume `canary-bots-wsl_database` da primeira tentativa
 incompleta foi preservado; o banco operacional usa
 `canary-bots-wsl_database-seeded`.
+
+Em um volume novo, o arquivo gerado `098_runtime.sql` cria a coluna
+`bot_state_persistence.saved_at` usada para restaurar tarefas das últimas 24 horas.
+Em um volume existente, confira a coluna antes de iniciar o jogo atualizado.
+Se a tabela antiga ainda não tiver a coluna, ensaie com uma cópia do banco,
+faça o backup e aplique a [migração 24](../../database/bots/24_bot_state_persistence_saved_at.sql).
+Ela mantém as tarefas existentes e a segunda execução conserva seus timestamps.
+Para verificar o instalador e o upgrade no Linux ou WSL, com a imagem
+`mariadb:11.4` disponível localmente, execute `python3 tests/wsl_bootstrap_test.py`
+na raiz do repositório. O teste usa um container descartável com dados em memória.
 
 Na parada planejada, mantenha o banco ativo enquanto o jogo salva. Com os
 mesmos arquivos e overrides ativos, envie SIGTERM por

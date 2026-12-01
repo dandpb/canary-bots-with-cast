@@ -22,6 +22,7 @@ from zoneinfo import ZoneInfo
 
 from .analytics_history import RETENTION, Sample, Source, TrajectoryHistory
 from .monitor_learning import learning_lesson, learning_report
+from .population_census import COUNTERS, MAX_AGE, choose_census
 from .store import USD, Store
 
 MAX_BOTS = 1500
@@ -35,13 +36,10 @@ MAP_POLL_SECONDS = 30
 STATUS_POLL_SECONDS = 10
 NATIVE_STATUS_MAX_AGE = 2 * STATUS_POLL_SECONDS
 WORLD_MAP_MAX_AGE = 120
-POPULATION_MAX_AGE = 120
+POPULATION_MAX_AGE = MAX_AGE
 MAX_WINDOW_SECONDS = 7 * 86400
 MONTH_TIMEZONE = "America/Sao_Paulo"
 CODE = re.compile(r"[a-zA-Z0-9_.:-]{1,64}")
-HIBERNATION = re.compile(
-    r"\[BotHibernation\]\s*(\d{1,5}) bots:\s*hibernated=(\d{1,5})\s*awake=(\d{1,5})(?:,\s*(\d{1,5}) real players)?"
-)
 EPISODE_TYPES = {"hunt", "retreat", "resupply", "target", "hold", "follow", "continue"}
 USAGE_COLUMNS = (
     "attempts",
@@ -492,10 +490,9 @@ def _read_native(address: tuple[str, int]) -> dict[str, Any]:
     }
 
 
-def _parse_hibernation(line: str, fallback_at: float) -> dict[str, Any] | None:
-    if "[BotHibernation]" not in line:
+def _population_sample(line: str) -> tuple[float, str] | None:
+    if "[BotPopulation]" not in line and "[BotHibernation]" not in line:
         return None
-    at = fallback_at
     if line.startswith("{"):
         try:
             data = json.loads(line)
@@ -520,19 +517,9 @@ def _parse_hibernation(line: str, fallback_at: float) -> dict[str, Any] | None:
             at = datetime.fromisoformat(line.split(maxsplit=1)[0]).timestamp()
         except ValueError:
             return None
-    match = HIBERNATION.search(line)
-    if match is None:
+    else:
         return None
-    total, hibernating, awake = map(int, match.groups()[:3])
-    if total != hibernating + awake:
-        return None
-    return {
-        "awake": awake,
-        "hibernating": hibernating,
-        "tracked_bots": total,
-        "real_players": int(match[4]) if match[4] else None,
-        "hibernation_at": at,
-    }
+    return at, line
 
 
 def _read_hibernation(path: Path, now: float) -> dict[str, Any]:
@@ -548,15 +535,19 @@ def _read_hibernation(path: Path, now: float) -> dict[str, Any]:
                 reverse=True,
             )[:4]
         )
+        samples = []
         for item in paths:
             stat = item.stat()
             with item.open("rb") as log:
                 log.seek(max(0, stat.st_size - 128 * 1024))
                 lines = log.read(128 * 1024).decode(errors="replace").splitlines()
-            for line in reversed(lines):
-                counts = _parse_hibernation(line, stat.st_mtime)
-                if counts and -10 <= now - counts["hibernation_at"]:
-                    return counts
+            for line in lines:
+                if (sample := _population_sample(line)) is not None:
+                    samples.append(sample)
+        latest = choose_census(samples, now)
+        if latest:
+            at, counts, _ = latest
+            return {**counts, "hibernation_at": at}
     except OSError:
         pass
     return {}
@@ -775,25 +766,36 @@ class Analytics:
             census_current = _is_current(
                 time.time(), census_at, POPULATION_MAX_AGE, self._population_available
             )
+            current = self._hibernation if census_current else {}
+            population_state = (
+                "current" if census_current else "stale" if census_at else "unavailable"
+            )
+            if census_current and not current["available"]:
+                population_state = "unavailable"
             latest = self._map_history[-1] if self._map_history else None
             return {
                 "online": None,
                 "peak": None,
                 "uptime": None,
                 "version": None,
-                "awake": None,
-                "hibernating": None,
-                "tracked_bots": None,
-                "real_players": None,
+                **{name: current.get(name) for name in COUNTERS},
+                "hibernating": current.get("hibernated"),
+                "tracked_bots": current.get("active"),
+                "real_players": current.get("humans"),
+                "legacy_tracked": current.get("legacy_tracked"),
+                "legacy_awake": current.get("legacy_awake"),
+                "legacy_hibernated": current.get("legacy_hibernated"),
+                "population_version": self._hibernation.get("version"),
+                "population_state": population_state,
+                "population_reason": current.get("reason"),
                 "hibernation_at": census_at,
                 **(self._native if self._status_available else {}),
-                **(self._hibernation if census_current else {}),
                 "status_configured": self.status_address is not None,
                 "map_configured": self.world_map_url is not None,
                 "status_available": self._status_available,
                 "status_sample_at": self._native_at,
                 "map_available": self._map_available,
-                "population_available": self._population_available,
+                "population_available": population_state == "current",
                 "map_sample_at": latest.at if latest else None,
                 "selected_count": len(latest.bots) if latest else None,
                 "map_truncated": latest.truncated if latest else False,
@@ -855,13 +857,11 @@ class Analytics:
                     WORLD_MAP_MAX_AGE,
                     world["map_available"],
                 ),
-                _source_status(
-                    "population",
-                    now,
-                    world["hibernation_at"],
-                    POPULATION_MAX_AGE,
-                    world["population_available"],
-                ),
+                {
+                    "id": "population",
+                    "state": world["population_state"],
+                    "last_at": world["hibernation_at"],
+                },
             ],
         }
 

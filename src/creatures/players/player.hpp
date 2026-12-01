@@ -578,6 +578,8 @@ public:
 	[[nodiscard]] bool hasRealCastViewers() const {
 		return !castViewers.empty();
 	}
+	// Live cast sessions, excluding expired sessions and synthetic performance viewers.
+	[[nodiscard]] uint32_t getRealCastViewerCount() const;
 	bool isBotPlayer() const {
 		return botPlayer;
 	}
@@ -1832,7 +1834,6 @@ private:
 	// mean "an actual human is watching" rather than "this bot is observed" -- most importantly
 	// the verboseLog auto-toggle (bot_tick.cpp), which would otherwise turn the debug firehose on
 	// for every probe and let journal I/O corrupt the very measurement the probe exists to take.
-	uint32_t getRealCastViewerCount() const;
 	uint32_t getCastViewerCount() const;
 	[[nodiscard]] bool hasSyntheticCastViewers() const {
 		return syntheticCastViewers > 0;

@@ -54,7 +54,7 @@ def test_recovery_waits_for_hold_ack_and_new_generation_before_another_action(
     tmp_path, monkeypatch
 ):
     c, snapshot, sent, clock = console(tmp_path, monkeypatch)
-    active = c._apply(snapshot, "hunt:1")
+    active = c._apply(snapshot, "hunt:1").action_id
     accepted(c, active, "hunt:1")
     c.supervisor.command(7, "recover", {})
     hold = sent[-1]
@@ -88,7 +88,7 @@ def test_pause_blocks_background_actions_and_renews_native_hold(tmp_path, monkey
     c.supervisor.command(7, "pause", {})
     accepted(c, sent[-1]["action_id"])
     assert c.supervisor.managed(7)
-    assert c._apply(snapshot, "hunt:2") is None
+    assert c._apply(snapshot, "hunt:2").status == "vetoed"
     holding = snapshot.model_copy(
         update={
             "objective_generation": 3,
@@ -106,11 +106,11 @@ def test_failed_return_is_withheld_from_the_same_safe_position_only(
     tmp_path, monkeypatch
 ):
     c, snapshot, sent, clock = console(tmp_path, monkeypatch)
-    action_id = c._apply(snapshot, "retreat")
+    action_id = c._apply(snapshot, "retreat").action_id
     accepted(c, action_id, "return_route_unavailable", status="failed")
     offered = {item.id for item in c.supervisor.offers(snapshot).actions}
     assert "retreat" not in offered and "hunt:1" in offered
-    assert c._apply(snapshot, "retreat") is None
+    assert c._apply(snapshot, "retreat").status == "vetoed"
 
     for changes in (
         {"position": [104, 100, 7]},
@@ -338,7 +338,8 @@ def test_advice_and_route_restriction_persist_and_can_be_removed(tmp_path, monke
     restored = Controller(c.store, FakeProvider(), sent.append, "active")
     assert restored.supervisor.advice(7)[0]["kind"] == "operator_advice"
     assert "hunt:1" not in {x.id for x in restored.supervisor.offers(snapshot).actions}
-    assert restored._apply(snapshot, "hunt:1") is None
+    restored.latest[7] = snapshot
+    assert restored._apply(snapshot, "hunt:1").reason == "blocked_by_supervision"
     clock[0] += 1801
     assert not restored.supervisor.blocked(7)
     c.supervisor.received[7] = clock[0]
@@ -429,7 +430,7 @@ def test_native_failed_hunt_is_not_retried_and_success_is_not_invented(
     tmp_path, monkeypatch
 ):
     c, snapshot, _sent, _clock = console(tmp_path, monkeypatch)
-    action = c._apply(snapshot, "hunt:1")
+    action = c._apply(snapshot, "hunt:1").action_id
     c._outcome(
         Outcome(
             world=snapshot.world,
@@ -455,7 +456,8 @@ def test_local_pause_and_route_exclusions_do_not_override_human_party(
     packet["party"] = {"leader_id": 9, "members": [9, 7], "status": []}
     party = Observation.model_validate(packet)
     assert "hunt:1" in {item.id for item in c.supervisor.offers(party).actions}
-    assert c._apply(party, "hunt:1") is not None
+    c.latest[7] = party
+    assert c._apply(party, "hunt:1").status == "persisted_for_send"
 
 
 async def test_http_console_rejects_cross_origin_and_arbitrary_commands(

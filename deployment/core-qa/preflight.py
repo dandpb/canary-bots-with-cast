@@ -242,7 +242,11 @@ def assert_compose(brain_fake=False, game_pin=None):
     if web_build.get("pull") is True or web_build.get("dockerfile") != "deployment/wsl/Web.Dockerfile":
         raise RuntimeError("QA web build differs from the reviewed stack")
     dockerfile = HERE.parent / "wsl/Web.Dockerfile"
-    if f"FROM {IMAGE_LOCK['web_base']['ref']}" not in dockerfile.read_text().splitlines():
+    locked_web_base = IMAGE_LOCK["web_base"]["ref"]
+    web_recipe = dockerfile.read_text().splitlines()
+    if (f"ARG MYAAC_BASE_IMAGE={locked_web_base}" not in web_recipe
+            or "FROM ${MYAAC_BASE_IMAGE}" not in web_recipe
+            or web_build.get("args", {}).get("MYAAC_BASE_IMAGE", locked_web_base) != locked_web_base):
         raise RuntimeError("QA web base image differs from the image lock")
     runtime = (HERE / "runtime").resolve()
     reviewed = ({HERE / PROFILE["binds"][BRAIN_SERVER_TARGET], HERE / "brain/worker.json"} if brain_fake else set()) | reviewed_binds(PROFILE)

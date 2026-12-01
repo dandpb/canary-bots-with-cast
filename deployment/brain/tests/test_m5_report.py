@@ -253,6 +253,29 @@ def test_complete_consistent_evidence_passes_without_infinite_native_efficiency(
     group = result["runs"][1]["latency"]["by_deadline_ms"]["5000"]
     assert group["completed_p95_ms"] == 10
     assert group["offered_ttl_ms"] == [5000]
+    run_id = result["runs"][1]["run_id"]
+    assert (
+        f"| {run_id} | unavailable | unavailable | unavailable | unavailable | 1 |"
+        in (reporter.markdown(result))
+    )
+
+
+def test_admission_evidence_is_reported_separately_from_m5_acceptance():
+    args = evidence()
+    events = args[1][1]["events"]
+    events.insert(
+        2,
+        {
+            "kind": "decision",
+            "t_ms": 1,
+            "data": {"decision_id": "choice", "phase": "admission", "status": "shadow"},
+        },
+    )
+    report = reporter.review(*args, require_completed=True)
+    row = report["runs"][1]
+    assert report["ready_for_review"]
+    assert row["metrics"]["admission_outcomes"]["shadow"] == 1
+    assert f"| {row['run_id']} | 0 | 1 | 0 | 0 | 0 |" in reporter.markdown(report)
 
 
 def test_legacy_tolerance_does_not_accept_a_37ms_short_completed_run():

@@ -109,6 +109,23 @@ async def finish(c, r):
     r.close()
 
 
+def inject_cutoff_reason(monkeypatch, reason):
+    original_observe = Stops.observe
+    observed = []
+
+    def observe(stops, packet, now):
+        original_observe(stops, packet, now)
+        if packet["type"] == "observation" and packet["captured_ms"] == 1801000:
+            if reason == "stalled":
+                stops.progress_at = now - 601
+            elif reason == "proposal_timeout":
+                stops.opportunity = now - 31
+            observed.append(stops.check(now))
+
+    monkeypatch.setattr(Stops, "observe", observe)
+    return observed
+
+
 async def test_durable_admission_and_o0_precede_decisions(tmp_path):
     c, r, _sent = make(tmp_path)
     try:
@@ -155,11 +172,13 @@ async def test_old_peer_never_opens_decisions(tmp_path, caps):
         await finish(c, r)
 
 
+@pytest.mark.parametrize("reason", [None, "stalled", "proposal_timeout"])
 async def test_native_time_first_cutoff_blocks_reflection_and_latest_inflation(
-    tmp_path,
+    tmp_path, monkeypatch, reason
 ):
     c, r, _ = make(tmp_path)
     try:
+        cutoff_reasons = inject_cutoff_reason(monkeypatch, reason)
         await started(c)
         short = observation() | {"sequence": 11, "captured_ms": 1799999}
         await c.handle(short)
@@ -175,7 +194,7 @@ async def test_native_time_first_cutoff_blocks_reflection_and_latest_inflation(
         assert c.model_admission_closed
         c._spawn(7, "reflection", lambda: pytest.fail("late model admission"))
         assert not any(kind == "reflection" for _, kind in c.pending)
-        assert c._apply(c.latest[7], "resupply") is None
+        assert c._apply(c.latest[7], "resupply").reason == "admission_closed"
         # Periodic status cannot stand in for an explicit terminal reply.
         await c.handle(status(c, fence_nonce=""))
         assert not c.native_run.confirmed
@@ -183,6 +202,11 @@ async def test_native_time_first_cutoff_blocks_reflection_and_latest_inflation(
         assert c.native_run.confirmed
         r.flush()
         assert c.native_run.durable_complete()
+        # A real, committed fence and later XP cannot erase a scored stop.
+        assert cutoff_reasons == [reason or "completed"]
+        assert c.benchmark_stops.check(c.benchmark_stops.last) == (
+            reason or "completed"
+        )
     finally:
         await finish(c, r)
 

@@ -6196,11 +6196,10 @@ private:
 
 	// Equipment helpers
 	void loadEquipmentCsv(std::unordered_map<uint32_t, BotEquipment>& out);
-	// preserveBackpack: keep an existing backpack and its contents (reload reactivation, #48);
-	// slots, ring, quiver and the idempotent ensure-present seeds still run.
-	void equipBot(BotState& bot, bool preserveBackpack = false);
-	void applyBotImbuements(const std::shared_ptr<Player>& player, uint32_t baseVoc);
-	void applyBotForgeTiers(const std::shared_ptr<Player>& player);
+	// Seed new inventories once and preserve character-owned equipment across activations.
+	void equipBot(BotState& bot);
+	void applyBotImbuements(const std::shared_ptr<Player>& player, uint32_t baseVoc, uint16_t managedSlots);
+	void applyBotForgeTiers(const std::shared_ptr<Player>& player, uint16_t managedSlots);
 
 	// Item search helpers
 	std::shared_ptr<Item> findLadderItem(const Position& pos);

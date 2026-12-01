@@ -153,7 +153,7 @@ def test_analytics_retains_brain_and_world_trajectories_with_provenance(
     assert monitor.trajectory("world:Unknown")["points"] == []
 
 
-def test_analytics_reads_only_fresh_exact_hibernation_counts(tmp_path):
+def test_analytics_labels_legacy_subset_and_anchors(tmp_path):
     state = Store(tmp_path / "state.sqlite3")
     logs = tmp_path / "logs"
     logs.mkdir()
@@ -169,7 +169,79 @@ def test_analytics_reads_only_fresh_exact_hibernation_counts(tmp_path):
         encoding="utf-8",
     )
     world = Analytics(state.path, game_logs=logs).overview()["world"]
-    assert (world["awake"], world["hibernating"], world["real_players"]) == (1, 499, 1)
+    assert (
+        world["legacy_tracked"],
+        world["legacy_awake"],
+        world["legacy_hibernated"],
+    ) == (500, 1, 499)
+    assert world["anchors"] == 1
+    assert all(
+        world[key] is None
+        for key in (
+            "registered",
+            "active",
+            "awake",
+            "hibernated",
+            "humans",
+            "real_players",
+            "materialized",
+        )
+    )
+
+
+def test_population_native_rollback_outage_and_freshness(tmp_path, monkeypatch):
+    start = 1795600000.0
+    now = [start]
+    monkeypatch.setattr(analytics.time, "time", lambda: now[0])
+    monkeypatch.setattr(analytics.time, "monotonic", lambda: now[0])
+    monitor = Analytics(
+        Store(tmp_path / "state.sqlite3").path, game_logs=tmp_path / "population.log"
+    )
+    log = tmp_path / "population.log"
+
+    def line(at, msg):
+        return f"{datetime.fromtimestamp(at, UTC).isoformat()} {msg}\n"
+
+    population = "[BotPopulation] v2 registered=500 active=499 awake=0 hibernated=499 materialized=0 humans=0 watched_bots=0 viewers=2 anchors=0"
+    legacy = "[BotHibernation] 0 bots: hibernated=0 awake=0, 0 real players"
+    log.write_text(line(start - 18, population) + line(start - 1, legacy))
+    world = monitor.overview()["world"]
+    assert (
+        world["registered"],
+        world["active"],
+        world["awake"],
+        world["hibernated"],
+    ) == (500, 499, 0, 499)
+    assert world["materialized"] == world["humans"] == world["anchors"] == 0
+    assert world["viewers"] == 2 and world["watched_bots"] == 0
+    assert world["online"] is None and world["population_state"] == "current"
+
+    now[0] += 15
+    outage_at = now[0] - 2
+    with log.open("a") as out:
+        out.write(
+            line(outage_at, "[BotPopulation] v2 unavailable") + line(now[0], legacy)
+        )
+    world = monitor.overview()["world"]
+    assert world["population_reason"] == "native_unavailable"
+    assert world["registered"] is None and world["population_available"] is False
+    assert monitor.live_status()["sources"][-1] == {
+        "id": "population",
+        "state": "unavailable",
+        "last_at": outage_at,
+    }
+
+    now[0] += 119
+    world = monitor.overview()["world"]
+    assert world["population_version"] == 1 and world["population_state"] == "current"
+    assert world["anchors"] == world["legacy_tracked"] == 0
+    assert world["registered"] is world["humans"] is world["awake"] is None
+    now[0] += 15
+    world = monitor.overview()["world"]
+    assert (
+        world["population_state"] == "stale" and world["population_available"] is False
+    )
+    assert world["anchors"] is world["legacy_tracked"] is None
 
 
 def test_live_status_distinguishes_observation_time_from_snapshot_mtime(

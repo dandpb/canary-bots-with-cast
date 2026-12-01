@@ -16,7 +16,7 @@ Para acompanhar população, Brain, trajetórias e casts, use o [Observatório](
 
 Tenha Docker Desktop com integração WSL e Compose, Git e Python 3.11 ou superior.
 O jogo precisa de mapa/datapack compatíveis e imagens da arquitetura correta.
-A receita web deste projeto depende da imagem local `otbr-myaac:latest`.
+Após clonar o repositório, prepare a base MyAAC conforme o [guia de build WSL](../wsl/README.md#build-e-dados).
 Mapa e assets proprietários não acompanham este guia.
 
 Para uma instalação nova, clone em um diretório Linux ainda inexistente:
@@ -26,7 +26,6 @@ git clone https://github.com/dandpb/canary-bots-with-cast.git "$HOME/canary-bots
 cd "$HOME/canary-bots-wsl"
 git rev-parse HEAD
 docker compose version
-docker image inspect otbr-myaac:latest --format '{{.Id}}'
 ```
 
 Se já existe uma implantação, use seu diretório e preserve `.env`, `runtime/`

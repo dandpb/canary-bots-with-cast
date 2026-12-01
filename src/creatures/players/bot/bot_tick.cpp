@@ -2707,9 +2707,7 @@ bool BotEngine::reactivateBotForReload(uint32_t guid) {
 
 	player->setFightMode(FIGHTMODE_ATTACK);
 
-	// Re-equip gear (weapon may have decayed or been lost), but keep the backpack and what
-	// the bot carries: the reload is an engine swap, not a fresh login (#48).
-	equipBot(bot, /*preserveBackpack=*/true);
+	equipBot(bot);
 
 	// Mount roll, mirroring activateBot. Note this always re-rolls rather than hitting the
 	// throttle: /cavebot reload destroys the BotEngine (destroyBotEngine before dlclose) and

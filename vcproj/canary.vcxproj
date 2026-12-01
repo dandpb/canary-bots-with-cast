@@ -72,6 +72,8 @@
     <ClInclude Include="..\src\declarations.hpp" />
     <ClInclude Include="..\src\enums\item_attribute.hpp" />
     <ClInclude Include="..\src\game\functions\game_reload.hpp" />
+    <ClInclude Include="..\src\creatures\players\bot\bot_loadout.hpp" />
+    <ClInclude Include="..\src\game\bot_population.hpp" />
     <ClInclude Include="..\src\game\game.hpp" />
     <ClInclude Include="..\src\game\bank\bank.hpp" />
     <ClInclude Include="..\src\game\zones\zone.hpp" />

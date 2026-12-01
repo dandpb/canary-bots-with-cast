@@ -17,6 +17,7 @@
 // ============================================================================
 
 #include "creatures/players/bot/bot_engine_impl.hpp"
+#include "creatures/players/bot/bot_loadout.hpp"
 
 #pragma GCC diagnostic ignored "-Wunused-function"
 
@@ -1240,13 +1241,9 @@ std::pair<Position, std::string> BotEngine::getTravelPosition(uint32_t townId) c
 // Forward declaration — defined alongside applyBotForgeTiers below; used by the
 // one-shot sanity dump at the end of loadEquipmentData.
 
-void BotEngine::equipBot(BotState& bot, bool preserveBackpack) {
+void BotEngine::equipBot(BotState& bot) {
 	auto player = bot.getPlayer();
 	if (!player) return;
-
-	// Reload reactivation keeps the bag the bot already carries (loot, produced runes, fish).
-	// Only a bot that HAS a backpack keeps it; a missing one is created as on first activation.
-	const bool keepBag = preserveBackpack && player->getInventoryItem(CONST_SLOT_BACKPACK) != nullptr;
 
 	auto voc = player->getVocation();
 	uint32_t baseVoc = voc ? voc->getBaseId() : 4; // default to paladin if unknown
@@ -1261,42 +1258,108 @@ void BotEngine::equipBot(BotState& bot, bool preserveBackpack) {
 
 	const auto& eq = it->second;
 
-	struct SlotDef { Slots_t slot; uint16_t itemId; const char* name; };
+	const auto inbox = player->getInventoryItem(CONST_SLOT_STORE_INBOX);
+	if (!inbox) return;
+	const int32_t loadoutKey = static_cast<int32_t>(std::min<uint32_t>(player->getLevel(), 1050) * 10 + baseVoc);
+	const auto* revision = inbox->getCustomAttribute(botloadout::revision);
+	const int64_t priorKey = revision ? revision->getInteger() : -1;
+	// The item loader normalizes the equipped dwarven ring to its inactive ID.
+	// Transform that same item back in place, preserving a custom ring or empty slot.
+	auto ring = player->getInventoryItem(CONST_SLOT_RING);
+	if (ring && ring->getID() == ITEM_DWARVEN_RING) {
+		g_game().transformItem(ring, ITEM_DWARVEN_RING_ACTIVATED);
+	}
+	if (priorKey == loadoutKey) return;
+	const bool starter = priorKey == 0;
+	if (!revision) {
+		// No marker on an existing inventory, including an otherwise empty character.
+		inbox->setCustomAttribute(botloadout::revision, int64_t { loadoutKey });
+		return;
+	}
+	if (starter) {
+		// Equipment granted in the interval between registration and activation is owned.
+		for (int slot = CONST_SLOT_FIRST; slot <= CONST_SLOT_AMMO; ++slot) {
+			if (player->getInventoryItem(static_cast<Slots_t>(slot))) {
+				inbox->setCustomAttribute(botloadout::revision, int64_t { loadoutKey });
+				return;
+			}
+		}
+	}
+	if (priorKey < 0 || priorKey > 10509) return;
+	const auto previous = equipmentData_.find(static_cast<uint32_t>(std::min<int64_t>(priorKey / 10, 500) * 10 + priorKey % 10));
+	if (!starter && previous == equipmentData_.end()) return;
+	const auto& prior = starter ? eq : previous->second;
+	struct SlotDef { Slots_t slot; uint16_t itemId, priorId; const char* name; };
 	SlotDef slots[] = {
-		{CONST_SLOT_HEAD, eq.head, "head"},
-		{CONST_SLOT_ARMOR, eq.armor, "armor"},
-		{CONST_SLOT_LEGS, eq.legs, "legs"},
-		{CONST_SLOT_FEET, eq.feet, "feet"},
-		{CONST_SLOT_LEFT, eq.weapon, "weapon"},      // weapon in left hand
-		{CONST_SLOT_RIGHT, eq.shield, "shield"},     // shield in right hand
-		{CONST_SLOT_BACKPACK, eq.backpack, "backpack"},
+		{CONST_SLOT_HEAD, eq.head, prior.head, "head"},
+		{CONST_SLOT_ARMOR, eq.armor, prior.armor, "armor"},
+		{CONST_SLOT_LEGS, eq.legs, prior.legs, "legs"},
+		{CONST_SLOT_FEET, eq.feet, prior.feet, "feet"},
+		{CONST_SLOT_LEFT, eq.weapon, prior.weapon, "weapon"},
+		{CONST_SLOT_RIGHT, eq.shield, prior.shield, "shield"},
 	};
 
 	int updated = 0;
+	uint16_t managedSlots = 0;
+	bool newQuiver = false;
+	bool pendingUpgrade = false;
 	for (auto& s : slots) {
 		if (s.itemId == 0) continue;
-		if (keepBag && s.slot == CONST_SLOT_BACKPACK) continue; // replacing it destroys the contents
 		auto existing = player->getInventoryItem(s.slot);
-		if (existing && existing->getID() == s.itemId) continue; // already correct
-
-		// Remove existing item in slot
-		if (existing) {
-			g_game().internalRemoveItem(existing);
+		const auto ownerSlot = (static_cast<int64_t>(bot.guid) << 24) | (static_cast<int64_t>(s.slot) << 16);
+		const auto* issued = existing ? existing->getCustomAttribute(botloadout::issuedItem) : nullptr;
+		if (issued) {
+			if (issued->getInteger() != (ownerSlot | existing->getID())) continue;
+		} else if (!starter && (existing ? existing->getID() : 0) != s.priorId) {
+			continue;
 		}
-
+		if (existing && existing->hasAttribute(ItemAttribute_t::DESCRIPTION)) continue;
+		if (existing && existing->hasCustomAttribute()) {
+			// Imbuements are stored as custom attributes too. Other custom keys
+			// identify a personalized item that must remain equipped.
+			size_t knownAttributes = issued ? 1 : 0;
+			for (uint8_t slot = 0; slot < existing->getImbuementSlot(); ++slot) {
+				ImbuementInfo info;
+				if (existing->getImbuementInfo(slot, &info)) ++knownAttributes;
+			}
+			if (existing->getCustomAttributeMap().size() != knownAttributes) continue;
+		}
+		if (existing && existing->getID() == s.itemId) {
+			if (issued) managedSlots |= 1u << s.slot;
+			continue;
+		}
 		// Create and assign new item
 		auto item = Item::CreateItem(s.itemId, 1);
 		if (item) {
+			item->setCustomAttribute(botloadout::issuedItem, ownerSlot | s.itemId);
+			std::shared_ptr<Item> stored;
+			if (existing) {
+				// Legacy equipment has no provenance. Keep the previous item and all its
+				// attributes/contents intact on a catalog change, including issued upgrades.
+				const auto bag = player->getBackpack();
+				if (!bag || bag->size() >= bag->capacity()
+				    || g_game().internalMoveItem(player, bag, INDEX_WHEREEVER, existing, existing->getItemCount(), &stored, FLAG_IGNOREAUTOSTACK) != RETURNVALUE_NOERROR) {
+					pendingUpgrade = true;
+					continue;
+				}
+			}
 			player->addThing(static_cast<int32_t>(s.slot), item);
 			// Verify it was actually placed
 			auto verify = player->getInventoryItem(s.slot);
 			if (verify && verify->getID() == s.itemId) {
 				updated++;
+				managedSlots |= 1u << s.slot;
+				if (s.slot == CONST_SLOT_RIGHT && verify->isQuiver()) newQuiver = true;
 			} else {
+				pendingUpgrade = true;
+				if (!verify && stored) {
+					g_game().internalMoveItem(stored->getParent(), player, static_cast<int32_t>(s.slot), stored, stored->getItemCount(), nullptr);
+				}
 				g_logger().warn("[BotEngine] EQUIP: addThing failed for '{}' slot={} item={}",
 					player->getName(), s.name, s.itemId);
 			}
 		} else {
+			pendingUpgrade = true;
 			g_logger().warn("[BotEngine] EQUIP: CreateItem failed for '{}' slot={} item={}",
 				player->getName(), s.name, s.itemId);
 		}
@@ -1307,38 +1370,17 @@ void BotEngine::equipBot(BotState& bot, bool preserveBackpack) {
 			updated, player->getName(), level, baseVoc);
 	}
 
-	// Universal dwarven ring (active form, 3099) — all bots, every voc/level. The engine's
-	// ItemTransformationMap force-normalizes CreateItem(3099) to the de-equip form 3097, so
-	// we create it, place it in the slot, then transform IN PLACE to the active 3099
-	// (Game::transformItem uses setID for same-type items — no revert, the same path real
-	// players take on equip). Its 1h decay is then frozen permanently by the bot guard in
-	// Decay::startDecay (timer never hits 0 / vanishes). Idempotent: 3099 is a stable fixed
-	// point (no transformEquipTo) so re-activation skips and reload won't ping-pong it.
-	{
-		auto ringSlot = player->getInventoryItem(CONST_SLOT_RING);
-		if (!ringSlot || ringSlot->getID() != ITEM_DWARVEN_RING_ACTIVATED) {
-			if (ringSlot) {
-				g_game().internalRemoveItem(ringSlot);
-			}
-			auto ring = Item::CreateItem(ITEM_DWARVEN_RING_ACTIVATED, 1); // normalized to 3097
-			if (ring) {
-				player->addThing(static_cast<int32_t>(CONST_SLOT_RING), ring);
-				auto placed = player->getInventoryItem(CONST_SLOT_RING);
-				if (placed && placed->getID() != ITEM_DWARVEN_RING_ACTIVATED) {
-					g_game().transformItem(placed, ITEM_DWARVEN_RING_ACTIVATED); // in-place -> active form
-				}
-				auto verify = player->getInventoryItem(CONST_SLOT_RING);
-				if (!verify || verify->getID() != ITEM_DWARVEN_RING_ACTIVATED) {
-					g_logger().warn("[BotEngine] RING: dwarven ring failed to equip for '{}' (got {})",
-						player->getName(), verify ? verify->getID() : 0);
-				}
-			}
+	// New bots receive the active dwarven ring at every vocation and level.
+	if (starter) {
+		if (auto starterRing = Item::CreateItem(ITEM_DWARVEN_RING, 1)) {
+			player->addThing(static_cast<int32_t>(CONST_SLOT_RING), starterRing);
+			g_game().transformItem(starterRing, ITEM_DWARVEN_RING_ACTIVATED);
 		}
 	}
 
 	// Load ammo into quiver if present and empty
 	auto shieldItem = player->getInventoryItem(CONST_SLOT_RIGHT);
-	if (shieldItem && shieldItem->isQuiver()) {
+	if (newQuiver && shieldItem) {
 		auto container = shieldItem->getContainer();
 		if (container && container->empty()) {
 			auto ammo = Item::CreateItem(35901, 100); // 100x diamond arrow (non-decaying)
@@ -1349,21 +1391,8 @@ void BotEngine::equipBot(BotState& bot, bool preserveBackpack) {
 		}
 	}
 
-	// Wipe the backpack to clear accumulated junk (quest items like Ewer with Holy
-	// Water from Lion's Rock, looted clutter, etc.) so the seed blocks below produce
-	// a deterministic loadout every activation. Bots use bank balance for shop
-	// purchases (set to 100000 in bot_players_setup.sql), so destroying the bag's
-	// gold/loot is fine. Runes re-seed immediately below (empty() guard now satisfied),
-	// exercise weapons re-seed at max 14400 charges via the per-id findItemOfType guard.
-	// Only fires from activateBot. The reload-reactivate path passes preserveBackpack, so
-	// /cavebot reload no longer empties every bag (#48).
-	// NOT from wakeBot — hibernation preserves the Player object as-is via the
-	// hibernationPool_ fast-path, so the bag persists across proximity/teleport wakes.
-	if (!keepBag) {
-		auto bpExisting = player->getInventoryItem(CONST_SLOT_BACKPACK);
-		if (bpExisting) {
-			g_game().internalRemoveItem(bpExisting);  // destroys container + all sub-items
-		}
+	// Only a new character receives the standard backpack and its consumables.
+	if (starter) {
 		auto fresh = Item::CreateItem(2854, 1);  // standard backpack (items.xml:5931)
 		if (fresh) {
 			player->addThing(static_cast<int32_t>(CONST_SLOT_BACKPACK), fresh);
@@ -1381,7 +1410,7 @@ void BotEngine::equipBot(BotState& bot, bool preserveBackpack) {
 
 	// Load runes into backpack if present and empty
 	auto bpItem = player->getInventoryItem(CONST_SLOT_BACKPACK);
-	if (bpItem) {
+	if (starter && bpItem) {
 		auto bpContainer = bpItem->getContainer();
 		if (bpContainer && bpContainer->empty()) {
 			// Add 1 of each rune — charges never consumed for bots (isBotPlayer check in spells.cpp)
@@ -1407,9 +1436,7 @@ void BotEngine::equipBot(BotState& bot, bool preserveBackpack) {
 			}
 		}
 
-		// Lasting Exercise weapons for Adv Stone Mode 2 dwell. Per-id idempotent so we
-		// never duplicate on re-activation. 14400 charges = ~8h of continuous training;
-		// daily server restart re-creates them at max.
+		// New Lasting Exercise weapons start with 14400 charges (~8h of training).
 		if (bpContainer) {
 			int added = 0;
 			for (uint16_t weaponId : kLastingExerciseIds) {
@@ -1443,11 +1470,7 @@ void BotEngine::equipBot(BotState& bot, bool preserveBackpack) {
 		// already at top level (zero new slots), leaving fish, flasks and paladin ammo — 3-4
 		// types against 6 free, each then stacking to 100.
 		//
-		// No idempotency guard by id: this whole block runs after the unconditional backpack
-		// wipe. Do NOT "fix" that with findItemOfType(player, 2854, ...) — it would match the
-		// OUTER backpack, since both are the same item. A preserved bag (keepBag) already
-		// holds its supply bag from the activation that built it, so it is not re-added.
-		if (bpContainer && !keepBag) {
+		if (bpContainer) {
 			auto supplyBag = Item::CreateItem(2854, 1);
 			if (supplyBag && g_game().internalAddItem(bpContainer, supplyBag, INDEX_WHEREEVER) == RETURNVALUE_NOERROR) {
 				if (const auto& bag = supplyBag->getContainer()) {
@@ -1513,12 +1536,13 @@ void BotEngine::equipBot(BotState& bot, bool preserveBackpack) {
 	// Apply permanent tier-3 ("Powerful") imbuements to bots level >= 50.
 	// Idempotent — skips items whose imbuement slots are already populated.
 	if (player->getLevel() >= 50) {
-		applyBotImbuements(player, baseVoc);
+		applyBotImbuements(player, baseVoc, managedSlots);
 	}
 
 	// Apply level-scaled forge tier to weapon/head/armor/legs/feet.
 	// No-op for bots under level 150 (tier 0) and for non-classifiable items.
-	applyBotForgeTiers(player);
+	applyBotForgeTiers(player, managedSlots);
+	if (starter || !pendingUpgrade) inbox->setCustomAttribute(botloadout::revision, int64_t { loadoutKey });
 }
 
 // Apply tier-3 ("Powerful") imbuements to all imbuable slots on a bot's equipped gear.
@@ -1528,7 +1552,7 @@ void BotEngine::equipBot(BotState& bot, bool preserveBackpack) {
 // plausible server uptime). Skips ImbuementDecay registration so the 1Hz scheduler stays idle
 // for these effectively-permanent items. Stat add/remove on item swap is handled by the existing
 // postRemove/postAddNotification -> onPlayerDe/Equip MoveEvent chain (movement.cpp:559,660).
-void BotEngine::applyBotImbuements(const std::shared_ptr<Player>& player, uint32_t baseVoc) {
+void BotEngine::applyBotImbuements(const std::shared_ptr<Player>& player, uint32_t baseVoc, uint16_t managedSlots) {
 	// Tier-3 imbuement IDs are discovered once per .so load via a static cache.
 	// imbuements.xml currently has 69 sequential entries (1..69). Cap at 69 to avoid
 	// the off-by-one "Imbuement 70 not found" warning from getImbuement.
@@ -1637,6 +1661,7 @@ void BotEngine::applyBotImbuements(const std::shared_ptr<Player>& player, uint32
 	constexpr uint32_t BOT_IMBUE_DURATION = 0xFFFFFF;
 	uint32_t totalApplied = 0;
 	for (auto slot : inventorySlots) {
+		if (!(managedSlots & (1u << slot))) continue;
 		auto item = player->getInventoryItem(slot);
 		if (!item) continue;
 		const uint8_t slotCount = item->getImbuementSlot();
@@ -1710,7 +1735,7 @@ static uint8_t botForgeTierForLevel(uint32_t lv) {
 	return 6;
 }
 
-void BotEngine::applyBotForgeTiers(const std::shared_ptr<Player>& player) {
+void BotEngine::applyBotForgeTiers(const std::shared_ptr<Player>& player, uint16_t managedSlots) {
 	const uint32_t lv = player->getLevel();
 	const uint8_t tier = botForgeTierForLevel(lv);
 	if (tier == 0) return;
@@ -1724,10 +1749,11 @@ void BotEngine::applyBotForgeTiers(const std::shared_ptr<Player>& player) {
 	};
 	uint32_t applied = 0;
 	for (auto slot : tierSlots) {
+		if (!(managedSlots & (1u << slot))) continue;
 		auto item = player->getInventoryItem(slot);
 		if (!item) continue;
 		if (item->getClassification() == 0) continue;
-		if (item->getTier() == tier) continue;
+		if (item->getTier() >= tier) continue;
 		item->setTier(tier);
 		++applied;
 	}

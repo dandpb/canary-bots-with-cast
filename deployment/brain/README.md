@@ -38,7 +38,8 @@ game outcome   → durable episode      → reward / contextual preferences
 - Tactical answers retain the original server deadline. Target preferences last at most one second. Native combat remains available when the answer arrives too late.
 - A five-second worker lease releases objective ownership on failure. Invited companions finish the native rendezvous before acquiring model objective ownership. Stable action identifiers support bounded retransmission and outcome queries; they do not restart an acknowledged objective.
 - Responses uses `low` effort for routine requests; explicit planning/strategy requests may use `max`, with a ten-minute per-bot cooldown, 4,096 output-token allowance and 45-second request deadline. Planning cannot occupy Decisions slots.
-- Multi-step requests have at most three objective steps and stop after two failures. Each step needs a terminal server result before replanning against fresh eligible candidates. One correlated `function_call_output` reflection may follow a human-requested step.
+- Multi-step requests have at most three objective steps and stop after two failures. Each submitted step needs a matching terminal server result before replanning against fresh eligible candidates. One correlated `function_call_output` reflection may follow a human-requested step.
+- The Observatório counts completed actions from episode results. In `plan_history`, `phase` and `reason` explain why planning stopped. A request for clarification, a blocked submission or the step limit can leave part of a request outstanding. Older workers could record `phase=completed` when they submitted no next action. Check the individual episode receipts to establish which steps actually ran.
 - Learning is a contextual bandit, **not model-weight training**. Context includes level band, vocation, party size, floor and region. Counts, recency-weighted rewards, recent choices and checkpoints persist. Exploration defaults to 15%, configurable from 5% to 50%, over eligible hunts only. Three identical consecutive choices are the limit when alternatives exist. Explicit leader orders bypass exploration.
 - Policy updates use only validated terminal outcomes. Target choices, idle holds, cancellations, provider outages and hibernation cannot earn hunt rewards. Factual episodes and fallible model reflections are labelled separately.
 - `learning: false` records evidence without letting learned preferences change selection for ordinary companions. Keep this setting until their pilot acceptance checks pass. The explicitly configured autonomous explorer has its own always-enabled learning policy.
@@ -71,7 +72,7 @@ python3 -m venv /opt/canary-brain/venv
 /opt/canary-brain/venv/bin/pip install --no-deps ./deployment/brain
 ```
 
-Use `server.example.json`, `worker.example.json` and `canary-brain.service` as templates. Replace the sample GUIDs with existing bot character GUIDs; configurations must select the same bots and mode. Install the Lua `/brain` action and the updated `bot_system.lua` reload helper with the ordinary scripts deployment. Existing inventory is retained across library replacement. Configured pilots also retain their backpacks during ordinary activation, including purchases and loot, without seeding duplicate supply bags; the rest of the population keeps its original loadout rules.
+Use `server.example.json`, `worker.example.json` and `canary-brain.service` as templates. Replace the sample GUIDs with existing bot character GUIDs; configurations must select the same bots and mode. Install the Lua `/brain` action and the updated `bot_system.lua` reload helper with the ordinary scripts deployment. Inventory persistence applies to the entire bot population, including Brain pilots. Reactivation, library reload and server restart preserve saved backpack contents and remaining charges. The engine provisions a starter backpack once for a new, unequipped bot.
 
 Run game and worker under the same Unix identity. A root game process can also share its socket with the owner of the private runtime directory. Create the runtime/state directories with mode `0700`, and the credential file with `0600`; use a protected file containing `OPENAI_API_KEY=...`. Configure only its path. The key is never passed to the game, clients, prompts or logs.
 
@@ -120,8 +121,7 @@ effect without rebuilding or restarting either process.
 - **Evitar rota atual** excludes the active hunt for 30 minutes. It affects
   future selection; use **Recuperar rota** to leave the current task. Exclusions
   expire automatically and may be removed early with **Liberar**.
-- **Pausar** sends a normal hold and renews it while paused. Native combat and
-  emergency healing stay available. **Retomar** selects fresh eligible work.
+- **Pausar** requests a normal hold and renews it while paused. **Atividade ao vivo** shows the objective in the latest game observation, even while the pause awaits confirmation. Native combat and emergency healing stay available. **Retomar** selects fresh eligible work.
 - **Recuperar rota** cancels the blocked objective via a normal hold, waits for
   native acknowledgement and a new observation, then chooses another allowed
   hunt, resupply or retreat. The previous hunt is avoided temporarily. There

@@ -579,6 +579,9 @@
 	<npc centerx="32064" centery="31892" centerz="6" radius="1">
 		<npc name="Oressa" x="0" y="0" z="6" spawntime="60" />
 	</npc>
+	<npc centerx="32061" centery="31894" centerz="6" radius="1">
+		<npc name="Ambassador Manop" x="0" y="0" z="6" spawntime="60" />
+	</npc>
 	<npc centerx="33639" centery="31897" centerz="6" radius="1">
 		<npc name="Fyodor" x="0" y="0" z="6" spawntime="60" />
 	</npc>
@@ -1205,6 +1208,12 @@
 	</npc>
 	<npc centerx="33903" centery="31495" centerz="7" radius="1">
 		<npc name="Ramina" x="0" y="0" z="7" spawntime="60" />
+	</npc>
+	<npc centerx="33614" centery="31497" centerz="7" radius="1">
+		<npc name="Enpa Rudra" x="0" y="0" z="7" spawntime="60" />
+	</npc>
+	<npc centerx="33617" centery="31497" centerz="7" radius="1">
+		<npc name="Enpa-Deia Pema" x="0" y="0" z="7" spawntime="60" />
 	</npc>
 	<npc centerx="33904" centery="31498" centerz="7" radius="1">
 		<npc name="Ninos" x="0" y="0" z="7" spawntime="60" />

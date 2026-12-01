@@ -30,6 +30,7 @@ with open(os.environ['CANARY_IMPORT_LOG'], 'a') as output:
     output.write(hashlib.sha256(sys.stdin.buffer.read()).hexdigest() + '\\n')
 """)
         client.chmod(0o700)
+        (temporary / "mariadb").symlink_to(client)
         subprocess.run(
             ["bash", str(root / "database/bots/import.sh")],
             env={

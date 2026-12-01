@@ -14,6 +14,7 @@
 #include "creatures/monsters/monsters.hpp"
 #include "creatures/npcs/npc.hpp"
 #include "creatures/players/player.hpp"
+#include "game/bot_population.hpp"
 #include "game/functions/game_reload.hpp"
 #include "game/game.hpp"
 #include "game/scheduling/save_manager.hpp"
@@ -106,6 +107,7 @@ void GameFunctions::init(lua_State* L) {
 	Lua::registerMethod(L, "Game", "botWake", GameFunctions::luaGameBotWake);
 	Lua::registerMethod(L, "Game", "botRecoverOrphanForReload", GameFunctions::luaGameBotRecoverOrphanForReload);
 	Lua::registerMethod(L, "Game", "getBotHibernationStates", GameFunctions::luaGameGetBotHibernationStates);
+	Lua::registerMethod(L, "Game", "getBotPopulationCensus", GameFunctions::luaGameGetBotPopulationCensus);
 	Lua::registerMethod(L, "Game", "botHibernateAllEligible", GameFunctions::luaGameBotHibernateAllEligible);
 	Lua::registerMethod(L, "Game", "botWakeAllHibernated", GameFunctions::luaGameBotWakeAllHibernated);
 	Lua::registerMethod(L, "Game", "botCreateMarketOffer", GameFunctions::luaGameBotCreateMarketOffer);
@@ -1176,6 +1178,26 @@ int GameFunctions::luaGameBotRecoverOrphanForReload(lua_State* L) {
 	}
 	bool result = g_botEngine().recoverOrphanForReload(guid, player);
 	lua_pushboolean(L, result);
+	return 1;
+}
+
+int GameFunctions::luaGameGetBotPopulationCensus(lua_State* L) {
+	const auto *engine = getBotEngineIfLoaded();
+	if (!engine) {
+		lua_pushnil(L);
+		return 1;
+	}
+	const auto census = captureBotPopulation(*engine, g_game().getPlayers());
+	lua_createtable(L, 0, 9);
+	Lua::setField(L, "registered", census.registered);
+	Lua::setField(L, "active", census.active);
+	Lua::setField(L, "awake", census.awake());
+	Lua::setField(L, "hibernated", census.hibernated);
+	Lua::setField(L, "materialized", census.materialized);
+	Lua::setField(L, "humans", census.humans);
+	Lua::setField(L, "watched_bots", census.watchedBots);
+	Lua::setField(L, "viewers", census.viewers);
+	Lua::setField(L, "anchors", census.anchors);
 	return 1;
 }
 

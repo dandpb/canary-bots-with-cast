@@ -12,6 +12,7 @@
 #include "account/account.hpp"
 #include "config/configmanager.hpp"
 #include "creatures/combat/condition.hpp"
+#include "creatures/players/bot/bot_loadout.hpp"
 #include "database/database.hpp"
 #include "creatures/monsters/monsters.hpp"
 #include "creatures/players/vocations/vocation.hpp"
@@ -547,13 +548,26 @@ void IOLoginDataLoad::loadPlayerInventoryItems(const std::shared_ptr<Player> &pl
 	}
 
 	auto query = fmt::format("SELECT pid, sid, itemtype, count, attributes FROM player_items WHERE player_id = {} ORDER BY sid DESC", player->getGUID());
+	// Offline migrations save each character before bot registration. The bot manager
+	// owns every character on account 65000, including these unflagged offline loads.
+	constexpr uint32_t botAccountId = 65000;
+	const bool botInventory = player->isBotPlayer() || player->getAccountId() == botAccountId;
 
 	ItemsMap inventoryItems;
 	std::vector<std::shared_ptr<Item>> itemsToStartDecaying;
 	std::vector<std::shared_ptr<Item>> imbuedItemsToStartDecay;
 
 	try {
-		if (!(result = g_database().storeQuery(query))) {
+		bool readInventory = false;
+		if (!(result = g_database().storeQuery(query, readInventory))) {
+			if (botInventory) {
+				if (!readInventory) throw std::runtime_error("Could not read bot inventory");
+				// Persist starter eligibility even if this bot is saved before first activation.
+				loadPlayerStoreInbox(player);
+				const auto inbox = player->getInventoryItem(CONST_SLOT_STORE_INBOX);
+				if (!inbox) throw std::runtime_error("Could not create bot store inbox");
+				inbox->setCustomAttribute(botloadout::revision, int64_t { 0 });
+			}
 			return;
 		}
 
@@ -628,6 +642,7 @@ void IOLoginDataLoad::loadPlayerInventoryItems(const std::shared_ptr<Player> &pl
 
 	} catch (const std::exception &e) {
 		g_logger().error("[IOLoginDataLoad::loadPlayerInventoryItems] - Exception during inventory loading: {}", e.what());
+		if (botInventory) throw;
 	}
 }
 

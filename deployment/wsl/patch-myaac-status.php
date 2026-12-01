@@ -19,7 +19,14 @@ $configuredPort = filter_var($settingPort, FILTER_VALIDATE_INT, $portOptions);
 $luaPort = filter_var($status_port, FILTER_VALIDATE_INT, $portOptions);
 $status_port = $configuredPort !== false ? $configuredPort : ($luaPort !== false ? $luaPort : 7171);
 PHP;
-if (substr_count($source, $original) !== 1) {
+$originalCount = substr_count($source, $original);
+$replacementCount = substr_count($source, $replacement);
+if ($originalCount === 0 && $replacementCount === 1) {
+    exit(0);
+}
+if ($originalCount !== 1 || $replacementCount !== 0) {
     throw new RuntimeException('Unexpected MyAAC status-port implementation; review the compatibility patch.');
 }
-file_put_contents($path, str_replace($original, $replacement, $source));
+if (file_put_contents($path, str_replace($original, $replacement, $source)) === false) {
+    throw new RuntimeException('Could not patch MyAAC status-port implementation.');
+}

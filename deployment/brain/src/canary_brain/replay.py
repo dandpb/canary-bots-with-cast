@@ -8,6 +8,7 @@ import math
 import re
 import statistics
 import zipfile
+from collections import Counter
 from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
@@ -18,6 +19,7 @@ from .protocol import Bot
 from .recording import Manifest, RecordingStore, ReplayReader, canonical, public_data
 
 METRICS_VERSION = 2
+ADMISSION_STATUSES = ("persisted_for_send", "shadow", "continue", "vetoed")
 
 
 class ArchivedEvent(BaseModel):
@@ -54,6 +56,7 @@ def summarize(
     requests: dict[str, dict[str, Any]] = {}
     proposals: set[str] = set()
     decisions: set[str] = set()
+    admission_by_decision: dict[str, str | None] = {}
     accepted: set[str] = set()
     terminal: dict[str, str] = {}
     gaps = interventions = overrides = recovery = 0
@@ -76,6 +79,18 @@ def summarize(
     for event in events:
         kind, data, t = event["kind"], event["data"], event["t_ms"]
         end = max(end, t)
+        if kind in {"decision", "proposal", "intent"}:
+            decision_id = data.get("decision_id")
+            if isinstance(decision_id, str) and decision_id:
+                previous_status = admission_by_decision.setdefault(decision_id, None)
+                if kind == "decision" and data.get("phase") == "admission":
+                    status = data.get("status")
+                    if status not in ADMISSION_STATUSES or previous_status not in (
+                        None,
+                        status,
+                    ):
+                        status = "unknown"
+                    admission_by_decision[decision_id] = status
         if kind == "sample":
             first = first or event
             last = event
@@ -226,6 +241,8 @@ def summarize(
     money_known = bool(requests) or no_inference
     if native_samples:
         active_ms = native_active_ms
+    statuses = Counter(admission_by_decision.values())
+    observed_admission = any(status in statuses for status in ADMISSION_STATUSES)
     return {
         "version": METRICS_VERSION,
         "xp_delta": xp,
@@ -251,6 +268,13 @@ def summarize(
         "model_decisions": len(decisions),
         "valid_proposals": len(proposals),
         "policy_overrides": overrides,
+        "admission_outcomes": {
+            **{
+                status: statuses[status] if observed_admission else None
+                for status in ADMISSION_STATUSES
+            },
+            "unknown": statuses[None] + statuses["unknown"],
+        },
         "accepted_actions": len(accepted),
         "completed_actions": sum(s == "completed" for s in terminal.values()),
         "failed_actions": sum(s == "failed" for s in terminal.values()),

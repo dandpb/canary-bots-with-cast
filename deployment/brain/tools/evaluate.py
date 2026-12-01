@@ -50,6 +50,8 @@ def evaluate(seeds: int = 20, episodes: int = 100) -> dict:
                         7, "knight-party", arms
                     ).candidate_id,
                 }
+                cold.confirm(7, selected["hybrid_without_learning"])
+                learned.confirm(7, selected["hybrid_with_learning"])
                 for key, arm in selected.items():
                     scores[key].append(max(0, min(1, rewards[arms.index(arm)] + noise)))
                 visited.append(selected["hybrid_with_learning"])

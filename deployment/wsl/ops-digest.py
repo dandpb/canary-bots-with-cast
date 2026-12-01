@@ -35,6 +35,11 @@ import urllib.error
 import urllib.request
 import xml.etree.ElementTree as ET
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+# The operational checkout includes the monitor's standard-library parser.
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "brain/src"))
+from canary_brain.population_census import COUNTERS, MAX_AGE, choose_census  # noqa: E402
 
 PROJECT = "canary-bots-wsl"
 GRIZZLE_ID = 65001
@@ -71,9 +76,6 @@ COMPLETED_SAVE_PATTERN = re.compile(
     re.IGNORECASE,
 )
 
-HIBERNATION_PATTERN = re.compile(
-    r"\[BotHibernation\]\s*(\d+) bots:\s*hibernated=(\d+)\s*awake=(\d+)", re.IGNORECASE
-)
 ACTIVITY_PATTERN = re.compile(r"\[(PTRAIL|MARKET_PASS|BotSupport)\]", re.IGNORECASE)
 PAIR_PATTERN = re.compile(r"([A-Za-z][A-Za-z0-9_]*)=('[^']*'|\"[^\"]*\"|\S+)")
 
@@ -397,6 +399,35 @@ def log_error(line):
     )
 
 
+def read_census(lines, now):
+    """Compare sample ages on the Docker UTC clock even across image rollbacks."""
+    samples = []
+    for line in lines:
+        if "[BotPopulation]" not in line and "[BotHibernation]" not in line:
+            continue
+        match = DOCKER_TIME_PATTERN.match(line)
+        if match:
+            try:
+                samples.append((datetime.fromisoformat(match[1]).timestamp(), line))
+            except ValueError:
+                continue
+    chosen = choose_census(samples, now)
+    if chosen is None:
+        return None
+    stamp, counts, _ = chosen
+    age = max(0, now - stamp)
+    state = "available" if counts["available"] else "unavailable"
+    if age > MAX_AGE:
+        state = "stale"
+    return {
+        "version": counts["version"],
+        "sampled_at": datetime.fromtimestamp(stamp, UTC).isoformat(),
+        "age_seconds": int(age),
+        "state": state,
+        "counts": counts if state == "available" else {},
+    }
+
+
 def scan_logs(containers, service, window_seconds):
     """Cluster recent error lines into signatures and read save health.
 
@@ -472,13 +503,17 @@ def scan_logs(containers, service, window_seconds):
             "skew_seconds": int(skew),
         }
     if service == "game":
-        hibernation = HIBERNATION_PATTERN.findall("\n".join(selected))
         result["save_health"] = completed_save_health(selected)
-        if hibernation:
-            total, hibernated, awake = hibernation[-1]
-            result["save_health"]["tracked_bots"] = int(total)
-            result["save_health"]["hibernated"] = int(hibernated)
-            result["save_health"]["awake"] = int(awake)
+        census = read_census(lines, time.time())
+        result["census"] = census
+        if census and census["counts"].get("active") is not None:
+            # Preserve the historical JSON keys when a global count is available.
+            counts = census["counts"]
+            result["save_health"].update(
+                tracked_bots=counts["active"],
+                awake=counts["awake"],
+                hibernated=counts["hibernated"],
+            )
         activity = {}
         for tag in ("PTRAIL", "MARKET_PASS", "BotSupport"):
             for line in reversed(selected):
@@ -683,11 +718,24 @@ def evaluate(report):
                 "online": online,
                 "peak": status.get("players_peak"),
             }
-            if online < 1:
+            census = ((report.get("logs") or {}).get("game") or {}).get("census")
+            active = (census or {}).get("counts", {}).get("active")
+            if active == 0:
                 escalate("red")
-                findings.append("no players are online")
+                findings.append("the native census reports zero active bots")
                 actions.append("check whether the bot population finished loading")
-            elif online < MIN_PLAYERS_ONLINE:
+            elif active is not None and active < MIN_PLAYERS_ONLINE:
+                escalate("amber")
+                findings.append(f"only {active} bots are active in the native census")
+            elif active is None and online < 1:
+                escalate("red")
+                findings.append(
+                    "the public status reports zero online characters and the active bot count is unknown"
+                )
+                actions.append(
+                    "check the native census and the visibility of hibernated bots"
+                )
+            elif active is None and online < MIN_PLAYERS_ONLINE:
                 escalate("amber")
                 findings.append(f"only {online} players are online")
 
@@ -844,7 +892,7 @@ def render(report):
         lines.append("## Server")
         lines.append("")
         lines.append(
-            f"- Players online: **{status.get('players_online')}** "
+            f"- Public status online: **{status.get('players_online')}** "
             f"(peak {status.get('players_peak')})"
         )
         lines.append(
@@ -853,6 +901,22 @@ def render(report):
             f"version {status.get('server_version')}"
         )
         lines.append(f"- Monsters: {status.get('monsters')}")
+        lines.append("")
+
+    census = ((report.get("logs") or {}).get("game") or {}).get("census")
+    if census:
+        lines.extend(["## Population census", ""])
+        lines.append(
+            f"Native v{census['version']}, {census['state']}, sampled at "
+            f"{census['sampled_at']} ({census['age_seconds']}s ago)."
+        )
+        counts = census["counts"]
+        if counts:
+            for field in COUNTERS:
+                value = counts.get(field)
+                lines.append(
+                    f"- {field.replace('_', ' ')}: {value if value is not None else 'unknown'}"
+                )
         lines.append("")
 
     lines.append("## Bot activity")
@@ -929,12 +993,6 @@ def render(report):
             f"- Last save wrote {save_health.get('last_save_count')} players "
             f"in {save_health.get('last_save_milliseconds')} ms"
         )
-        if save_health.get("tracked_bots") is not None:
-            lines.append(
-                f"- Tracked bots: {save_health.get('tracked_bots')} "
-                f"({save_health.get('awake')} awake, "
-                f"{save_health.get('hibernated')} hibernated)"
-            )
         lines.append("")
 
     for service, scan in (report.get("logs") or {}).items():

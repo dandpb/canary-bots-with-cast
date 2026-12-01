@@ -21,7 +21,7 @@ from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
 from canary_brain.recording import ReplayReader, public_data
-from canary_brain.replay import import_archive, summarize
+from canary_brain.replay import ADMISSION_STATUSES, import_archive, summarize
 
 USD = 1_000_000_000
 GAME_STOPS = {"deaths_limit", "stalled", "proposal_timeout"}
@@ -1063,6 +1063,20 @@ def markdown(report: dict[str, Any]) -> str:
         lines.append(
             f"| {row['run_id']} | {row['status']}/{row['stop_reason']} | {row['observed_span_ms'] / 1000:.3f} | {m['xp_delta']} | {m['deaths']} | {m['interventions']} | {row['ledger_spent_nanousd'] / USD:.9f} | {row['ledger_unknown_nanousd'] / USD:.9f} |"
         )
+    lines += [
+        "",
+        "## Decision admission",
+        "",
+        "| Run | Persisted for send | Shadow | Continue | Vetoed | Unknown |",
+        "| --- | ---: | ---: | ---: | ---: | ---: |",
+    ]
+    for row in report["runs"]:
+        counts = row["metrics"].get("admission_outcomes", {})
+        cells = [
+            str(counts[key]) if counts.get(key) is not None else "unavailable"
+            for key in (*ADMISSION_STATUSES, "unknown")
+        ]
+        lines.append("| " + " | ".join([row["run_id"], *cells]) + " |")
     lines += ["", "## Findings", ""]
     lines.extend(
         f"- {f['code']} ({f['run_id']}): {f['detail']}" for f in report["findings"]

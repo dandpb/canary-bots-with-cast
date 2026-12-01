@@ -36,7 +36,15 @@ Keep the recording database separate from the mutable state and shared budget da
 
 The worker writes through a bounded background queue. Queue loss, write failures and the storage limit produce visible evidence gaps; native gameplay is not blocked. At the default 512 MiB limit recording stops accepting ordinary events and retains an explicit storage-limit marker. There is no silent automatic deletion or diagnostic-history pruning of replay records. Export/back up and choose a new recording segment before reaching the limit. Retention is bounded, not a promise of unlimited disk storage.
 
-Movement is sampled at the configured cadence, with additional samples on floor, life-state, objective-generation and level changes. Viewer downsampling is distinct from missing observations. Decision inspection retains the offered options, proposal, policy-adjusted choice, emitted intent, native acceptance and terminal outcome. A model explanation is not invented during replay.
+Movement is sampled at the configured cadence, with additional samples on floor, life-state, objective-generation and level changes. Viewer downsampling is distinct from missing observations. Decision inspection retains the offered options, proposal, policy-adjusted choice, admission, recorded intent, native acceptance and terminal outcome. A model explanation is not invented during replay.
+
+The summary counts each recorded decision ID once under `admission_outcomes`.
+`persisted_for_send` means the worker persisted the intent for delivery.
+`shadow` records a simulated action, `continue` keeps the current action and
+`vetoed` means the worker rejected the candidate. Native acknowledgement and
+completion have their own counters. An identifiable decision with missing or
+conflicting admission evidence counts as `unknown`. In recordings with no
+confirmed admission, the four status counts are unavailable.
 
 The updated native library emits cumulative per-world death counters and lifecycle/ownership telemetry. Older servers can supply observation replays, but death/ownership metrics are unavailable. Controlled live experiments require the new bridge capabilities and `keep_awake: true`; the native baseline uses shadow mode with the same awake policy.
 
