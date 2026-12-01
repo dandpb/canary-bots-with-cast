@@ -66,6 +66,13 @@ def latency_summary(samples):
     } if ordered else None
 
 
+def last_player_save(log):
+    saves = re.findall(r"Server saved (\d+) players in (\d+(?:\.\d+)?) milliseconds", log)
+    assert saves and "SHUTDOWN_SAVE_FAILED" not in log, "Canary did not finish saving"
+    players, milliseconds = saves[-1]
+    return {"saved_players": int(players), "player_save_ms": float(milliseconds)}
+
+
 def player_latency(trace, start_ms, end_ms):
     samples = []
     with trace.open(encoding="utf-8") as stream:
@@ -229,8 +236,7 @@ class Stack:
 
     def stop_and_restart(self, roster):
         checkpoint = self.player()
-        tile_count = self.sql("SELECT COUNT(*) FROM tile_store")
-        assert int(tile_count) > 0
+        assert int(self.sql("SELECT COUNT(*) FROM tile_store")) > 0
         start = time.monotonic()
         self.run("stop", "server")
         elapsed = round((time.monotonic() - start) * 1000, 2)
@@ -239,19 +245,21 @@ class Stack:
             ["docker", "inspect", "--format", "{{.State.ExitCode}}", container], env=self.env, text=True,
         ).strip()
         assert exit_code == "0", "Canary did not finish its normal shutdown"
-        log = self.run("logs", "--no-color", "server", capture=True)
-        saves = re.findall(r"Server saved (\d+) players in (\d+) milliseconds", log)
-        assert "SHUTDOWN_SAVE_FAILED" not in log and saves
-        assert self.player() == checkpoint and self.sql("SELECT COUNT(*) FROM tile_store") == tile_count
         since = self.run("logs", "--no-color", "server", capture=True)
+        save = last_player_save(since)
+        assert self.player() == checkpoint, "Save changed the player checkpoint"
+        # In-game activity may legitimately change house tiles before shutdown.
+        house_snapshot = "SELECT COUNT(*), BIT_XOR(CRC32(CONCAT(house_id, ':', HEX(data)))) FROM tile_store"
+        saved_tiles = self.sql(house_snapshot)
+        tile_count = int(saved_tiles.split("\t")[0])
+        assert tile_count > 0, "No house tile rows remained after save"
         self.run("start", "server")
         wait_for("new bot startup", lambda: "completed " in self.run(
             "logs", "--no-color", "server", capture=True
         ).removeprefix(since), timeout=max(300, self.population * 2))
         assert self.ready() == roster
-        assert self.player() == checkpoint and self.sql("SELECT COUNT(*) FROM tile_store") == tile_count
-        saved_players, save_ms = map(int, saves[-1])
-        return {"graceful_stop_ms": elapsed, "saved_players": saved_players, "player_save_ms": save_ms}
+        assert self.player() == checkpoint and self.sql(house_snapshot) == saved_tiles, "Restart changed the saved checkpoint"
+        return {"graceful_stop_ms": elapsed, "saved_house_tiles": tile_count, **save}
 
     def measure(self, seconds, client_trace):
         if client_trace:

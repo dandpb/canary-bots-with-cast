@@ -41,6 +41,14 @@ def test_player_ping_is_taken_from_the_observation_window(release_tools, tmp_pat
         validation.player_latency(trace, 10, 14)
 
 
+def test_shutdown_save_preserves_fractional_milliseconds(release_tools):
+    _, validation = release_tools
+    log = "Server saved 1 players in 10 milliseconds\nServer saved 10 players in 778.245 milliseconds"
+    assert validation.last_player_save(log) == {"saved_players": 10, "player_save_ms": 778.245}
+    with pytest.raises(AssertionError, match="did not finish saving"):
+        validation.last_player_save(log + "\nSHUTDOWN_SAVE_FAILED")
+
+
 def test_manifest_refuses_to_pair_mismatched_binaries(release_tools, tmp_path, monkeypatch):
     manifest, _ = release_tools
     map_path = tmp_path / "otservbr.otbm"
