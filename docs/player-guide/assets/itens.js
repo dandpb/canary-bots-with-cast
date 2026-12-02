@@ -51,6 +51,7 @@
   const detail = byId("item-detail");
   const list = byId("item-list");
   const more = byId("item-more");
+  const spriteBase = document.documentElement.dataset.itemSprites;
   const batchSize = 24;
   let visible = batchSize;
   let matches = [];
@@ -60,6 +61,17 @@
     const result = document.createElement(tag);
     if (text !== undefined) result.textContent = text;
     return result;
+  }
+
+  function itemSprite(item) {
+    const image = node("img");
+    image.className = "item-sprite";
+    image.alt = "";
+    image.decoding = "async";
+    image.loading = "lazy";
+    image.addEventListener("error", () => { image.hidden = true; }, { once: true });
+    image.src = `${spriteBase}${item.id}.png`;
+    return image;
   }
 
   const categories = [...new Set(data.items.map((item) => item.type))];
@@ -125,7 +137,12 @@
     detail.replaceChildren();
     if (!item) return;
     const type = typeName(item.type);
-    detail.append(node("p", `ID ${item.id} · ${type}`), node("h3", item.name));
+    detail.append(node("p", `ID ${item.id} · ${type}`));
+    const heading = node("div");
+    heading.className = "item-heading";
+    if (spriteBase) heading.append(itemSprite(item));
+    heading.append(node("h3", item.name));
+    detail.append(heading);
     const attributes = Object.entries(item.stats || {});
     const keys = new Map(attributes);
     const roles = [];
@@ -191,12 +208,15 @@
     list.replaceChildren();
     for (const item of matches.slice(0, visible)) {
       const entry = node("li");
-      const button = node("button", item.name);
+      const button = node("button");
       button.type = "button";
       button.dataset.item = item.id;
       button.setAttribute("aria-controls", "item-detail");
       button.setAttribute("aria-pressed", String(current?.id === item.id));
-      button.append(node("small", `${typeName(item.type)} · ID ${item.id}`));
+      const label = node("span", item.name);
+      label.append(node("small", `${typeName(item.type)} · ID ${item.id}`));
+      if (spriteBase) button.append(itemSprite(item));
+      button.append(label);
       button.addEventListener("click", () => select(item, true));
       entry.append(button);
       list.append(entry);

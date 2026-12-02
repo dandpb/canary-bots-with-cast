@@ -33,6 +33,14 @@ Use `python docs/player-guide/tools/build_map_data.py` depois de mudar os CSVs o
 
 ## Visuais da sua instalação do OTClient
 
+Para ver os sprites dos itens na lista e na ficha, execute o servidor local com Python e Pillow a partir da raiz do Canary.
+
+```sh
+python docs/player-guide/tools/serve_item_sprites.py
+```
+
+Abra [o catálogo com sprites](http://127.0.0.1:8765/docs/player-guide/index.html#itens). O servidor lê a instalação vizinha do OTClient 15.25 e renderiza a primeira imagem de cada item conforme solicitado pelo navegador. Você pode indicar outro diretório com `--assets`. A edição estática continua disponível para abrir pelo disco.
+
 Para consultar os quadros de monstros e magias da sua instalação particular, use os exportadores com Pillow e os arquivos em `tibia-otclient/data/things/1525/`. Com os dois repositórios lado a lado, execute a partir da raiz do Canary.
 
 ```sh
