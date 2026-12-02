@@ -66,6 +66,9 @@ def package(output: Path, with_client_assets: bool) -> None:
     pdf = LOCAL_PDF if with_client_assets else PUBLIC_PDF
     extra = sorted(client_files()) if with_client_assets else []
     required_files = [GUIDE / name for name in (*GUIDE_FILES, pdf, *extra)]
+    item_icons = sorted((GUIDE / 'assets/item-icons').glob('*.png'))
+    if not item_icons:
+        raise FileNotFoundError('Run tools/build_item_icons.py to prepare the item icons')
     video_files = [
         GUIDE / 'assets' / 'video' / f'{name}.{extension}'
         for name in ('planeje-sua-caca', 'use-o-brain')
@@ -76,7 +79,7 @@ def package(output: Path, with_client_assets: bool) -> None:
             raise FileNotFoundError(path)
 
     with ZipFile(output, 'w', compression=ZIP_DEFLATED, compresslevel=6) as archive:
-        for path in required_files + video_files:
+        for path in required_files + video_files + item_icons:
             archive.write(path, path.relative_to(GUIDE).as_posix())
         for path in floor_files:
             archive.write(path, f'assets/mapa/{path.name}')

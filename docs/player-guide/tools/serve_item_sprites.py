@@ -15,8 +15,6 @@ from package_guide import GUIDE, MAP_LICENSE, PUBLIC_PDF, REPOSITORY, WORLD_MAP_
 
 GUIDE_URL = "/docs/player-guide/"
 SPRITE_URL = GUIDE_URL + "item-sprites/"
-SPRITE_READY = SPRITE_URL + "ready"
-HOSTED_GUIDE = "https://guia-canary.dandpb.chatgpt.site"
 SPRITE_PATH = re.compile(re.escape(SPRITE_URL) + r"([0-9]{1,5})\.png")
 
 
@@ -41,27 +39,6 @@ def handler_for(assets):
     floor_urls = {f"/{WORLD_MAP_FLOORS}/floor-{floor:02}.png" for floor in range(16)}
 
     class GuideHandler(SimpleHTTPRequestHandler):
-        def local_host(self):
-            return self.headers.get("Host") == f"127.0.0.1:{self.server.server_port}"
-
-        def allow_hosted_guide(self):
-            self.send_header("Access-Control-Allow-Origin", HOSTED_GUIDE)
-            self.send_header("Vary", "Origin")
-
-        def do_OPTIONS(self):
-            path = urlsplit(self.path).path
-            if (not self.local_host() or self.headers.get("Origin") != HOSTED_GUIDE
-                    or (path != SPRITE_READY and not SPRITE_PATH.fullmatch(path))
-                    or self.headers.get("Access-Control-Request-Method") != "GET"):
-                self.send_error(403)
-                return
-            self.send_response(204)
-            self.allow_hosted_guide()
-            self.send_header("Access-Control-Allow-Methods", "GET")
-            if self.headers.get("Access-Control-Request-Private-Network") == "true":
-                self.send_header("Access-Control-Allow-Private-Network", "true")
-            self.end_headers()
-
         def payload(self, content, content_type):
             self.send_response(200)
             self.send_header("Content-Type", content_type)
@@ -70,25 +47,10 @@ def handler_for(assets):
             return BytesIO(content)
 
         def send_head(self):
-            if not self.local_host():
+            if self.headers.get("Host") != f"127.0.0.1:{self.server.server_port}":
                 self.send_error(403)
                 return None
             path = unquote(urlsplit(self.path).path)
-            is_sprite = SPRITE_PATH.fullmatch(path)
-            origin = self.headers.get("Origin")
-            if path == SPRITE_READY or is_sprite:
-                if origin and origin not in {HOSTED_GUIDE, f"http://127.0.0.1:{self.server.server_port}"}:
-                    self.send_error(403)
-                    return None
-                if not origin and self.headers.get("Sec-Fetch-Site") == "cross-site":
-                    self.send_error(403)
-                    return None
-                if path == SPRITE_READY:
-                    self.send_response(204)
-                    if origin == HOSTED_GUIDE:
-                        self.allow_hosted_guide()
-                    self.end_headers()
-                    return None
             if path == "/":
                 self.send_response(302)
                 self.send_header("Location", GUIDE_URL + "index.html#itens")
@@ -96,15 +58,10 @@ def handler_for(assets):
                 return None
             if path in {GUIDE_URL, GUIDE_URL + "index.html"}:
                 return self.payload(index, "text/html; charset=utf-8")
-            if is_sprite:
-                item_id = int(is_sprite[1])
+            if match := SPRITE_PATH.fullmatch(path):
+                item_id = int(match[1])
                 if item_id in item_ids and (image := preview(item_id)):
-                    self.send_response(200)
-                    self.send_header("Content-Type", "image/png")
-                    self.send_header("Content-Length", str(len(image)))
-                    self.allow_hosted_guide()
-                    self.end_headers()
-                    return BytesIO(image)
+                    return self.payload(image, "image/png")
             local_file = self.guide_file(path)
             if local_file:
                 self.local_file = local_file

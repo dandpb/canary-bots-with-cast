@@ -41,7 +41,7 @@ python docs/player-guide/tools/serve_item_sprites.py
 
 Abra [o catálogo com sprites](http://127.0.0.1:8765/docs/player-guide/index.html#itens). O servidor lê a instalação vizinha do OTClient 15.25 e renderiza a primeira imagem de cada item conforme solicitado pelo navegador. Você pode indicar outro diretório com `--assets`. A edição estática continua disponível para abrir pelo disco.
 
-No [guia hospedado](https://guia-canary.dandpb.chatgpt.site/#itens), clique em **Mostrar sprites do meu OTClient** com o servidor local aberto. Se o navegador solicitar acesso à rede local, autorize para carregar as imagens da sua instalação.
+O [guia hospedado](https://guia-canary.dandpb.chatgpt.site/#itens) e o ZIP apresentam ícones próprios em pixel art por categoria. Gere as ilustrações novamente com `python docs/player-guide/tools/build_item_icons.py` e Pillow.
 
 Para consultar os quadros de monstros e magias da sua instalação particular, use os exportadores com Pillow e os arquivos em `tibia-otclient/data/things/1525/`. Com os dois repositórios lado a lado, execute a partir da raiz do Canary.
 

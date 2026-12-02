@@ -51,9 +51,18 @@
   const detail = byId("item-detail");
   const list = byId("item-list");
   const more = byId("item-more");
-  let spriteBase = document.documentElement.dataset.itemSprites;
-  const localGuide = "http://127.0.0.1:8765/docs/player-guide/";
-  const isHostedGuide = location.origin === "https://guia-canary.dandpb.chatgpt.site";
+  const spriteBase = document.documentElement.dataset.itemSprites;
+  const categoryIcons = {
+    "sword weapons": "sword", "axe weapons": "axe", "club weapons": "club",
+    "fist weapons": "club", "distance weapons": "bow", ammunition: "bow",
+    "wand weapons": "wand", "rod weapons": "wand", shields: "shield",
+    armors: "armor", helmet: "helmet", helmets: "helmet", legs: "legs",
+    boots: "boots", rings: "ring", "amulets and necklaces": "charm",
+    potions: "potion", containers: "bag", food: "food", tools: "tool",
+    "attack runes": "rune", "healing runes": "rune", books: "book",
+    spellbooks: "book", "creature products": "material", "flora and minerals": "material",
+  };
+  const itemIcons = { 2854: "bag", 3003: "rope", 3031: "coin", 3308: "tool", 3457: "tool" };
   const batchSize = 24;
   let visible = batchSize;
   let matches = [];
@@ -71,9 +80,12 @@
     image.alt = "";
     image.decoding = "async";
     image.loading = "lazy";
-    if (isHostedGuide) image.crossOrigin = "anonymous";
-    image.addEventListener("error", () => { image.hidden = true; }, { once: true });
-    image.src = `${spriteBase}${item.id}.png`;
+    const icon = itemIcons[item.id] || categoryIcons[item.type] || "object";
+    const illustration = `assets/item-icons/${icon}.png`;
+    if (spriteBase) {
+      image.addEventListener("error", () => { image.src = illustration; }, { once: true });
+    }
+    image.src = spriteBase ? `${spriteBase}${item.id}.png` : illustration;
     return image;
   }
 
@@ -143,7 +155,7 @@
     detail.append(node("p", `ID ${item.id} · ${type}`));
     const heading = node("div");
     heading.className = "item-heading";
-    if (spriteBase) heading.append(itemSprite(item));
+    heading.append(itemSprite(item));
     heading.append(node("h3", item.name));
     detail.append(heading);
     const attributes = Object.entries(item.stats || {});
@@ -218,8 +230,7 @@
       button.setAttribute("aria-pressed", String(current?.id === item.id));
       const label = node("span", item.name);
       label.append(node("small", `${typeName(item.type)} · ID ${item.id}`));
-      if (spriteBase) button.append(itemSprite(item));
-      button.append(label);
+      button.append(itemSprite(item), label);
       button.addEventListener("click", () => select(item, true));
       entry.append(button);
       list.append(entry);
@@ -244,40 +255,6 @@
   }
 
   form.addEventListener("submit", (event) => event.preventDefault());
-  if (isHostedGuide) {
-    const panel = node("div");
-    panel.className = "item-local-sprites";
-    const button = node("button", "Mostrar sprites do meu OTClient");
-    button.type = "button";
-    const feedback = node("span");
-    feedback.setAttribute("role", "status");
-    const link = node("a", "Abrir guia local");
-    link.href = localGuide + "index.html#itens";
-    link.hidden = true;
-    panel.append(button, feedback, link);
-    form.after(panel);
-    button.addEventListener("click", async () => {
-      button.disabled = true;
-      link.hidden = true;
-      feedback.textContent = "Conectando ao OTClient local…";
-      const endpoint = localGuide + "item-sprites/";
-      try {
-        const response = await fetch(endpoint + "ready", {
-          credentials: "omit", cache: "no-store", signal: AbortSignal.timeout(20000),
-        });
-        if (response.status !== 204) throw new Error("Sprite server unavailable");
-        spriteBase = endpoint;
-        render();
-        show(current);
-        button.hidden = true;
-        feedback.textContent = "Sprites do OTClient local ativos.";
-      } catch {
-        feedback.textContent = "Inicie o guia local e permita acesso à rede local se o navegador pedir.";
-        button.disabled = false;
-        link.hidden = false;
-      }
-    });
-  }
   search.addEventListener("input", filter);
   for (const field of [category, vocation, source]) field.addEventListener("change", filter);
   more.addEventListener("click", () => {

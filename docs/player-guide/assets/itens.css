@@ -14,15 +14,6 @@
   color: var(--ink);
 }
 .item-status, .item-detail small, .item-results small { color: var(--muted); }
-.item-local-sprites { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem; margin-top: 1rem; }
-.item-local-sprites button {
-  background: var(--forest-light);
-  color: white;
-  border: 1px solid var(--forest-light);
-  border-radius: .3rem;
-  padding: .5rem .75rem;
-}
-.item-local-sprites a { color: var(--forest-light); }
 .item-workbench { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: 1rem; }
 .item-workbench ul { margin: 0; }
 .item-results ul { list-style: none; padding: 0; max-height: 34rem; overflow: auto; }
