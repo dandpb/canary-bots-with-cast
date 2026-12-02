@@ -9,6 +9,7 @@ Intermediate blueprint grouping and organizing subdirectories under `deployment`
 - `client`: [`./client/README.md`](./client/README.md) - Client setup and patching instructions for `@cast` / `@livestream` compatibility.
 - `core-qa`: [`./core-qa/README.md`](./core-qa/README.md) - Component package and sub-system contract for core-qa.
 - `otclient_mods`: [`./otclient_mods/README.md`](./otclient_mods/README.md) - Component package and sub-system contract for otclient_mods.
+- `release`: [Release validation, manifest and load comparison](release-validation/README.md).
 - `web`: [`./web/README.md`](./web/README.md) - Component package and sub-system contract for web.
 - `windows`: [`./windows/README.md`](./windows/README.md) - Read-only Windows host status check (`canary-status.py`) for the `canary-bots-wsl` Compose stack.
 - `wsl`: [15.25 operations](wsl/README.md), [Observatório](wsl/README.md#observatório-canary), and [optional Lens traces](wsl/README.md#telemetria-opcional-com-lens).

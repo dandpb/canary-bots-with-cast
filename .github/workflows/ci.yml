@@ -3,8 +3,13 @@ name: CI
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [main, "qa/release-*"]
   workflow_dispatch:
+    inputs:
+      run_load:
+        description: Measure Canary with 10, 50 and 500 bots
+        type: boolean
+        default: false
 
 concurrency:
   group: ci-${{ github.event.pull_request.number || github.ref }}
@@ -64,15 +69,31 @@ jobs:
         run: mypy src
 
   cpp:
-    name: C++ build + unit tests (Linux x64, GCC 13)
+    name: C++, MariaDB integration and Compose (Linux x64, GCC 13)
     runs-on: ubuntu-22.04
     timeout-minutes: 300
+    services:
+      mariadb:
+        image: mariadb:11.4
+        env:
+          MARIADB_DATABASE: canary_test_ci
+          MARIADB_USER: canary_ci
+          MARIADB_PASSWORD: canary-ci-only
+          MARIADB_RANDOM_ROOT_PASSWORD: "yes"
+        ports:
+          - 127.0.0.1:13317:3306
+        options: >-
+          --health-cmd "healthcheck.sh --connect --innodb_initialized"
+          --health-interval 5s --health-timeout 5s --health-retries 20
     env:
       CC: gcc-13
       CXX: g++-13
       VCPKG_BINARY_SOURCES: "clear;files,${{ github.workspace }}/.vcpkg-bincache,readwrite"
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
 
       - name: Install the toolchain
         run: |
@@ -80,7 +101,7 @@ jobs:
           sudo add-apt-repository -y ppa:ubuntu-toolchain-r/test
           # Launchpad PPA mirrors intermittently return 503; retry the index+install.
           for attempt in 1 2 3; do
-            if sudo apt-get update && sudo apt-get install -y gcc-13 g++-13 ninja-build ccache pkg-config autoconf automake libtool binutils; then
+            if sudo apt-get update && sudo apt-get install -y gcc-13 g++-13 ninja-build ccache pkg-config autoconf automake libtool binutils mariadb-client lua5.1; then
               break
             fi
             [ "$attempt" -lt 3 ] || { echo "toolchain install failed after 3 attempts" >&2; exit 1; }
@@ -109,10 +130,21 @@ jobs:
           key: ccache-ci-linux-x64-gcc13
           restore-keys: ccache-ci-linux-x64
 
-      - uses: lukka/run-vcpkg@v11
-        with:
-          vcpkgGitURL: "https://github.com/microsoft/vcpkg.git"
-          vcpkgGitCommitId: ${{ env.VCPKG_COMMIT }}
+      - name: Install the pinned Linux vcpkg
+        run: |
+          set -euo pipefail
+          destination="$RUNNER_TEMP/vcpkg"
+          git clone --quiet --no-checkout https://github.com/microsoft/vcpkg.git "$destination"
+          git -C "$destination" checkout --quiet --detach "$VCPKG_COMMIT"
+          source "$destination/scripts/vcpkg-tool-metadata.txt"
+          # A fresh URL avoids a cached and expired release-asset redirect.
+          asset="https://github.com/microsoft/vcpkg-tool/releases/download/$VCPKG_TOOL_RELEASE_TAG/vcpkg-glibc"
+          curl --fail --location --retry 3 --retry-all-errors --max-time 120 \
+            "$asset?ci_run=$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" -o "$destination/vcpkg"
+          printf '%s  %s\n' "$VCPKG_GLIBC_SHA" "$destination/vcpkg" | sha512sum -c -
+          chmod +x "$destination/vcpkg"
+          touch "$destination/vcpkg.disable-metrics"
+          echo "VCPKG_ROOT=$destination" >> "$GITHUB_ENV"
 
       - name: Configure (tests enabled)
         run: |
@@ -137,7 +169,7 @@ jobs:
           path: .vcpkg-bincache
           key: vcpkg-ci-linux-x64-gcc13-${{ env.VCPKG_COMMIT }}-${{ hashFiles('vcpkg.json') }}-${{ github.run_id }}
 
-      - name: Build canary, bot_engine and canary_ut
+      - name: Build server, bot engine and C++ test suites
         run: |
           set -euo pipefail
           # Unity + LTO TUs need ~2.5-3 GB each: size the parallelism by RAM, not by cores.
@@ -145,7 +177,7 @@ jobs:
           [ "$JOBS" -le "$(nproc)" ] || JOBS=$(nproc)
           echo "nproc=$(nproc) RAM=$(free -g | awk '/^Mem:/{print $2}')G -> $JOBS jobs"
           cmake --build --preset linux-release-enabled-tests --parallel "$JOBS" \
-            --target canary bot_engine canary_ut 2>&1 | tee build.log
+            --target canary bot_engine canary_ut canary_it 2>&1 | tee build.log
           # The symbol gate (cmake/check_bot_engine_symbols.cmake) runs as bot_engine's
           # POST_BUILD step and deletes the library on failure; prove it actually ran.
           grep -F "bot_engine: zero GNU_UNIQUE dynamic symbols" build.log
@@ -157,3 +189,60 @@ jobs:
           [ -n "$UT" ] || { echo "::error::canary_ut binary not found"; exit 1; }
           # Fixtures locate the repository by walking up from the working directory.
           "$GITHUB_WORKSPACE/$UT"
+
+      - name: Run integration tests against MariaDB
+        env:
+          TEST_DB_HOST: 127.0.0.1
+          TEST_DB_PORT: "13317"
+          TEST_DB_NAME: canary_test_ci
+          TEST_DB_USER: canary_ci
+          TEST_DB_PASSWORD: canary-ci-only
+          TEST_DB_ALLOW_RESET: "1"
+          TEST_DB_CLIENT: /usr/bin/mariadb
+        run: build/linux-release-enabled-tests/tests/integration/canary_it
+
+      - name: Package the tested runtime and verify its release manifest
+        id: package
+        run: |
+          set -euo pipefail
+          output="$RUNNER_TEMP/canary-release-qa"
+          mkdir -p "$output"
+          python deployment/release-validation/manifest.py > "$output/compatibility.json"
+          curl --fail --location --retry 3 --retry-all-errors --max-time 240 \
+            "$(jq -r .map.url "$output/compatibility.json")?ci_run=$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" \
+            -o "$RUNNER_TEMP/otservbr.otbm"
+          binaries=build/linux-release-enabled-tests/bin
+          python deployment/release-validation/manifest.py --bin-dir "$binaries" \
+            --map "$RUNNER_TEMP/otservbr.otbm" --output "$output/release-manifest.json"
+          docker buildx build --load --file docker/Dockerfile.x86 \
+            --build-arg CANARY_BINARIES_STAGE=ci-binaries \
+            --build-context "canary_binaries=$binaries" --tag canary-release-qa:local .
+
+      - name: Verify a clean Compose install
+        run: >-
+          python deployment/release-validation/validate_stack.py --scenario fresh
+          --image canary-release-qa:local --map "$RUNNER_TEMP/otservbr.otbm"
+          --output "$RUNNER_TEMP/canary-release-qa"
+
+      - name: Verify the Compose upgrade from 15.00
+        if: ${{ !cancelled() && steps.package.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          git fetch --depth=1 --no-tags origin de1d06f4bef0e65982cd8e49f0127ad3bc743c22
+          python deployment/release-validation/validate_stack.py --scenario upgrade \
+            --image canary-release-qa:local --map "$RUNNER_TEMP/otservbr.otbm" \
+            --output "$RUNNER_TEMP/canary-release-qa"
+
+      - name: Measure load at 10, 50 and 500 bots
+        if: ${{ inputs.run_load || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/qa/release-')) }}
+        run: >-
+          python deployment/release-validation/validate_stack.py --scenario load
+          --image canary-release-qa:local --map "$RUNNER_TEMP/otservbr.otbm"
+          --output "$RUNNER_TEMP/canary-release-qa"
+
+      - name: Upload release validation evidence
+        if: ${{ !cancelled() && steps.package.outcome != 'skipped' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: canary-release-validation
+          path: ${{ runner.temp }}/canary-release-qa/
