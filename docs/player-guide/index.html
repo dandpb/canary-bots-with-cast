@@ -10,6 +10,7 @@
   <link rel="preload" as="image" href="assets/capa.png">
   <link rel="stylesheet" href="assets/guia.css">
   <link rel="stylesheet" href="assets/bestiario.css">
+  <link rel="stylesheet" href="assets/itens.css">
   <link rel="stylesheet" href="assets/spell-visuals.css">
   <link rel="stylesheet" href="assets/native-media.css">
   <script defer src="assets/map-data.js"></script>
@@ -18,6 +19,8 @@
   <!-- Local client catalogs -->
   <script defer src="assets/native-media.js"></script>
   <script defer src="assets/bestiario.js"></script>
+  <script defer src="assets/item-data.js"></script>
+  <script defer src="assets/itens.js"></script>
   <script defer src="assets/guia.js"></script>
   <script defer src="assets/spell-visuals.js"></script>
 </head>
@@ -27,7 +30,7 @@
     <div class="wrap masthead-inner">
       <a class="brand" href="#topo"><span class="compass" aria-hidden="true">✦</span> Guia Canary</a>
       <nav aria-label="Capítulos do guia">
-        <a href="#comecar">Começar</a><a href="#vocacoes">Vocações e magias</a><a href="#cacas">Caças</a><a href="#monstros">Bestiário</a><a href="#brain">Brain</a><a href="#economia">Mercado e casas</a><a href="#videos">Vídeos</a>
+        <a href="#comecar">Começar</a><a href="#vocacoes">Vocações e magias</a><a href="#cacas">Caças</a><a href="#monstros">Bestiário</a><a href="#itens">Itens</a><a href="#brain">Brain</a><a href="#economia">Mercado e casas</a><a href="#videos">Vídeos</a>
       </nav>
       <a class="button button-outline pdf-link" href="guia-de-iniciantes-publico.pdf">PDF para imprimir</a>
     </div>
@@ -246,6 +249,29 @@
           <article><h3>Venore · Rotworm Southeast</h3><p>Pá em <code>33109, 32104, 7</code> e corda no piso 8, na mesma coluna. Há Carrion Worm no catálogo. Explore um trecho de cada vez.</p><a href="#atlas-workbench" data-hunt-id="60">Abrir Rotworm Southeast no mapa</a></article>
         </div>
       </div>
+    </section>
+
+    <section id="itens" class="wrap chapter" aria-labelledby="itens-titulo">
+      <div class="chapter-intro">
+        <h2 id="itens-titulo">Itens e equipamentos</h2>
+        <p>Consulte atributos e requisitos. Veja quem vende o item ou quais criaturas podem soltá-lo e abra os pontos de referência no atlas.</p>
+      </div>
+      <form class="item-filters" id="item-filters" role="search" aria-label="Filtrar itens">
+        <label>Nome em inglês ou ID <input id="item-search" type="search" placeholder="Ex.: steel shield ou 7643" autocomplete="off"></label>
+        <label>Categoria <select id="item-type"><option value="">Todos os itens</option><option value="gear">Equipamentos</option></select></label>
+        <label>Vocação <select id="item-vocation"><option value="">Todas</option><option>Knight</option><option>Paladin</option><option>Druid</option><option>Sorcerer</option><option>Monk</option></select></label>
+        <label>Obtenção <select id="item-source"><option value="">Qualquer fonte</option><option value="shops">Compra em NPC</option><option value="drops">Saque de criaturas</option></select></label>
+      </form>
+      <p class="item-status" id="item-status" role="status"></p>
+      <div class="item-workbench">
+        <div class="item-results">
+          <ul id="item-list" aria-label="Resultados"></ul>
+          <button type="button" id="item-more" hidden>Mostrar mais itens</button>
+        </div>
+        <article id="item-detail" class="item-detail" aria-label="Ficha do item"></article>
+      </div>
+      <p class="atlas-footnote">Fontes do datapack Canary 15.25. Os pontos mostram exemplos de spawn. Acesso, missões, comércio condicional e disponibilidade podem variar no mundo em uso. O catálogo inclui registros do cenário.</p>
+      <noscript><p>Ative o JavaScript para consultar o catálogo offline.</p></noscript>
     </section>
 
     <section id="monstros" class="bestiary-chapter" aria-labelledby="bestiario-titulo">

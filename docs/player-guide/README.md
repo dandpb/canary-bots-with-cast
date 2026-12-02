@@ -4,6 +4,8 @@ Abra [o guia interativo](index.html) no navegador a partir de uma cópia do repo
 
 O [passo a passo do Monk](index.html#rota-monk) mostra a criação no MyAAC, o santuário em Dawnport e a chegada a Blue Valley. Use os atalhos do atlas para localizar Manop, Enpa Rudra e Enpa-Deia Pema.
 
+O [catálogo de itens e equipamentos](index.html#itens) permite buscar pelo nome em inglês ou pelo ID no Canary. As fichas mostram atributos, vocações, níveis, NPCs que vendem, preços em gp e criaturas que deixam o item. Coordenadas de spawns confirmados abrem no atlas quando cobertas pelo minimapa.
+
 Para ler em outra máquina, gere o ZIP a partir da raiz do repositório e extraia todo o conteúdo no destino.
 
 ```sh
@@ -19,6 +21,8 @@ A capa foi gerada para este guia. As demonstrações táticas são desenhadas no
 Para refazer a edição A4 pública, execute `python docs/player-guide/tools/build_pdf.py` com Pillow e ReportLab. Para refazer os vídeos e suas capas, use `python docs/player-guide/tools/render_videos.py` com Pillow e imageio-ffmpeg. O gerador usa as fontes presentes no Windows ou DejaVu no Linux.
 
 ## Fontes do guia
+
+- O catálogo de itens usa [items.xml](../../data/items/items.xml), o [script de poções](../../data/scripts/actions/items/potions.lua), as listas estáticas dos [NPCs](../../data-otservbr-global/npc/) e dos [monstros](../../data-otservbr-global/monster/) e os [spawns principais](../../data-otservbr-global/world/). Inclui registros de cenário. Comércio dinâmico, recompensas de missões, spawns temporários e itens colocados diretamente no mapa ficam fora do levantamento. Execute `python docs/player-guide/tools/build_item_data.py` para regenerar o catálogo.
 
 - Os [dados autorais](../../data/bot/authored/) fornecem rotas, nomes de monstros e faixas usadas pelos bots. São referências para explorar o jogo. O minimapa do cliente e o acesso no mundo em uso governam a caminhada.
 - O [guia do cliente](../../deployment/client/README.md) documenta os endereços de login, o protocolo e o cast. O [guia do Brain](../../deployment/brain/README.md) descreve os pedidos, quem pode dar objetivos e as condições para executá-los.

@@ -269,7 +269,10 @@
       context.fillText(text, x, y);
     }
 
-    for (const landmark of markersByFloor.get(camera.floor) || []) {
+    const floorLandmarks = markersByFloor.get(camera.floor) || [];
+    const visibleLandmarks = focusedLandmark?.position[2] === camera.floor && !floorLandmarks.includes(focusedLandmark)
+      ? [...floorLandmarks, focusedLandmark] : floorLandmarks;
+    for (const landmark of visibleLandmarks) {
       if (!landmark.isTown && camera.zoom < 7 && focusedLandmark !== landmark) continue;
       const position = screen(landmark.position);
       if (!onScreen(position)) continue;
@@ -622,6 +625,12 @@
     button.addEventListener("click", () => openHunt(button.dataset.huntId));
   }
   document.addEventListener("canary-guide:select-hunt", (event) => openHunt(event.detail?.id));
+  document.addEventListener("canary-guide:focus-position", (event) => {
+    const { name, position } = event.detail;
+    pausePlayback();
+    focusedLandmark = { name, position };
+    focusPosition(position, focusZoom);
+  });
 
   for (const button of document.querySelectorAll("[data-map-landmark]")) {
     const landmark = landmarksById.get(button.dataset.mapLandmark);
