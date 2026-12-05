@@ -1,6 +1,7 @@
 """Render local configuration without logging credentials, then run Canary."""
 import json
 import os
+import re
 import shutil
 from pathlib import Path
 
@@ -40,8 +41,10 @@ def render(environ, config):
         config += "globalServerSaveShutdown = false\n"
     references = environ.get("BOT_POPULATION_REFERENCE_BOTS", "")
     if references:
-        if not all(item.isascii() and item.isdecimal() for item in references.split(",")):
-            raise ValueError("BOT_POPULATION_REFERENCE_BOTS must be comma-separated GUIDs")
+        positive_integer = r"[1-9][0-9]*"
+        player_mode = rf"players(?::{positive_integer})?(?:@{positive_integer}(?:\+{positive_integer})*)?"
+        if not re.fullmatch(rf"(?:{player_mode}|[0-9]+)(?:,[0-9]+)*", references):
+            raise ValueError("BOT_POPULATION_REFERENCE_BOTS must contain bot GUIDs or players[:gap][@GUID+GUID] followed by optional bot GUIDs")
         config += f"botPopulationReferenceBots = {json.dumps(references)}\n"
     config += f"botPlayersOnline = {int(environ.get('BOT_PLAYERS_ONLINE', '997'))}\n"
     config += "enableMetrics = false\n"

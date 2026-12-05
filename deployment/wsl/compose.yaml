@@ -120,6 +120,7 @@ services:
       MARIADB_PASSWORD: ${MARIADB_PASSWORD}
       GAME_PUBLIC_IP: ${GAME_PUBLIC_IP:-127.0.0.1}
       BOT_PLAYERS_ONLINE: ${BOT_PLAYERS_ONLINE:-500}
+      BOT_POPULATION_REFERENCE_BOTS: ${BOT_POPULATION_REFERENCE_BOTS:-}
       CANARY_BRAIN_CONFIG: /etc/canary-brain/server.json
     depends_on:
       database:

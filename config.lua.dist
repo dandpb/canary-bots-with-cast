@@ -913,6 +913,9 @@ botDepotLockerPct = 40
 botPlayersOnline = 500
 -- Optional comma-separated bot character GUIDs. Include these bots and fill the
 -- population with the closest levels, using current database levels at startup.
+-- Use "players" to rank bots by distance from recent human levels, or "players:15" to cap the gap.
+-- Use "players@70001+70002" to restrict the human references to specific character GUIDs.
+-- Append bot GUIDs to include specific bots regardless of that level gap.
 -- Empty keeps the default stratified selection across the whole level range.
 botPopulationReferenceBots = ""
 -- Nav jitter mask (bitfield) — de-trains routes so bots do not walk identical lanes.
@@ -1650,7 +1653,7 @@ leavePartyOnDeath = false
 partyAutoShareExperience = true
 partyShareRangeMultiplier = 3.0
 botPartyMaxPct = 10
-botPopulationReferenceBots = ""  -- coloque GUIDs de bots perto do seu level
+botPopulationReferenceBots = ""  -- e.g. "players", "players:15", or comma-separated bot GUIDs
 
 botDensityCapInnerLimitPct = 2.0
 botDensityCapMidLimitPct = 6.7

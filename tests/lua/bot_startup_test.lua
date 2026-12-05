@@ -16,7 +16,8 @@ local function startup(options)
 	for i = 1, options.rows and #options.rows or options.pool or options.target or 1 do
 		names[i] = options.rows and options.rows[i].name or "Bot " .. i
 	end
-	local current = 1
+	local current, playerLevelIndex = 1, 1
+	local playerLevels = options.playerLevels or {}
 	local startupEvent
 	BOT_CONFIG = { TARGET_ONLINE = options.target or #names, BOT_ACCOUNT_ID = 65000, MASTER_DISABLE = options.masterDisable }
 	BotPlayers = {}
@@ -37,13 +38,42 @@ local function startup(options)
 			state.syncQueries[#state.syncQueries + 1] = query
 			return true
 		end,
-		storeQuery = function() return #names > 0 and 1 or nil end,
+		storeQuery = function(query)
+			if query:find("INNER JOIN `accounts`", 1, true) then
+				state.playerLevelQuery = query
+				local guidList = query:match("p%.`id` IN %(([%d,]+)%)$")
+				if guidList then
+					playerLevels = {}
+					for guid in guidList:gmatch("%d+") do
+						local level = (options.playerLevelsByGuid or {})[tonumber(guid)]
+						if level then
+							playerLevels[#playerLevels + 1] = level
+						end
+					end
+				end
+				return #playerLevels > 0 and 2 or nil
+			end
+			return #names > 0 and 1 or nil
+		end,
 		botAsyncQuery = function(query) state.queries[#state.queries + 1] = query end,
 	}
 	Result = {
-		getNumber = function(_, field) return options.rows and options.rows[current][field] or current end,
+		getNumber = function(result, field)
+			if result == 2 then
+				check(field == "level", "player reference query must provide a level")
+				return playerLevels[playerLevelIndex]
+			end
+			return options.rows and options.rows[current][field] or current
+		end,
 		getString = function() return names[current] end,
-		next = function() current = current + 1; return current <= #names end,
+		next = function(result)
+			if result == 2 then
+				playerLevelIndex = playerLevelIndex + 1
+				return playerLevelIndex <= #playerLevels
+			end
+			current = current + 1
+			return current <= #names
+		end,
 		free = function() end,
 	}
 	logger = {}
@@ -230,8 +260,90 @@ test("100 nearest bots exclude the remaining high-level population", function()
 	check(seen[3] and seen[4] and seen[45], "pilot was excluded")
 end)
 
+test("recent players set the level gap instead of filling every population slot", function()
+	local rows = {
+		{ id = 1, name = "Bot 11", level = 11 }, { id = 2, name = "Bot 42", level = 42 },
+		{ id = 3, name = "Bot 43", level = 43 }, { id = 4, name = "Bot 27", level = 27 },
+		{ id = 5, name = "Bot 500", level = 500 },
+	}
+	local s = startup({ target = 5, rows = rows, references = "players:15", playerLevels = { 8, 27 } })
+	check(#s.calls == 3, "startup filled empty slots with out-of-range bots")
+	local expected = { "Bot 27", "Bot 11", "Bot 42" }
+	for i, name in ipairs(expected) do
+		check(s.calls[i].name == name, "incorrect player-relative selection at " .. i)
+	end
+	local query = s.playerLevelQuery
+	for _, filter in ipairs({ "p.`account_id` <> 65000", "p.`deletion` = 0", "p.`group_id` = 1", "a.`type` = 1",
+		"p.`lastlogin` >= UNIX_TIMESTAMP() - 2592000" }) do
+		check(query:find(filter, 1, true), "missing eligibility filter: " .. filter)
+	end
+end)
+
+test("player matching respects the cap and reserves explicit bot references", function()
+	local rows = {
+		{ id = 1, name = "Bot 18", level = 18 }, { id = 2, name = "Bot 20", level = 20 },
+		{ id = 3, name = "Bot 500", level = 500 },
+	}
+	local s = startup({ target = 2, rows = rows, references = "players:15,3", playerLevels = { 20 } })
+	check(#s.calls == 2 and s.calls[1].name == "Bot 500" and s.calls[2].name == "Bot 20", "cap, priority, or level ordering changed")
+end)
+
+test("a selected human reference excludes bots that only match another player", function()
+	local rows = {
+		{ id = 1, name = "Bot 11", level = 11 }, { id = 2, name = "Bot 27", level = 27 },
+		{ id = 3, name = "Bot 149", level = 149 },
+	}
+	local options = { target = 3, rows = rows, references = "players:15@70001,3",
+		playerLevels = { 8, 27 }, playerLevelsByGuid = { [70001] = 27, [70002] = 8 } }
+	local selected = startup(options)
+	check(#selected.calls == 2 and selected.calls[1].name == "Bot 149" and selected.calls[2].name == "Bot 27",
+		"selection included a bot that only matches the unselected human")
+	options.references = "players:15@70003,3"
+	local missing = startup(options)
+	check(#missing.calls == 1 and missing.calls[1].name == "Bot 149", "selection substituted a different human reference")
+end)
+
+test("nearest player levels fill the 100-bot cap from a larger pool", function()
+	local rows = {}
+	for i = 1, 997 do rows[i] = { id = i, name = "Bot " .. i, level = i + 9 } end
+	local s = startup({ target = 100, rows = rows, references = "players@70001",
+		playerLevelsByGuid = { [70001] = 27 } })
+	check(#s.calls == 100, "startup failed to fill the cap")
+	local selected = {}
+	for _, call in ipairs(s.calls) do
+		local guid = tonumber(call.name:match("%d+"))
+		check(not selected[guid] and guid <= 100, "startup loaded a duplicate or a more distant bot")
+		selected[guid] = true
+	end
+	check(s.calls[1].name == "Bot 18" and s.calls[100].name == "Bot 100", "startup changed distance ordering")
+end)
+
+test("nearest player levels use the best match across multiple selected humans", function()
+	local rows = {
+		{ id = 1, name = "Bot 26", level = 26 }, { id = 2, name = "Bot 28", level = 28 },
+		{ id = 3, name = "Bot 38", level = 38 }, { id = 4, name = "Bot 90", level = 90 },
+		{ id = 5, name = "Bot 93", level = 93 }, { id = 6, name = "Bot 8", level = 8 },
+	}
+	local s = startup({ target = 4, rows = rows, references = "players@70001+70002",
+		playerLevels = { 8, 27, 90 }, playerLevelsByGuid = { [70001] = 27, [70002] = 90, [70003] = 8 } })
+	local expected = { "Bot 90", "Bot 26", "Bot 28", "Bot 93" }
+	check(#s.calls == #expected, "startup did not fill the requested population")
+	for i, name in ipairs(expected) do
+		check(s.calls[i].name == name, "wrong bot at rank " .. i)
+	end
+end)
+
+test("without recent players only explicit reference bots are loaded", function()
+	local empty = startup({ target = 5, references = "players:15" })
+	check(#empty.calls == 0, "an empty player cohort selected unrelated bots")
+	for _, mode in ipairs({ "players:15", "players@70003" }) do
+		local pinned = startup({ target = 5, references = mode .. ",4" })
+		check(#pinned.calls == 1 and pinned.calls[1].name == "Bot 4", "an explicit reference was lost or unrelated bots loaded")
+	end
+end)
+
 test("bad or missing references do not fall back to distant bots", function()
-	for _, refs in ipairs({ "1,invalid", "9999" }) do
+	for _, refs in ipairs({ "1,invalid", "9999", "players:0", "players:15,invalid", "players:15@0", "players:15@bad", "players@1++2", "players@1+" }) do
 		local s = startup({ target = 5, pool = 10, references = refs })
 		check(#s.calls == 0, "invalid reference configuration loaded bots")
 	end

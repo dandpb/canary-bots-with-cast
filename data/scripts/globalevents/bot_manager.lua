@@ -9,26 +9,78 @@
 -- INACTIVE_STAGING_POS is no longer used as the "home" for inactive bots.
 -- local INACTIVE_STAGING_POS = Position(31970, 32283, 7)
 
--- Resolve reference GUIDs against current levels once, before scheduling any loads.
+local function getRecentPlayerLevels(referencePlayerGuids)
+	local recentLoginSeconds = 30 * 24 * 60 * 60
+	local query = "SELECT DISTINCT p.`level` FROM `players` p INNER JOIN `accounts` a ON a.`id` = p.`account_id`"
+		.. " WHERE p.`account_id` <> " .. BOT_CONFIG.BOT_ACCOUNT_ID
+		.. " AND p.`deletion` = 0 AND p.`group_id` = 1 AND a.`type` = 1"
+		.. " AND p.`lastlogin` >= UNIX_TIMESTAMP() - " .. recentLoginSeconds
+	if referencePlayerGuids then
+		query = query .. " AND p.`id` IN (" .. table.concat(referencePlayerGuids, ",") .. ")"
+	end
+	local resultId = db.storeQuery(query)
+	local levels = {}
+	if resultId then
+		repeat
+			levels[#levels + 1] = Result.getNumber(resultId, "level")
+		until not Result.next(resultId)
+		Result.free(resultId)
+	end
+	return levels
+end
+
+-- Resolve references against saved levels once, before scheduling any loads.
 local function selectNearestPopulation(bots, referenceConfig, target)
 	local byGuid, references = {}, {}
 	for _, bot in ipairs(bots) do byGuid[bot.id] = bot end
-	for token in (referenceConfig .. ","):gmatch("(.-),") do
-		local digits = token:match("^%s*(%d+)%s*$")
-		local guid = digits and tonumber(digits)
-		if not guid or not byGuid[guid] then
-			return nil, "reference GUID is invalid or is not an available bot"
+	local playerLevelGap, referencePlayerGuids
+	for offset, token in (referenceConfig .. ","):gmatch("()(.-),") do
+		local playerSpec = offset == 1 and token:match("^%s*players(%S*)%s*$")
+		if playerSpec then
+			local gapSpec, guidList = playerSpec:match("^([^@]*)@(.+)$")
+			gapSpec = gapSpec or playerSpec
+			if gapSpec == "" then
+				playerLevelGap = math.huge -- Rank all candidates when no level gap is configured.
+			else
+				local digits = gapSpec:match("^:([1-9]%d*)$")
+				playerLevelGap = digits and tonumber(digits)
+				if not playerLevelGap or playerLevelGap == math.huge then
+					return nil, "player level gap must be a positive integer when configured"
+				end
+			end
+			if guidList then
+				referencePlayerGuids = {}
+				for guid in (guidList .. "+"):gmatch("(.-)%+") do
+					if not guid:match("^[1-9]%d*$") then
+						return nil, "player references must be positive character GUIDs separated by +"
+					end
+					referencePlayerGuids[#referencePlayerGuids + 1] = guid
+				end
+			end
+		else
+			local digits = token:match("^%s*(%d+)%s*$")
+			local guid = digits and tonumber(digits)
+			if not guid or not byGuid[guid] then
+				return nil, "expected an available bot GUID or an initial players reference"
+			end
+			references[guid] = byGuid[guid].level
 		end
-		references[guid] = byGuid[guid].level
 	end
 	local referenceCount = 0
 	for _ in pairs(references) do referenceCount = referenceCount + 1 end
 	if target < referenceCount then
 		return nil, "botPlayersOnline must include every reference bot"
 	end
+	local referenceLevels = references
+	if playerLevelGap then
+		referenceLevels = getRecentPlayerLevels(referencePlayerGuids)
+		if #referenceLevels == 0 then
+			logger.warn("[BotManager] No recent player levels available; only explicitly requested reference bots can load.")
+		end
+	end
 	for _, bot in ipairs(bots) do
 		bot.distance = math.huge
-		for _, level in pairs(references) do
+		for _, level in pairs(referenceLevels) do
 			bot.distance = math.min(bot.distance, math.abs(bot.level - level))
 		end
 	end
@@ -39,7 +91,13 @@ local function selectNearestPopulation(bots, referenceConfig, target)
 		return a.id < b.id
 	end)
 	local names = {}
-	for i = 1, math.min(target, #bots) do names[i] = bots[i].name end
+	for i = 1, math.min(target, #bots) do
+		local bot = bots[i]
+		if playerLevelGap and not references[bot.id] and (bot.distance == math.huge or bot.distance > playerLevelGap) then
+			break
+		end
+		names[i] = bot.name
+	end
 	return names
 end
 
