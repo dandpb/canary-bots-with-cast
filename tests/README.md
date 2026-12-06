@@ -23,13 +23,25 @@ loaded/planned/failed count, stratified selection and end-of-load scheduling.
   Each states an invariant that must hold for every input and drives it with a
   seeded generator that reaches the boundaries.
 - `unit/invariants/` holds the machine-checked invariant catalog (executable
-  `canary_invariants`). Its `KnownBroken.*` tests are confirmed counterexamples:
-  they assert what should hold and fail until the defect is fixed.
+  `canary_invariants`). Its tests named `...KnownBroken...` are confirmed
+  counterexamples: they assert what should hold and fail until the defect is
+  fixed.
 - `bench/` holds rerunnable benchmarks for hot paths (executable `canary_bench`).
   They print their numbers and never assert on time.
 - [C++ integration tests](integration/README.md) cover the database and game
   systems using a dedicated test database.
 - [Lua regressions](lua/README.md) cover startup, progression and persistence.
+- `lua/property_*.lua` holds the Lua datapack property tests: standalone
+  scripts, each asserting one invariant over the live datapacks (registries,
+  shops, quests, spells, storage keys). A violation fails the script unless
+  it is on the script's explicit allow-list, and an allow-listed violation
+  that gets fixed fails too until the entry is removed. They run under
+  LuaJIT through the fixture suite (`fixture/test_datapack_properties.py`,
+  which needs `luajit` on `PATH`).
+- `deployment/brain/tests/test_property_*.py` holds the property tests of
+  the Python worker, built on the seeded generators in
+  `deployment/brain/tests/property_generators.py`. Every assertion carries
+  its seed, so a failure replays exactly. They are part of the brain suite.
 - [Isolated QA fixtures](fixture/README.md) cover qualification, party scenarios
   and offline evidence processing.
 
@@ -80,7 +92,7 @@ You can also run test executables directly if needed:
 ./build/linux-debug/tests/unit/canary_ut
 ./build/linux-debug/tests/integration/canary_it
 ./build/linux-debug/tests/unit/properties/canary_props
-./build/linux-debug/tests/unit/invariants/canary_invariants --gtest_filter=-KnownBroken.*
+./build/linux-debug/tests/unit/invariants/canary_invariants --gtest_filter=-*KnownBroken*
 CANARY_BENCH_BATCH=1024 ./build/linux-debug/tests/bench/canary_bench
 ```
 
@@ -120,8 +132,10 @@ dispatch:
 - `lua` runs the standalone regressions ([Lua regressions](lua/README.md))
   under Lua 5.1 and LuaJIT.
 - `python` installs `deployment/brain/requirements-dev.lock` plus the tracing
-  extra, runs the brain suite from `deployment/brain`, the offline fixture
-  suite (the ARM64-only persistence contract is skipped on AMD64 runners, see
+  extra, runs the brain suite from `deployment/brain` (including its property
+  tests), the offline fixture
+  suite with the Lua datapack property tests (the ARM64-only persistence
+  contract is skipped on AMD64 runners, see
   [isolated QA fixtures](fixture/README.md)), `ruff check`,
   `ruff format --check` and strict `mypy`. The source-metadata probe test
   needs cmake, Ninja, a C++ compiler and nlohmann-json; the workflow installs
@@ -130,8 +144,8 @@ dispatch:
   `canary_invariants` and `canary_bench` with the
   `linux-release-enabled-tests` preset on Ubuntu 22.04/GCC 13 (vcpkg binary
   cache + ccache) and runs, from the repository root, `canary_ut`,
-  `canary_props` and `canary_invariants` without `KnownBroken.*`. The
-  `KnownBroken.*` counterexamples run apart from the gate, and the benchmarks
+  `canary_props` and `canary_invariants` without the tests named `KnownBroken`.
+  Those counterexamples run apart from the gate, and the benchmarks
   only print their numbers. It runs on every pull request, push to `main` and
   manual dispatch.
 

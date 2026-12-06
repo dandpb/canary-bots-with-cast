@@ -166,15 +166,22 @@ jobs:
           "$GITHUB_WORKSPACE/$PROPS"
 
       - name: Run the invariant checks
-        # KnownBroken.* are confirmed counterexamples: each asserts an invariant
-        # the code does not hold today, so each is expected to fail. They run
-        # apart from the gate to keep the red visible without turning it red.
+        # Tests named ...KnownBroken... are confirmed counterexamples: each
+        # asserts an invariant the code does not hold today, so each is
+        # expected to fail. They run apart from the gate, so the red stays
+        # visible without turning the gate red.
         run: |
           set -euo pipefail
           INVARIANTS=$(find build/linux-release-enabled-tests -name canary_invariants -type f | head -n 1)
           [ -n "$INVARIANTS" ] || { echo "::error::canary_invariants binary not found"; exit 1; }
-          "$GITHUB_WORKSPACE/$INVARIANTS" --gtest_filter=-KnownBroken.*
-          "$GITHUB_WORKSPACE/$INVARIANTS" --gtest_filter=KnownBroken.* || echo "::notice::KnownBroken.* counterexamples are still reproducible"
+          "$GITHUB_WORKSPACE/$INVARIANTS" --gtest_filter=-*KnownBroken*
+          # The counterexamples have to fail. One that passes no longer
+          # reproduces and should be promoted to an ordinary test.
+          if "$GITHUB_WORKSPACE/$INVARIANTS" --gtest_filter='*KnownBroken*'; then
+            echo "::warning::a test named KnownBroken passed: that counterexample no longer reproduces"
+          else
+            echo "::notice::the tests named KnownBroken fail, as expected"
+          fi
 
       - name: Benchmarks (numbers only)
         # Timing cases print their numbers and never assert on time, and a
