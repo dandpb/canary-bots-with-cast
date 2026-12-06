@@ -98,15 +98,18 @@ bool Spectators::checkCache(const SpectatorsCache::FloorData &specData, bool onl
 		spectators.reserve(list->size());
 		for (const auto &creature : *list) {
 			const auto &specPos = creature->getPosition();
-			if ((centerPos.x - specPos.x >= minRangeX
-			     && centerPos.y - specPos.y >= minRangeY
-			     && centerPos.x - specPos.x <= maxRangeX
-			     && centerPos.y - specPos.y <= maxRangeY
-			     && (multifloor || specPos.z == centerPos.z)
-			     && ((onlyPlayers && creature->getPlayerRaw())
-			         || (onlyMonsters && creature->getMonsterRaw())
-			         || (onlyNpcs && creature->getNpcRaw())))
-			    || (!onlyPlayers && !onlyMonsters && !onlyNpcs)) {
+			const bool typeMatches = onlyPlayers ? creature->getPlayerRaw() != nullptr
+				: onlyMonsters                      ? creature->getMonsterRaw() != nullptr
+				: onlyNpcs                          ? creature->getNpcRaw() != nullptr
+				                                   : true;
+			// Every request is filtered by distance, an all-creatures request too:
+			// it used to be handed the whole list whatever range it asked for.
+			if (typeMatches
+			    && centerPos.x - specPos.x >= minRangeX
+			    && centerPos.y - specPos.y >= minRangeY
+			    && centerPos.x - specPos.x <= maxRangeX
+			    && centerPos.y - specPos.y <= maxRangeY
+			    && (multifloor || specPos.z == centerPos.z)) {
 				spectators.emplace_back(creature);
 			}
 		}
@@ -223,6 +226,12 @@ Spectators Spectators::find(const Position &centerPos, bool multifloor, bool onl
 			cache.minRangeY = minRangeY = std::min<int32_t>(minRangeY, cache.minRangeY);
 			cache.maxRangeX = maxRangeX = std::max<int32_t>(maxRangeX, cache.maxRangeX);
 			cache.maxRangeY = maxRangeY = std::max<int32_t>(maxRangeY, cache.maxRangeY);
+			// The other lists of this entry were scanned with the narrower
+			// range: drop them, each is rescanned when its type is asked for.
+			cache.creatures = {};
+			cache.monsters = {};
+			cache.npcs = {};
+			cache.players = {};
 		} else {
 			const bool checkDistance = minRangeX != cache.minRangeX || maxRangeX != cache.maxRangeX || minRangeY != cache.minRangeY || maxRangeY != cache.maxRangeY;
 
@@ -254,19 +263,28 @@ Spectators Spectators::find(const Position &centerPos, bool multifloor, bool onl
 
 	// It is necessary to create the cache even if no spectators is found, so that there is no future query.
 	auto &cache = cacheFound ? it->second : spectatorsCache.emplace(centerPos, SpectatorsCache { .minRangeX = minRangeX, .maxRangeX = maxRangeX, .minRangeY = minRangeY, .maxRangeY = maxRangeY, .creatures = {}, .monsters = {}, .npcs = {}, .players = {} }).first->second;
-	auto &creaturesCache = onlyPlayers ? cache.players
-		: onlyMonsters                 ? cache.monsters
-		: onlyNpcs                     ? cache.npcs
-									   : cache.creatures;
-	auto &creatureList = (multifloor ? creaturesCache.multiFloor : creaturesCache.floor);
-	if (creatureList) {
-		creatureList->clear();
-	} else {
-		creatureList.emplace();
+	// Every cached list is a scan over the entry's whole range: a list scanned
+	// for a narrower request would later be served as it is to a full-range
+	// request of its type. A narrower miss is answered and not kept.
+	const bool fullRange = minRangeX == cache.minRangeX && maxRangeX == cache.maxRangeX && minRangeY == cache.minRangeY && maxRangeY == cache.maxRangeY;
+	if (fullRange) {
+		auto &creaturesCache = onlyPlayers ? cache.players
+			: onlyMonsters                 ? cache.monsters
+			: onlyNpcs                     ? cache.npcs
+										   : cache.creatures;
+		auto &creatureList = (multifloor ? creaturesCache.multiFloor : creaturesCache.floor);
+		if (creatureList) {
+			creatureList->clear();
+		} else {
+			creatureList.emplace();
+		}
+
+		if (!spectators.empty()) {
+			creatureList->insert(creatureList->end(), spectators.begin(), spectators.end());
+		}
 	}
 
 	if (!spectators.empty()) {
-		creatureList->insert(creatureList->end(), spectators.begin(), spectators.end());
 		insertAll(std::move(spectators));
 	}
 
