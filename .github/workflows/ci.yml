@@ -137,7 +137,7 @@ jobs:
           path: .vcpkg-bincache
           key: vcpkg-ci-linux-x64-gcc13-${{ env.VCPKG_COMMIT }}-${{ hashFiles('vcpkg.json') }}-${{ github.run_id }}
 
-      - name: Build canary, bot_engine and canary_ut
+      - name: Build the server and the test executables
         run: |
           set -euo pipefail
           # Unity + LTO TUs need ~2.5-3 GB each: size the parallelism by RAM, not by cores.
@@ -145,7 +145,7 @@ jobs:
           [ "$JOBS" -le "$(nproc)" ] || JOBS=$(nproc)
           echo "nproc=$(nproc) RAM=$(free -g | awk '/^Mem:/{print $2}')G -> $JOBS jobs"
           cmake --build --preset linux-release-enabled-tests --parallel "$JOBS" \
-            --target canary bot_engine canary_ut 2>&1 | tee build.log
+            --target canary bot_engine canary_ut canary_props canary_invariants canary_bench 2>&1 | tee build.log
           # The symbol gate (cmake/check_bot_engine_symbols.cmake) runs as bot_engine's
           # POST_BUILD step and deletes the library on failure; prove it actually ran.
           grep -F "bot_engine: zero GNU_UNIQUE dynamic symbols" build.log
@@ -157,3 +157,31 @@ jobs:
           [ -n "$UT" ] || { echo "::error::canary_ut binary not found"; exit 1; }
           # Fixtures locate the repository by walking up from the working directory.
           "$GITHUB_WORKSPACE/$UT"
+
+      - name: Run the property tests
+        run: |
+          set -euo pipefail
+          PROPS=$(find build/linux-release-enabled-tests -name canary_props -type f | head -n 1)
+          [ -n "$PROPS" ] || { echo "::error::canary_props binary not found"; exit 1; }
+          "$GITHUB_WORKSPACE/$PROPS"
+
+      - name: Run the invariant checks
+        # KnownBroken.* are confirmed counterexamples: each asserts an invariant
+        # the code does not hold today, so each is expected to fail. They run
+        # apart from the gate to keep the red visible without turning it red.
+        run: |
+          set -euo pipefail
+          INVARIANTS=$(find build/linux-release-enabled-tests -name canary_invariants -type f | head -n 1)
+          [ -n "$INVARIANTS" ] || { echo "::error::canary_invariants binary not found"; exit 1; }
+          "$GITHUB_WORKSPACE/$INVARIANTS" --gtest_filter=-KnownBroken.*
+          "$GITHUB_WORKSPACE/$INVARIANTS" --gtest_filter=KnownBroken.* || echo "::notice::KnownBroken.* counterexamples are still reproducible"
+
+      - name: Benchmarks (numbers only)
+        # Timing cases print their numbers and never assert on time, and a
+        # shared runner is too noisy for them to be compared across runs. The
+        # numbers are kept in the log; a failing run is a notice, not a red gate.
+        run: |
+          set -uo pipefail
+          BENCH=$(find build/linux-release-enabled-tests -name canary_bench -type f | head -n 1)
+          [ -n "$BENCH" ] || { echo "::error::canary_bench binary not found"; exit 1; }
+          "$GITHUB_WORKSPACE/$BENCH" || echo "::notice::canary_bench reported a failure"

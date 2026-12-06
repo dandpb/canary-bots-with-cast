@@ -19,6 +19,14 @@ loaded/planned/failed count, stratified selection and end-of-load scheduling.
 - `[CMakeLists.txt]` enables the `canary_ut` and `canary_it` targets with
   `CANARY_BUILD_TESTS=ON` and registers GoogleTest cases with CTest.
 - `unit/` covers C++ components such as player storage and the bot brain protocol.
+- `unit/properties/` holds the C++ property tests (executable `canary_props`).
+  Each states an invariant that must hold for every input and drives it with a
+  seeded generator that reaches the boundaries.
+- `unit/invariants/` holds the machine-checked invariant catalog (executable
+  `canary_invariants`). Its `KnownBroken.*` tests are confirmed counterexamples:
+  they assert what should hold and fail until the defect is fixed.
+- `bench/` holds rerunnable benchmarks for hot paths (executable `canary_bench`).
+  They print their numbers and never assert on time.
 - [C++ integration tests](integration/README.md) cover the database and game
   systems using a dedicated test database.
 - [Lua regressions](lua/README.md) cover startup, progression and persistence.
@@ -71,7 +79,14 @@ You can also run test executables directly if needed:
 ```bash
 ./build/linux-debug/tests/unit/canary_ut
 ./build/linux-debug/tests/integration/canary_it
+./build/linux-debug/tests/unit/properties/canary_props
+./build/linux-debug/tests/unit/invariants/canary_invariants --gtest_filter=-KnownBroken.*
+CANARY_BENCH_BATCH=1024 ./build/linux-debug/tests/bench/canary_bench
 ```
+
+`CANARY_BENCH_BATCH` raises the requests per batch of a benchmark for a precise
+run. Pin the executable to one core (`taskset -c N`) and compare the minimum and
+median of several runs, never a single one.
 
 Use `ctest --preset linux-debug -N` to list discovered tests after building.
 `ctest -R` filters by test name. For a manual build configured with `cmake -B build`,
@@ -111,10 +126,14 @@ dispatch:
   `ruff format --check` and strict `mypy`. The source-metadata probe test
   needs cmake, Ninja, a C++ compiler and nlohmann-json; the workflow installs
   the headers and the runners provide the rest.
-- `cpp` builds `canary`, `bot_engine` and `canary_ut` with the
+- `cpp` builds `canary`, `bot_engine`, `canary_ut`, `canary_props`,
+  `canary_invariants` and `canary_bench` with the
   `linux-release-enabled-tests` preset on Ubuntu 22.04/GCC 13 (vcpkg binary
-  cache + ccache) and runs `canary_ut` from the repository root. It runs on
-  every pull request, push to `main` and manual dispatch.
+  cache + ccache) and runs, from the repository root, `canary_ut`,
+  `canary_props` and `canary_invariants` without `KnownBroken.*`. The
+  `KnownBroken.*` counterexamples run apart from the gate, and the benchmarks
+  only print their numbers. It runs on every pull request, push to `main` and
+  manual dispatch.
 
 In-server Lua acceptance and C++ integration tests are not part of CI; they
 need the disposable database and game fixtures described above.
