@@ -3614,13 +3614,21 @@ void Player::removeMessageBuffer() {
 				muteCount = it->second;
 			}
 
-			const uint32_t muteTime = 5 * muteCount * muteCount;
+			// The duration is 5*muteCount^2 seconds. It was multiplied in
+			// uint32 and handed to the condition as int32 ticks: from
+			// muteCount 656 the tick count turned negative and the condition
+			// ended on its first tick. Keep the arithmetic in 64 bits and
+			// clamp the ticks to the largest non-negative int32
+			// (I_arith_mute_time_overflow).
+			const uint64_t muteSeconds = 5ull * muteCount * muteCount;
+			constexpr uint64_t kMaxTicks = static_cast<uint64_t>(std::numeric_limits<int32_t>::max());
+			const int32_t muteTicks = static_cast<int32_t>(std::min<uint64_t>(muteSeconds * 1000ull, kMaxTicks));
 			muteCountMap[guid] = muteCount + 1;
-			const auto &condition = Condition::createCondition(CONDITIONID_DEFAULT, CONDITION_MUTED, muteTime * 1000, 0);
+			const auto &condition = Condition::createCondition(CONDITIONID_DEFAULT, CONDITION_MUTED, muteTicks, 0);
 			addCondition(condition);
 
 			std::ostringstream ss;
-			ss << "You are muted for " << muteTime << " seconds.";
+			ss << "You are muted for " << muteTicks / 1000 << " seconds.";
 			sendTextMessage(MESSAGE_FAILURE, ss.str());
 		}
 	}

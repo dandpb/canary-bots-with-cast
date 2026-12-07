@@ -280,9 +280,9 @@ TEST_F(MuteMapTest, KnownBroken_I_life_mutecount_map_unbounded) {
 
 // Invariant: the mute escalation duration must stay a sane non-negative tick
 // count for every reachable muteCount. muteTime = 5*muteCount^2 overflows
-// int32 at muteCount >= 656 and today hands a negative duration to
-// Condition::createCondition.
-TEST_F(MuteMapTest, KnownBroken_I_arith_mute_time_overflow) {
+// int32 at muteCount >= 656; the condition duration is now clamped to the
+// largest non-negative int32 tick count.
+TEST_F(MuteMapTest, Holds_I_arith_mute_time_overflow) {
 	auto player = newTestPlayer(700200);
 	const uint32_t guid = player->getGUID();
 	muteGuids.insert(guid);
