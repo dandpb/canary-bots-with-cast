@@ -9756,6 +9756,12 @@ void Game::shutdown() {
 
 	g_luaEnvironment().collectGarbage();
 
+	// AGENTS static-ownership gate: drain the static zone registry while every
+	// owner is still alive; Zone::zonesByPosition otherwise keeps its
+	// self-retained shared_ptrs into static destruction
+	// (I_life_zones_static_registry).
+	Zone::clearZones();
+
 	g_logger().info("Done!");
 }
 

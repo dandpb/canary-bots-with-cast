@@ -561,9 +561,8 @@ TEST(InvariantDispatcherSlotsTest, KnownBroken_I_life_dispatcher_threadslots) {
 
 // AGENTS static-ownership gate: global owners of gameplay objects provide an
 // explicit idempotent drain during controlled shutdown. Zone::clearZones()
-// exists but Game::shutdown() never calls it, so zonesByPosition keeps its
-// self-retained shared_ptrs into static destruction.
-TEST(InvariantShutdownDrainTest, KnownBroken_I_life_zones_static_registry) {
+// existed but Game::shutdown() never called it; it is now part of shutdown.
+TEST(InvariantShutdownDrainTest, Holds_I_life_zones_static_registry) {
 	auto zone = Zone::addZone("inv-shutdown-drain-zone");
 	ASSERT_NE(zone, nullptr) << "test zone must register";
 	zone->addPosition(Position(30001, 30002, 7));
