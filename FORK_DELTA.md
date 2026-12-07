@@ -31,6 +31,9 @@ Rebuilt for the 15.25 port (#128, #157) from `implementation_plans/upstream_1525
 5. **Cast fanout survives every `Player::send*` rewrite.** Put `forwardToCastViewers` before any new `!client`
    return; keep the `castViewers.empty()` early-outs; a new `send*` that a camera would see gets a fanout.
 6. **Upstream workflows that act on a repository** are guarded to `opentibiabr/canary` (F-CI), never deleted.
+7. **`O10 fix` rows are correctness fixes to upstream code that do not depend on the bots.** Each is small and has a
+   regression test in `tests/unit`. At the next sync, if upstream ships the same fix take theirs and drop the row;
+   otherwise re-apply ours.
 
 ## Files new in the fork (no upstream counterpart, never conflict)
 
@@ -70,19 +73,19 @@ Rebuilt for the 15.25 port (#128, #157) from `implementation_plans/upstream_1525
 | `src/lua/functions/core/game/game_functions.hpp` | O3 lifecycle | +39/-0 | `loadBotPlayer` + `Game.bot*` (engine control, reload, census). Uses the legacy Player userdata helpers like upstream (#3987 left Player/Creature for a later audit). |
 | `src/map/house/house.cpp` | O3 lifecycle | +19/-0 | House claim/reclaim hooks. |
 | `src/server/network/protocol/protocolstatus.cpp` | O3 lifecycle | +17/-4 | Bot-inclusive online count (XML + binary) plus upstream's `unique` attribute. |
-| `src/game/game.cpp` | O3 lifecycle + O5t | +154/-37 | Engine load + `restartBotTickLoop` (single owner of the 100ms BotEngine::tick cycleEvent, explicit `DispatcherLane::WorldCommit`), pre-wake on teleport, `updatePlayersOnline` bot exclusion (on top of #3969's hardened sync; never upstream's DELETE-all shortcut), `checkCreatures` jitter diagnostic, `Game::shutdown` calling `g_dispatcher().shutdown()` first. |
-| `src/creatures/players/player.cpp` | O3 lifecycle + O7 cast | +464/-90 | HARD. Bot death lifecycle (early-exit before despawn), `canSee` fallback for clientless bots, PZ NPC walk-through, hibernate save-skip, no-levelup, bot backpack for cameras; `canCastBroadcast` + the `allowPlayerCast` gate in `setCastBroadcasting`/`onThink` (#163); **cast fanout**: 68+ `forwardToCastViewers` sites and the `castViewers.empty()` early-outs. On every upstream rewrite of a `send*`: put the fanout BEFORE any new `!client` return (#3911 lesson) and run the fanout audit (`.work/port1525/bin/fanout_audit.py` style: every M0 fanout site must survive). #160: `countsAsSchedulingViewer()` (read by `monster.cpp`). |
+| `src/game/game.cpp` | O3 lifecycle + O5t + O10 fix | +154/-37 | Engine load + `restartBotTickLoop` (single owner of the 100ms BotEngine::tick cycleEvent, explicit `DispatcherLane::WorldCommit`), pre-wake on teleport, `updatePlayersOnline` bot exclusion (on top of #3969's hardened sync; never upstream's DELETE-all shortcut), `checkCreatures` jitter diagnostic, `Game::shutdown` calling `g_dispatcher().shutdown()` first. O10 fix: `transformItem` resolves the `-1` count sentinel to the old subtype before the final substitution (725771e0e); `shutdown()` drains the decay registry right after `raids.clear()` (8df3a43d4) and calls `Zone::clearZones()` after the Lua garbage collection (149d73ca5). Keep both `shutdown()` calls after `g_dispatcher().shutdown()` and before `serviceManager->stop()`. |
+| `src/creatures/players/player.cpp` | O3 lifecycle + O7 cast + O10 fix | +464/-90 | HARD. Bot death lifecycle (early-exit before despawn), `canSee` fallback for clientless bots, PZ NPC walk-through, hibernate save-skip, no-levelup, bot backpack for cameras; `canCastBroadcast` + the `allowPlayerCast` gate in `setCastBroadcasting`/`onThink` (#163); **cast fanout**: 68+ `forwardToCastViewers` sites and the `castViewers.empty()` early-outs. On every upstream rewrite of a `send*`: put the fanout BEFORE any new `!client` return (#3911 lesson) and run the fanout audit (`.work/port1525/bin/fanout_audit.py` style: every M0 fanout site must survive). #160: `countsAsSchedulingViewer()` (read by `monster.cpp`). O10 fix: `getCharmTier`/`setCharmTier` reject `charmId >= charmsArray.size()` (1a796f845); the mute duration is computed in 64 bits and clamped to `INT32_MAX` ticks (c31fdd09c); `~Player` erases the player's `muteCountMap` entry (5c1650c94). |
 | `src/creatures/players/player.hpp` | O3 lifecycle + O7 cast | +83/-0 | `isBotPlayer`, cast viewer members, bot accessors. Append-only. #160: `countsAsSchedulingViewer()` (read by `monster.cpp`). `hasRealCastViewers()` (read by `Creature::getStepDuration`). |
 | `src/lua/functions/creatures/player/player_functions.cpp` | O3 lifecycle + O7 cast | +205/-0 | Bot Lua methods (`setSlotItem`, `castSpell`, `setFightMode`, `isBotPlayer`, cast methods) next to upstream's. |
 | `src/lua/functions/creatures/player/player_functions.hpp` | O3 lifecycle + O7 cast | +11/-0 | Bot Lua methods (`setSlotItem`, `castSpell`, `setFightMode`, `isBotPlayer`, cast methods) next to upstream's. |
 | `data/events/scripts/creature.lua` | O4 gameplay | +5/-1 | Skull rule: allow attacking a skulled player. |
 | `data/libs/systems/blessing.lua` | O4 gameplay | +2/-1 | `playerLoseItemsOnDeath` config switch. |
-| `src/creatures/combat/combat.cpp` | O4 gameplay | +1/-1 | No-consume for bots. |
+| `src/creatures/combat/combat.cpp` | O4 gameplay + O10 fix | +8/-1 | No-consume for bots. O10 fix: `applyImbuementElementalDamage` skips the imbuement when a secondary damage component already exists (778ae9ab5). |
 | `src/creatures/combat/spells.cpp` | O4 gameplay | +14/-6 | Bot learn-spell bypass on both `hasLearnedInstantSpell` checks of upstream's LEARN_SPELLS structure (#3971); infinite soul / rune charges. |
 | `src/creatures/players/grouping/party.cpp` | O4 gameplay | +5/-0 | Fight-tick seed for bots. |
 | `src/io/iomarket.cpp` | O4 gameplay | +29/-0 | Bot market hooks. |
 | `src/io/iomarket.hpp` | O4 gameplay | +1/-0 | Bot market hooks. |
-| `src/items/decay/decay.cpp` | O4 gameplay | +10/-0 | Dwarven-ring decay freeze for bots. |
+| `src/items/decay/decay.cpp` | O4 gameplay + O10 fix | +35/-3 | Dwarven-ring decay freeze for bots. O10 fix: every decay delay goes through `decayDelayTicks()`, which clamps an int64 millisecond delay to `[SCHEDULER_MINTICKS, INT32_MAX]` instead of narrowing it (55962c91b); `drainForShutdown()` (8df3a43d4). |
 | `src/items/tile.cpp` | O4 gameplay | +41/-9 | Bot pathing flags (FLAG_IGNOREBLOCKITEM / IGNOREFIELDDAMAGE branches); upstream's Expert PvP field step applies on the plain BLOCKPATH branch. `queryAdd`'s PZ-to-non-PZ `maxPlayersOutsidePZPerAccount` check skips bot players (they share account 65000), mirroring `spells.cpp`; humans on one account are still capped. |
 | `src/items/weapons/weapons.cpp` | O4 gameplay | +6/-1 | No weapon break for bots. |
 | `src/lua/functions/creatures/creature_functions.cpp` | O4 gameplay | +62/-3 | `addHealth` attacker argument (kill attribution) + bot helpers. |
@@ -134,4 +137,14 @@ Rebuilt for the 15.25 port (#128, #157) from `implementation_plans/upstream_1525
 | `README.md` | docs | +381/-95 | Ours (the fork's README). On conflict: `git checkout --ours`. |
 | `.gitattributes` | repo | +26/-0 | Narrow eol rules for authored CSV / cfg / botperf scripts, after upstream's rules. Keep both. |
 | `.gitignore` | repo | +81/-1 | Our ignore block (tools/, runs/, secrets). Keep both. |
+| `src/items/decay/decay.hpp` | O10 fix | +6/-0 | `Decay::drainForShutdown()` (8df3a43d4): idempotent drain of the decay registry, called by `Game::shutdown()`. Server-internal class. |
+| `src/lua/functions/core/network/network_message_functions.cpp` | O10 fix | +19/-5 | `networkMessage:skipBytes` keeps a script's cursor inside the message (2a6d92cad): a forward skip stops at the end of the unread payload and a rewind at the payload start; the position is set directly. |
+| `src/lua/functions/lua_functions_loader.hpp` | O10 fix | +24/-0 | `Lua::getNumber<T>` (c13f537e4): an integral result clamps to T's range and NaN reads as the type's zero. It sits in the template's integral branch; re-apply as one block. |
+| `src/map/spectators.cpp` | O10 fix | +37/-19 | Spectator cache (97fcbf667): a list is stored only for a scan over the entry's whole range, the lists are dropped when that range grows and every serve filters by distance. Regression tests in `tests/unit/game/spectators_cache_test.cpp`. |
+| `src/server/network/message/networkmessage.cpp` | O10 fix | +14/-1 | `NetworkMessage::skipBytes` (cbf27b9a4) clamps the new position to the physical buffer; the header rewinds used to patch a checksum or a length stay legal. |
+| `.github/workflows/ci.yml` | F-CI + tests | +179/-193 | The fork's CI: builds `canary bot_engine canary_ut canary_props canary_invariants canary_bench`, checks the `bot_engine` symbol gate, and runs the unit, property and invariant tests (the gate is `canary_invariants --gtest_filter=-*KnownBroken*`; the `KnownBroken` tests must keep failing). On conflict: take upstream's job definitions and re-apply these steps. |
+| `tests/CMakeLists.txt` | O1 build | +38/-0 | Fork-owned CTest entries (bot brain telemetry delivery, engine loader regression, checkpoint deadlock retry, database tasks backoff, the Lua reload tests) and `add_subdirectory(bench)`. Keep as one block. |
+| `tests/unit/CMakeLists.txt` | O1 build | +2/-0 | `add_subdirectory(properties)` and `add_subdirectory(invariants)`. |
+| `tests/unit/game/CMakeLists.txt` | O1 build | +3/-1 | `bot_population_test.cpp` and `spectators_cache_test.cpp` next to upstream's game tests. |
+| `tests/README.md` | docs | +107/-36 | The fork's test guide: Lua, C++, Python and Docker fixtures, including the `canary_props`, `canary_invariants` and `canary_bench` executables. Ours; on conflict re-apply ours. |
 

@@ -2,7 +2,7 @@
 
 Scope: the Lua datapacks (`data-otservbr-global/`, `data-canary/`, shared `data/`).
 Inputs: `bug-families.tsv` (249 families, 65 bucketed `lua_standalone`) plus the
-per-family notes in the archaeology slices. Everything here is offline: no
+per-family notes of the fix-commit archaeology. Everything here is offline: no
 build, no server, no database; each property runs standalone under LuaJIT,
 the interpreter the server embeds.
 
@@ -220,12 +220,10 @@ in-tree guards):
 
 ## Gate status
 
-- `spike.sh lua`: all standalone Lua tests pass under LuaJIT (the one
-  expected failure, `bot_persistence_no_xp_test.lua`, needs native bindings
-  and is tolerated by the gate script).
-- `python fixture`: 171 existing tests + 15 new parametrized cases
-  (15 files under LuaJIT) = 186 passed, none skipped, when `luajit` is on
-  `PATH`. Without it the 15 cases skip: the driver used for this spike puts
-  the unpacked vcpkg LuaJIT on `PATH` for that reason.
+- Standalone Lua tests: all pass under LuaJIT except the one expected
+  failure, `bot_persistence_no_xp_test.lua`, which needs native bindings.
+- `python -m pytest tests/fixture`: 171 existing tests + 15 new parametrized
+  cases (15 files under LuaJIT) = 186 passed, none skipped, when `luajit` is
+  on `PATH`. Without it the 15 cases skip.
 - `git status` in the mirror shows only worktree files (all mutations
   restored by `sync`).

@@ -4,9 +4,10 @@
 
 The enumeration is the first-phase recon inventory (`invariants.tsv` with 154
 rows in the phase scratch space), carried into this spike's schema
-(`invariants.tsv`, 157 rows, columns `id category statement location bucket
+(`invariants.tsv`, 158 rows, columns `id category statement location bucket
 evidence patch`; ids were normalized from the recon `I-x-y` dashes to the
-`I_x_y` underscore form used by test names and patch files). Categories:
+`I_x_y` underscore form used by test names; the last column names the commit
+that fixed a row, or says why none does). Categories:
 arithmetic, bounds, lifetime, ownership, ordering, single-writer, lua,
 python, plus a new `cache` category for the spectator-cache rows that the
 perf wave fixed mid-phase. The recon inventory itself came from an
@@ -16,17 +17,24 @@ built is documented in the recon notes, and I did not redo it.
 What this run did with the carried rows:
 
 - **19 rows are machine-checked in this run** by the 17 gtest cases in
-  `tests/unit/invariants/` (executable `canary_invariants`): 13 counterexample
-  tests (two of them also close a second inventory row each:
-  `I_lua_getnumber_upper` and `I_own_unresolved_offers`) and 4 `Holds` tests
-  (the charm-helper test covers part of `I_arith_charm_chance_direct_index`).
-- **2 rows were decided by reading the code** without a machine check
-  (`I_py_count_positive` argued from `learning.py`/`store.py`;
+  `tests/unit/invariants/` (executable `canary_invariants`): 11 `Holds_I_`
+  regression tests of defects that are now fixed (the getNumber test covers
+  two rows, `I_arith_lua_getnumber_truncate` and `I_lua_getnumber_upper`), 1
+  `Holds_I_` contract test for the market reconcile loop (two rows:
+  `I_life_reconcile_retry_until_answered` and `I_own_unresolved_offers`), 1
+  remaining counterexample (`I_life_dispatcher_threadslots`) and 4 `Holds`
+  tests (the charm-helper test covers part of
+  `I_arith_charm_chance_direct_index`).
+- **3 rows were decided by reading the code** without a machine check of
+  their own (`I_py_count_positive` argued from `learning.py`/`store.py`;
   `I_arith_charm_chance_direct_index`'s 8 raw indexing sites argued from the
-  setter shape, with the helper itself machine-checked).
-- **3 rows are new** from the perf wave's spectator-cache fix
+  setter shape, with the helper itself machine-checked;
+  `I_life_reconcile_unbounded_retry` re-decided as "not a defect", with the
+  loop's real contract machine-checked under a new row).
+- **4 rows are new**: 3 from the perf wave's spectator-cache fix
   (`I_cache_spectators_list_range` with its three regression tests, snapshot
-  release, cache equivalence).
+  release, cache equivalence), and 1 from the review of this branch
+  (`I_life_reconcile_retry_until_answered`).
 - **133 rows are carried from the recon phase unchanged** (statement,
   location, evidence); only their status was mapped to the spike buckets
   (`suspected` rows could not be carried unchanged — all 11 were re-decided:
@@ -37,49 +45,74 @@ Excluded: the OTClient repository, datapack content conventions (data shape
 is cited as evidence where it is the only thing holding an invariant), and
 anything under `deployment/wsl`.
 
-Bucket counts (157 rows): **enforced 85, argued 47, broken 16, checked 9**.
-`broken` = a checked counterexample exists (16 rows, 12 patch files, 2
-unpatched); `enforced` = a check/type/construction makes violation impossible
-here; `checked` = a passing test elsewhere asserts it; `argued` = reasoning
-only (the evidence column says what reasoning).
+Bucket counts (158 rows): **enforced 97, argued 48, broken 2, checked 11**.
+`broken` = a checked counterexample exists (2 rows, neither fixed:
+`I_life_dispatcher_threadslots` needs a maintainer redesign and
+`I_sw_sql_not_on_dispatcher` is a threading-architecture change);
+`enforced` = a check/type/construction makes violation impossible here,
+which is where the 12 rows fixed on this branch now sit; `checked` = a
+passing test elsewhere asserts it; `argued` = reasoning only (the evidence
+column says what reasoning).
 
-## Counterexamples (13 tested, 16 broken rows)
+## Counterexamples (13 tested) and how each was resolved
 
-| id | invariant (short) | smallest failing input | user-visible consequence | patch |
+| id | invariant (short) | smallest failing input | user-visible consequence | resolution |
 |---|---|---|---|---|
-| I_arith_transform_sentinel_65535 | substituting a transform preserves subtype/count with default newCount=-1 | stackable 65100 (count 100) → transform to other-market-category 65101: count becomes 255; charged (20 charges) → 65535 | stackable count silently drops to 255; charged items gain bogus 65535 charges on decay/alias transforms across categories | yes |
-| I_arith_getcharmtier_offbyone | charm tier ids index inside charmsArray | charmId 27 == charmsArray.size() (enum_count+1): setCharmTier(27,7) writes past the array, read-back gives 7 | out-of-bounds write/read next to a live Player object on malformed charm data | yes |
-| I_life_mutecount_map_unbounded | mute-escalation entries are eventually erased | 1 player muted once, then destroyed (logout): entry stays | every muted player leaks an entry and an escalation counter for process lifetime | yes |
-| I_arith_mute_time_overflow | mute condition duration stays non-negative | muteCount 700 → ticks = -1851962296 | repeat offender gets a negative-duration mute condition (instantly expired), not a long mute | yes |
-| I_arith_imbuement_secondary_pairing | imbuement split never clobbers a computed secondary | primary PHYSICAL 100 + secondary EARTH 40 + energy imbuement 25% → secondary ENERGY 25 | pre-computed elemental damage component silently vanishes in combat | yes |
-| I_arith_decay_narrow_int32 | decay event delay is clamped, not narrowed | DURATION 2592000000 ms (30 days) → event scheduled at 50 ms | self re-arming 20 Hz wake loop for weeks (CPU churn, log spam) | yes |
-| I_life_reconcile_unbounded_retry | market reconciliation terminates | reconcileMarketOffer(id, always-false resolve): 1 Hz task forever | dispatcher churn and a leaked unresolvedMarketOffers_ entry forever | yes |
-| I_own_unresolved_offers | unresolved offers end resolved or erased | same input as above (entry only erased on success) | same leak, one row because the ownership gate is the same defect | yes (same patch) |
+| I_arith_transform_sentinel_65535 | substituting a transform preserves subtype/count with default newCount=-1 | stackable 65100 (count 100) → transform to other-market-category 65101: count becomes 255; charged (20 charges) → 65535 | stackable count silently drops to 255; charged items gain bogus 65535 charges on decay/alias transforms across categories | fixed, 725771e0e |
+| I_arith_getcharmtier_offbyone | charm tier ids index inside charmsArray | charmId 27 == charmsArray.size() (enum_count+1): setCharmTier(27,7) writes past the array, read-back gives 7 | out-of-bounds write/read next to a live Player object on malformed charm data | fixed, 1a796f845 |
+| I_life_mutecount_map_unbounded | mute-escalation entries are eventually erased | 1 player muted once, then destroyed (logout): entry stays | every muted player leaks an entry and an escalation counter for process lifetime | fixed, 5c1650c94 (behaviour change: the escalation restarts after a relog) |
+| I_arith_mute_time_overflow | mute condition duration stays non-negative | muteCount 700 → ticks = -1851962296 | repeat offender gets a negative-duration mute condition (instantly expired), not a long mute | fixed, c31fdd09c |
+| I_arith_imbuement_secondary_pairing | imbuement split never clobbers a computed secondary | primary PHYSICAL 100 + secondary EARTH 40 + energy imbuement 25% → secondary ENERGY 25 | pre-computed elemental damage component silently vanishes in combat | fixed, 778ae9ab5 (the weapon's own element stands; the imbuement is skipped) |
+| I_arith_decay_narrow_int32 | decay event delay is clamped, not narrowed | DURATION 2592000000 ms (30 days) → event scheduled at 50 ms | self re-arming 20 Hz wake loop for weeks (CPU churn, log spam) | fixed, 55962c91b |
+| I_life_reconcile_unbounded_retry | market reconciliation terminates (bounded retries) | reconcileMarketOffer(id, always-false resolve): 1 Hz task forever | dispatcher churn and a leaked unresolvedMarketOffers_ entry forever | **rejected as a defect**: see below |
+| I_own_unresolved_offers | unresolved offers end resolved or erased | same input as above (entry only erased on success) | same leak, one row because the ownership gate is the same defect | re-decided with the row above; contract test 8c6c10d4e |
 | I_life_dispatcher_threadslots | threads[getThreadId()] stays in bounds | capacity+2 fresh threads: ids reach pool_count+5 >= threads.size() | SIGSEGV minutes into boot when a new thread family first enqueues (documented 2026-06-11 incident) | **no** — clamping the index would make two threads silently share a slot; growing the registry needs synchronization on the dispatcher-loop sweep that iterates the slots (dispatcher.cpp:1143,1171) and would dangle the refs getThreadTask() returns; needs a maintainer redesign |
-| I_life_zones_static_registry | zone registry drained at shutdown | 1 zone with 1 position; g_game().shutdown() → zonesByPosition non-empty | zone objects freed during static destruction, after logger/dispatcher teardown | yes |
-| I_life_decay_static_retention | decay registry drained at shutdown | 1 enrolled item; shutdown → decayMap non-empty | shared_ptr<Item> owners released during static destruction; a dtor touching services is UB | yes |
-| I_arith_lua_getnumber_truncate | getNumber clamps to T's range | Lua::getNumber<uint16_t>(70000) → 4464 | bindings silently accept garbage (amount 70000 becomes 4464) | yes |
-| I_lua_getnumber_upper | upper side of the same helper | same test as above | same | yes (same patch) |
-| I_bounds_nm_skipbytes | skipBytes keeps the position in the buffer | skipBytes(32767) twice from offset 8 → 65542 in a 65500 buffer; skipBytes(-5) → 1 | protocol reads misparse or walk before the payload; desyncs a session | yes |
-| I_lua_skipbytes_binding | Lua skipBytes stays inside the message | networkMessage:skipBytes(20000) on a 3-byte payload → position 20008 ahead | scripts silently misparse packets (reads stay bounds-checked: misalignment, not memory unsafety) | yes |
+| I_life_zones_static_registry | zone registry drained at shutdown | 1 zone with 1 position; g_game().shutdown() → zonesByPosition non-empty | zone objects freed during static destruction, after logger/dispatcher teardown | fixed, 149d73ca5 (script-created zones; map zones stay owned by the map) |
+| I_life_decay_static_retention | decay registry drained at shutdown | 1 enrolled item; shutdown → decayMap non-empty | shared_ptr<Item> owners released during static destruction; a dtor touching services is UB | fixed, 8df3a43d4 |
+| I_arith_lua_getnumber_truncate | getNumber clamps to T's range | Lua::getNumber<uint16_t>(70000) → 4464 | bindings silently accept garbage (amount 70000 becomes 4464) | fixed, c13f537e4 |
+| I_lua_getnumber_upper | upper side of the same helper | same test as above | same | fixed by the same commit |
+| I_bounds_nm_skipbytes | skipBytes keeps the position in the buffer | skipBytes(32767) twice from offset 8 → 65542 in a 65500 buffer; skipBytes(-5) → 1 | protocol reads misparse or walk before the payload; desyncs a session | fixed, cbf27b9a4 |
+| I_lua_skipbytes_binding | Lua skipBytes stays inside the message | networkMessage:skipBytes(20000) on a 3-byte payload → position 20008 ahead | scripts silently misparse packets (reads stay bounds-checked: misalignment, not memory unsafety) | fixed, 2a6d92cad |
 | I_sw_sql_not_on_dispatcher | SQL never runs on dispatcher lanes | carried broken from the recon phase, not re-verified here | bank/house-auction reconcile can stall all lanes on SQL latency | **no** — moving SQL off the dispatcher is a threading-architecture change, not a minimal patch |
 
-Patch status: 12 patch files at `docs/spikes/delusional-prompts/patches/`,
-each independently applicable to the unpatched worktree (`git apply --check`
-re-verified for all 12 after the final regeneration: all pass). Each was
-verified in the private mirror: source fix + test rename applied, rebuilt, and
-the renamed `Holds_` test observed passing with no other test changing status
-(5 pass / 12 fail per single-patch run). With all 12 applied together in the
-mirror, rebuilt and run once: `canary_ut` **412/412 passing** and
-`canary_invariants` **16/17 passing**, the single failure being the
-deliberately unpatched `KnownBroken_I_life_dispatcher_threadslots`. Patch
-sizes: transform 39, getcharmtier 44, mutecount 34, mute_time 39, imbuement
-35, decay_narrow 72, reconcile 98, zones 33, decay_retention 76, getnumber
-53, skipbytes-core 88, skipbytes-binding 59 lines. None of the patches
-changes a published interface: all fixes are inside method bodies except the
-reconcile retry counter (a defaulted parameter on a private Game method) and
-the new `Decay::drainForShutdown()` method (server-internal class); no
-datapack, config key, protocol field or schema changes.
+## Resolution on this branch
+
+Eleven of the twelve fixes are one commit each, and the test of each was red
+before its fix. None changes a published interface except the new
+`Decay::drainForShutdown()` method (server-internal class); there are no
+datapack, config key, protocol field or schema changes. Four differ from the
+patches the spike wrote:
+
+- **The retry cap for the market reconcile loop was rejected.** A resolve
+  reports false only while the database cannot answer. The players of an
+  uncertain fill are flagged pending, that flag is cleared only by a
+  successful resolve, and while it is set the save manager refuses to save
+  them. A loop that gives up after five attempts would leave those players
+  unsavable until a restart, which is the expected outcome of a database
+  outage longer than five seconds. The loop stays as it was; commit
+  8c6c10d4e pins the contract instead (the offer stays unresolved while the
+  database cannot answer, the first answer releases it).
+- **The mute duration is computed in 64 bits end to end**, where the patch
+  only clamped the milliseconds; the seconds themselves wrapped in uint32 at
+  muteCount 29308. The message reports the duration that is applied.
+- **The Lua `skipBytes` binding sets the position directly** and limits a
+  forward skip to the unread bytes. The patch routed its result back through
+  `skipBytes(int16_t)`, which narrows a large rewind again.
+- **`Lua::getNumber` also reads NaN as the type's zero.** Converting NaN to
+  an integer is undefined, the same defect family as the truncation.
+
+The tests were also corrected where they relied on the order of the run:
+three of them build a `Player`, and building one reads `Item::items` for an
+id the bare test process does not hold, which is defined only because an
+earlier fixture had grown the list. Each fix commit was then applied on top
+of the previous one in the mirror, rebuilt, and its test run on its own:
+all twelve pass. With all of them applied, `canary_invariants` passes 16 of
+its 17 tests (the one left is
+`KnownBroken_I_life_dispatcher_threadslots`) and `canary_ut` passes 410.
+
+The patch files the spike left under `patches/` are removed with the fixes
+they carried; the one that remains is the performance experiment that was
+not taken (see `perf.md`).
 
 ## Red-demos for the Holds tests
 
@@ -91,8 +124,8 @@ mirror was restored by `sync` after each.
 |---|---|---|
 | Holds_I_lua_money_gate_production | `data/libs/functions/functions.lua:307`: `money < 4294967296` → `money < 42949672960` | "production gate must reject money >= 2^32 (isValidMoney(4294967296) returned truthy)" |
 | Holds_I_arith_charm_chance_helper_bounds | `src/io/iobestiary.hpp:39`: `if (tier < chance.size()) {` → `if (true) {` | "getChance must return 0.0 beyond the vector..." + "absurd tiers must also be rejected" (both EXPECT_DOUBLE_EQ fail) |
-| Holds_I_lua_getnumber_negative_unsigned_zero | `lua_functions_loader.hpp:224`: `if (number < 0)` → `if (false)` | "negative input to an unsigned binding must yield 0, got 65531" and "got 4294967291" |
-| Holds_I_lua_getnumber_default_missing | `lua_functions_loader.hpp:242`: `return defaultValue;` → `return getNumber<T>(L, arg);` | "missing optional argument must return the default, got 0" |
+| Holds_I_lua_getnumber_negative_unsigned_zero | `lua_functions_loader.hpp:235`: `if (number < 0)` → `if (false)` | "negative input to an unsigned binding must yield 0, got 65531" and "got 4294967291" |
+| Holds_I_lua_getnumber_default_missing | `lua_functions_loader.hpp:266`: `return defaultValue;` → `return getNumber<T>(L, arg);` | "missing optional argument must return the default, got 0" |
 
 The harness of `Holds_I_lua_money_gate_production` was unfinished when this
 run started (it always reported 0). Root cause: the production gate returns a
@@ -103,17 +136,23 @@ boolean collapsed to 0.0. The helper now reads the result by Lua type
 `luaL_newstate` + `luaL_openlibs` state with stub server globals, and the
 test now passes against the real `functions.lua`.
 
-The 12 renamed `Holds_` tests (formerly `KnownBroken_`) have an inherent red
-demo: each one failed against the unpatched worktree (that is exactly the
-`KnownBroken` state the coordinator's CI expects to fail), and passes only
-with its patch applied. No additional mutation of fixed code was performed
-for them.
+The 11 renamed `Holds_I_` tests (formerly `KnownBroken_`) have an inherent red
+demo: each one failed against the unfixed worktree, which is exactly the
+`KnownBroken` state, and passes only with its fix applied. No additional
+mutation of fixed code was performed for them. The contract test
+`Holds_I_life_reconcile_retry_until_answered` guards a loop that this branch
+did not change, so it has no red demo of its own.
 
 ## What is NOT covered
 
 - The 8 raw `chance[tier]` indexing sites in game.cpp/monster.cpp are argued,
   not machine-checked: exercising them needs a booted combat fixture. Only
   the bounds-checked `Charm::getChance` helper has a test.
+- A sibling of the transform sentinel is left as it is: the deplete branch of
+  `Game::transformItem` still hands `Item::transform` its default count when
+  a charged item turns into its decay target. No item of the shipped catalog
+  (`data/items/items.xml`: 126 items with charges, 48 with a decay target,
+  none with both) reaches it.
 - `I_life_dispatcher_threadslots` is only observed indirectly (the id
   counter), by design: the test never performs the out-of-bounds
   `threads[id]` access itself.

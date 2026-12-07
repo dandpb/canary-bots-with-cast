@@ -11,6 +11,7 @@ Provides Lua bindings for low-level network packet construction/parsing (`Networ
 ## Invariants
 - `NetworkMessageFunctions::luaNetworkMessageAddItem` requires valid `Item` and `Player` userdata and a non-null `player->client` (`ProtocolGame`) to serialize the item (`[network_message_functions.cpp:NetworkMessageFunctions::luaNetworkMessageAddItem]`).
 - `NetworkMessageFunctions::luaNetworkMessageSendToPlayer` requires a valid `NetworkMessage` userdata and a valid online `Player` (`[network_message_functions.cpp:NetworkMessageFunctions::luaNetworkMessageSendToPlayer]`).
+- `networkMessage:skipBytes(count)` keeps a script's cursor inside the message it holds: a forward skip stops at the end of the unread payload (`getUnreadBytes()`) and a rewind at the payload start. The position is set directly instead of being handed back to `NetworkMessage::skipBytes(int16_t)`. On a message being written there is nothing unread, so a forward skip does nothing (`[network_message_functions.cpp:NetworkMessageFunctions::luaNetworkMessageSkipBytes]`).
 
 ## Side Effects
 - Mutates internal buffer state of `NetworkMessage` instances when reading, writing, resetting, or skipping bytes (`[network_message_functions.cpp:NetworkMessageFunctions::luaNetworkMessageAddByte]`, `[network_message_functions.cpp:NetworkMessageFunctions::luaNetworkMessageReset]`).

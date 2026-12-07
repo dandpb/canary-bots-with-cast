@@ -2,10 +2,17 @@
 
 Spike deliverable for the first ask. Everything below was measured on the
 spike machine (WSL, 16 hardware threads) with a 350-bot server built from
-this branch; the numbers are thread-CPU times from `/proc`, `perf` samples
-of the dispatcher thread, and the two benchmarks in `tests/bench`. Working
-notes from the recon: `baseline-profiles.md` (code paths, call frequency)
-and `gates-baseline.md` (what CI runs) in this folder.
+the spike branch; the numbers are thread-CPU times from `/proc`, `perf`
+samples of the dispatcher thread, and the benchmarks in `tests/bench`. The
+recon notes it was built on (`baseline-profiles.md`, `gates-baseline.md`)
+stayed with the spike branch `spike/delusional-prompts`.
+
+**What this branch carries.** Wave 2a, the spectator cache correctness fix,
+is here with its regression tests and both benchmarks. Wave 1, the
+navigation snapshot optimisation, is only on the spike branch: it was
+measured on the spike tree and was not re-validated for this one, so the
+navigation benchmark here measures the unoptimised capture. Wave 2b was not
+taken on either branch.
 
 ## Ledger
 
@@ -42,7 +49,7 @@ and `gates-baseline.md` (what CI runs) in this folder.
   (below); the light-regime targets were never revisited after the heavy
   regime became the reference.
 
-## Wave 1 — navigation snapshot refresh (`df016e289`)
+## Wave 1 — navigation snapshot refresh (`df016e289`, spike branch only)
 
 - **Algorithmic**: any occupancy change in a sector made the next reader
   rescan all 32×32 cells of that sector. The sector now records changed
@@ -66,7 +73,7 @@ One cache entry per query center, each holding up to eight lists (four
 creature types × floor / multifloor). Before: any creature entering or
 leaving a tile wiped the whole cache.
 
-### 2a. Three ways to be served the wrong creatures (`1919729c1`)
+### 2a. Three ways to be served the wrong creatures (`97fcbf667` on this branch)
 
 Found while reading the cache before changing it; all three predate the
 spike and each was red before its fix:

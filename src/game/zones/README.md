@@ -10,7 +10,7 @@ Manages named and ID-indexed spatial zones (`Zone` and `Area`) across the game m
 
 ## Invariants
 - `Zone::addZone` reserves the name `"default"` (returning `nullptr`) and rejects duplicate zone names; if a non-zero `zoneID` already exists in `zonesByID` (e.g., pre-created during map tile loading via `getZone(uint32_t)`), `addZone` links the name to the existing `Zone` instance (`[zone.cpp:Zone::addZone]`, `[zone.cpp:Zone::getZone]`).
-- Zones with `id != 0` (`isStatic() == true`, loaded from map/OTBM) are preserved across `Zone::clearZones()`, whereas dynamically created Lua zones (`id == 0`) are cleared and refreshed (`[zone.hpp:Zone::isStatic]`, `[zone.cpp:Zone::clearZones]`).
+- Zones with `id != 0` (`isStatic() == true`, loaded from map/OTBM) are preserved across `Zone::clearZones()`, whereas dynamically created Lua zones (`id == 0`) are cleared and refreshed (`[zone.hpp:Zone::isStatic]`, `[zone.cpp:Zone::clearZones]`). `Game::shutdown` calls it too, so zones created by scripts are released during a controlled shutdown instead of by static destruction (`[game.cpp:Game::shutdown]`).
 - `Zone::getRemoveDestination` falls back to the player's town temple position when `removeDestination` is default-constructed `(0, 0, 0)` (`[zone.cpp:Zone::getRemoveDestination]`).
 
 ## Side Effects

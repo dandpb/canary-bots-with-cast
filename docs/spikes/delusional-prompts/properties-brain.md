@@ -43,8 +43,8 @@ seed, its `random.Random` and `fail()`/`check()` which embed `[seed=N]` in
 every assertion message, plus boundary-biased draws (zero, one, max, one past
 max, negative, empty, duplicates, shuffled order). Shrinking is not needed —
 a failing message replays exactly via its seed. Each red-demo applied one
-mutation to `$SPIKE_BUILD_ROOT/tree/deployment/brain/src/...` (never the
-worktree), re-ran the target file, and restored with `sync`.
+mutation to a private copy of `deployment/brain/src` (never the
+worktree), re-ran the target file, and restored the file.
 
 ## Families covered
 

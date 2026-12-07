@@ -24,6 +24,7 @@ Package implementation for `src/lua/functions`, providing component logic and da
 - Validation assertion: `assert(interface)` (`[lua_functions_loader.cpp]`)
 - Validation assertion: `assert(scriptEnvIndex >= 0 && scriptEnvIndex < 16)` (`[lua_functions_loader.hpp]`)
 - Validation assertion: `assert(scriptEnvIndex >= 0)` (`[lua_functions_loader.hpp]`)
+- `Lua::getNumber<T>` never hands a binding a value outside the range of `T`: a negative number on an unsigned `T` reads as 0, an integral `T` clamps to its largest (and, when signed, its lowest) value instead of truncating, and NaN reads as the type's zero (`[lua_functions_loader.hpp:Lua::getNumber]`).
 
 ## Side Effects
 - Emits system diagnostic logs (`[lua_functions_loader.cpp]`)

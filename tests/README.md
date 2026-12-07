@@ -23,9 +23,10 @@ loaded/planned/failed count, stratified selection and end-of-load scheduling.
   Each states an invariant that must hold for every input and drives it with a
   seeded generator that reaches the boundaries.
 - `unit/invariants/` holds the machine-checked invariant catalog (executable
-  `canary_invariants`). Its tests named `...KnownBroken...` are confirmed
-  counterexamples: they assert what should hold and fail until the defect is
-  fixed.
+  `canary_invariants`). Its tests named `...Holds_I...` are invariants that
+  were broken and are fixed: each one was red before its fix and is part of
+  the gate. Its tests named `...KnownBroken...` are confirmed counterexamples:
+  they assert what should hold and fail until the defect is fixed.
 - `bench/` holds rerunnable benchmarks for hot paths (executable `canary_bench`).
   They print their numbers and never assert on time.
 - [C++ integration tests](integration/README.md) cover the database and game

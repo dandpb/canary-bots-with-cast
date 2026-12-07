@@ -31,9 +31,9 @@ boundaries, and logs the seed via `SCOPED_TRACE` so a failure replays exactly.
 
 ## Covered families (13) and their red-demos
 
-Every property below was shown red by mutating the guarded code **in the
-private mirror only** (`$SPIKE_BUILD_ROOT/tree/...`, `build --no-sync`, run
-with a `--gtest_filter`, then `sync` to restore). The worktree never carried a
+Every property below was shown red by mutating the guarded code **in a
+private copy of the tree only** (build there, run with a `--gtest_filter`,
+then restore the file). The worktree never carried a
 mutation.
 
 | # | Family | Property (assertion that fired) | Mutation |
