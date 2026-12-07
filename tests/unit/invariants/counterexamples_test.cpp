@@ -447,12 +447,12 @@ protected:
 };
 
 // Invariant: the decay re-check is scheduled with a delay equal to the time
-// remaining until the next decay. decay.cpp computes
+// remaining until the next decay. decay.cpp used to compute
 // max<int32_t>(SCHEDULER_MINTICKS, static_cast<int32_t>(remaining)) on an
-// int64 remaining: at 2.6e9 ms (30 days) the cast turns negative and the
-// event is scheduled at the 50 ms mintick instead, which re-arms itself in
-// checkDecay and produces a wake loop for weeks.
-TEST_F(DecayDelayTest, KnownBroken_I_arith_decay_narrow_int32) {
+// int64 remaining: at 2.6e9 ms (30 days) the cast turned negative and the
+// event was scheduled at the 50 ms mintick, re-arming itself in checkDecay;
+// delays are now clamped instead of narrowed.
+TEST_F(DecayDelayTest, Holds_I_arith_decay_narrow_int32) {
 	auto item = Item::CreateItem(INV_DECAY_ITEM_ID);
 	ASSERT_NE(item, nullptr);
 	container->addThing(item); // parented, so canDecay() sees a live item

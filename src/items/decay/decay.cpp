@@ -14,6 +14,20 @@
 #include "game/scheduling/dispatcher.hpp"
 #include "lib/di/container.hpp"
 
+#include <limits>
+
+namespace {
+	// Decay delays and re-arm delays are int32 scheduler ticks, but durations
+	// and remaining times are int64 milliseconds: anything past ~24.8 days
+	// wrapped negative in a static_cast and the event re-armed at the 50 ms
+	// mintick instead, producing a self-perpetuating wake loop
+	// (I_arith_decay_narrow_int32). Clamp instead of narrowing.
+	int32_t decayDelayTicks(int64_t milliseconds) {
+		auto clamped = std::min<int64_t>(milliseconds, std::numeric_limits<int32_t>::max());
+		return static_cast<int32_t>(std::max<int64_t>(clamped, SCHEDULER_MINTICKS));
+	}
+} // namespace
+
 Decay &Decay::getInstance() {
 	return inject<Decay>();
 }
@@ -59,13 +73,13 @@ void Decay::startDecay(const std::shared_ptr<Item> &item) {
 		const int64_t timestamp = OTSYS_TIME() + duration;
 		if (decayMap.empty()) {
 			eventId = g_dispatcher().scheduleEvent(
-				std::max<int32_t>(SCHEDULER_MINTICKS, duration), [this] { checkDecay(); }, "Decay::checkDecay", DispatcherLane::Maintenance
+				decayDelayTicks(duration), [this] { checkDecay(); }, "Decay::checkDecay", DispatcherLane::Maintenance
 			);
 		} else {
 			if (timestamp < decayMap.begin()->first) {
 				g_dispatcher().stopEvent(eventId);
 				eventId = g_dispatcher().scheduleEvent(
-					std::max<int32_t>(SCHEDULER_MINTICKS, duration), [this] { checkDecay(); }, "Decay::checkDecay", DispatcherLane::Maintenance
+					decayDelayTicks(duration), [this] { checkDecay(); }, "Decay::checkDecay", DispatcherLane::Maintenance
 				);
 			}
 		}
@@ -159,7 +173,7 @@ void Decay::checkDecay() {
 
 	if (it != end) {
 		eventId = g_dispatcher().scheduleEvent(
-			std::max<int32_t>(SCHEDULER_MINTICKS, static_cast<int32_t>(it->first - timestamp)), [this] { checkDecay(); }, "Decay::checkDecay", DispatcherLane::Maintenance
+			decayDelayTicks(it->first - timestamp), [this] { checkDecay(); }, "Decay::checkDecay", DispatcherLane::Maintenance
 		);
 	}
 }
