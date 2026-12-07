@@ -219,12 +219,17 @@ TEST(InvariantSkipBytesTest, Holds_I_bounds_nm_skipbytes) {
 // C13b: the same position invariant at the Lua binding layer
 // ---------------------------------------------------------------------------
 
-// The Lua binding forwards any int16 straight into skipBytes; same defect
-// reachable from scripts (misalignment only, reads stay bounds-checked).
-TEST(InvariantSkipBytesTest, KnownBroken_I_lua_skipbytes_binding) {
+// The Lua binding used to forward any int16 straight into skipBytes; it now
+// keeps a script's read cursor inside the message it holds: a forward skip
+// stops at the end of the payload and a rewind at its start (misalignment
+// only, reads stay bounds-checked).
+TEST(InvariantSkipBytesTest, Holds_I_lua_skipbytes_binding) {
 	SimpleLuaState state;
 	NetworkMessageFunctions::init(state.state());
 
+	// The message is pushed the way the server pushes it: a real shared_ptr
+	// in the userdata with the typed metatable, which is what the binding
+	// reads back.
 	auto message = std::make_shared<NetworkMessage>();
 	message->addByte(0xD0);
 	message->add<uint16_t>(0x1234);
@@ -237,26 +242,32 @@ TEST(InvariantSkipBytesTest, KnownBroken_I_lua_skipbytes_binding) {
 		lua_remove(state.state(), -2); // stack: [skipBytes]
 	};
 
-	// From Lua a huge declared count moves the position outside the buffer.
+	// From Lua a huge declared count moved the position outside the buffer.
 	pushCall("skipBytes");
-	Lua::pushUserdata<NetworkMessage>(state.state(), message);
-	Lua::setMetatable(state.state(), -1, "NetworkMessage");
+	Lua::pushSharedUserdata<NetworkMessage>(state.state(), message);
 	lua_pushnumber(state.state(), 20000);
 	ASSERT_EQ(lua_pcall(state.state(), 2, 1, 0), LUA_OK)
 		<< "skipBytes binding failed: " << lua_tostring(state.state(), -1);
-	EXPECT_LE(message->getBufferPosition() - initial, message->getLength())
-		<< "networkMessage:skipBytes(20000) left the position " << (message->getBufferPosition() - initial)
-		<< " bytes into a " << message->getLength() << "-byte buffer";
+	EXPECT_EQ(message->getBufferPosition(), initial + message->getLength())
+		<< "networkMessage:skipBytes(20000) must stop at the end of the " << message->getLength()
+		<< "-byte payload, but left the position " << (message->getBufferPosition() - initial) << " bytes into it";
 
 	// A negative count walks the position before the payload start (and a
-	// second skip can wrap it back around) — it must stay inside regardless.
+	// second skip can wrap it back around); it must stay inside regardless.
 	pushCall("skipBytes");
-	Lua::pushUserdata<NetworkMessage>(state.state(), message);
-	Lua::setMetatable(state.state(), -1, "NetworkMessage");
+	Lua::pushSharedUserdata<NetworkMessage>(state.state(), message);
 	lua_pushnumber(state.state(), -30000);
 	ASSERT_EQ(lua_pcall(state.state(), 2, 1, 0), LUA_OK)
 		<< "skipBytes binding failed: " << lua_tostring(state.state(), -1);
-	EXPECT_LE(message->getBufferPosition() - initial, message->getLength())
-		<< "networkMessage:skipBytes(-30000) left the position " << (message->getBufferPosition() - initial)
-		<< " bytes relative to the payload start of a " << message->getLength() << "-byte buffer";
+	EXPECT_EQ(message->getBufferPosition(), initial)
+		<< "networkMessage:skipBytes(-30000) must stop at the payload start, but left the position "
+		<< static_cast<int32_t>(message->getBufferPosition()) - initial << " bytes relative to it";
+
+	// A skip inside the payload is still a skip.
+	pushCall("skipBytes");
+	Lua::pushSharedUserdata<NetworkMessage>(state.state(), message);
+	lua_pushnumber(state.state(), 2);
+	ASSERT_EQ(lua_pcall(state.state(), 2, 1, 0), LUA_OK)
+		<< "skipBytes binding failed: " << lua_tostring(state.state(), -1);
+	EXPECT_EQ(message->getBufferPosition(), initial + 2) << "an in-range skip must move the cursor as asked";
 }

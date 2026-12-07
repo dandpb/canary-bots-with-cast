@@ -10,6 +10,7 @@
 #include "lua/functions/core/network/network_message_functions.hpp"
 
 #ifndef USE_PRECOMPILED_HEADERS
+	#include <algorithm>
 	#include <memory>
 #endif
 
@@ -324,14 +325,27 @@ int NetworkMessageFunctions::luaNetworkMessageReset(lua_State* L) {
 
 int NetworkMessageFunctions::luaNetworkMessageSkipBytes(lua_State* L) {
 	// networkMessage:skipBytes(number)
-	const int16_t number = Lua::getNumber<int16_t>(L, 2);
 	const auto &message = Lua::getUserdataShared<NetworkMessage>(L, 1, "NetworkMessage");
-	if (message) {
-		message->skipBytes(number);
-		Lua::pushBoolean(L, true);
-	} else {
+	if (!message) {
 		lua_pushnil(L);
+		return 1;
 	}
+	// The binding used to forward any int16 straight into skipBytes, so a
+	// script-provided count moved the read position outside the buffer (or
+	// wrapped it before the payload start). A script's read cursor must stay
+	// inside the message it holds: a forward skip stops at the end of the
+	// unread payload and a rewind stops at the payload start
+	// (I_lua_skipbytes_binding). Rewinds below the payload start are a
+	// C++-side header concern, unreachable from scripts. The position is set
+	// directly: routing the result back through skipBytes would narrow a
+	// large rewind to int16 again.
+	const int32_t requested = Lua::getNumber<int16_t>(L, 2);
+	const int32_t position = static_cast<int32_t>(message->getBufferPosition());
+	const int32_t payloadStart = static_cast<int32_t>(NetworkMessage::INITIAL_BUFFER_POSITION);
+	const int32_t payloadEnd = std::max(payloadStart, position + static_cast<int32_t>(message->getUnreadBytes()));
+	const int32_t target = std::clamp(position + requested, payloadStart, payloadEnd);
+	message->setBufferPosition(static_cast<NetworkMessage::MsgSize_t>(target));
+	Lua::pushBoolean(L, true);
 	return 1;
 }
 
