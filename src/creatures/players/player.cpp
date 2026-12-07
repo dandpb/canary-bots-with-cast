@@ -1899,13 +1899,19 @@ void Player::setMaxMinorCharmEchoes(uint32_t points) {
 }
 
 uint8_t Player::getCharmTier(charmRune_t charmId) const {
-	if (charmId == CHARM_NONE || charmId > charmsArray.size()) {
+	// charmId == charmsArray.size() is one past the last valid index: only
+	// ids strictly below the array size may touch it
+	// (I_arith_getcharmtier_offbyone).
+	if (charmId == CHARM_NONE || charmId >= charmsArray.size()) {
 		return 0;
 	}
 	return charmsArray[charmId].tier;
 }
 
 void Player::setCharmTier(charmRune_t charmId, uint8_t newTier) {
+	if (charmId == CHARM_NONE || charmId >= charmsArray.size()) {
+		return;
+	}
 	charmsArray[charmId].tier = newTier;
 }
 

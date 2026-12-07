@@ -69,6 +69,33 @@ namespace {
 		items[id] = ItemType {};
 		items[id].id = id;
 	}
+
+	// Constructing a Player builds its Inbox item, and Item::items[id] falls
+	// back to items.front() for an id the list does not hold. The list starts
+	// empty, so that fallback is undefined unless some earlier test happened
+	// to grow it. Grow it to cover what the constructor reads and put it back
+	// afterwards, so a test that builds a Player can also run on its own.
+	class ItemListScope {
+	public:
+		ItemListScope() {
+			auto &items = Item::items.getItems();
+			originalSize = items.size();
+			if (items.size() <= ITEM_INBOX) {
+				items.resize(static_cast<size_t>(ITEM_INBOX) + 1);
+			}
+		}
+		~ItemListScope() {
+			auto &items = Item::items.getItems();
+			if (items.size() > originalSize) {
+				items.resize(originalSize);
+			}
+		}
+		ItemListScope(const ItemListScope &) = delete;
+		ItemListScope &operator=(const ItemListScope &) = delete;
+
+	private:
+		size_t originalSize = 0;
+	};
 } // namespace
 
 // ---------------------------------------------------------------------------
@@ -157,10 +184,11 @@ TEST_F(TransformSentinelTest, Holds_I_arith_transform_sentinel_65535) {
 // ---------------------------------------------------------------------------
 
 // Invariant: getCharmTier (and setCharmTier) reject any id that does not
-// index charmsArray, in particular charmId == charmsArray.size(). Today the
-// guard is `charmId > charmsArray.size()`, so id == size reads/writes one
-// element past the std::array.
-TEST(InvariantCharmTierTest, KnownBroken_I_arith_getcharmtier_offbyone) {
+// index charmsArray, in particular charmId == charmsArray.size(). The guards
+// used `>`, so id == size read/wrote one element past the std::array; both
+// accessors now reject it.
+TEST(InvariantCharmTierTest, Holds_I_arith_getcharmtier_offbyone) {
+	const ItemListScope itemListScope;
 	auto player = std::make_shared<Player>(std::shared_ptr<ProtocolGame> {});
 	constexpr auto sentinelId = static_cast<charmRune_t>(magic_enum::enum_count<charmRune_t>() + 1);
 
@@ -186,10 +214,16 @@ protected:
 		g_configManager().m_configInteger[ConfigKey_t::MAX_MESSAGEBUFFER] = 4;
 	}
 
+	void SetUp() override {
+		// Every test here builds a Player (see ItemListScope).
+		itemListScope.emplace();
+	}
+
 	void TearDown() override {
 		for (const uint32_t guid : muteGuids) {
 			Player::muteCountMap.erase(guid);
 		}
+		itemListScope.reset();
 	}
 
 	// Drives one real mute: from MessageBufferCount == max+2, a single
@@ -219,6 +253,7 @@ protected:
 
 	static constexpr uint32_t MAX_MESSAGE_BUFFER_WARMUP = 8;
 	std::unordered_set<uint32_t> muteGuids;
+	std::optional<ItemListScope> itemListScope;
 };
 
 // Invariant: entries of the static mute-escalation map are eventually removed
