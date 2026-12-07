@@ -1,9 +1,11 @@
 /**
- * Invariant counterexamples (spike: "find all implicit invariants, prove them or
- * find counterexamples"). Each KnownBroken test asserts what SHOULD hold and
- * fails on today's code because the invariant does not hold; each Invariant
- * test holds today and was shown red by mutating the guard it guards in a
- * private mirror (see docs/spikes/delusional-prompts/invariants.md).
+ * Invariant tests from the spike "find all implicit invariants, prove them or
+ * find counterexamples" (see docs/spikes/delusional-prompts/invariants.md).
+ * A KnownBroken test asserts what SHOULD hold and fails because the invariant
+ * does not hold yet; it stays out of the CI gate. A Holds_I_ test is an
+ * invariant that was broken and is fixed: its test was red before the fix and
+ * is part of the gate. Every other Invariant test holds and was shown red by
+ * mutating the guard it guards in a private mirror.
  *
  * Tests are ordered: everything that schedules dispatcher work must run before
  * the shutdown tests at the bottom, because Game::shutdown() permanently flips
@@ -478,43 +480,58 @@ TEST_F(DecayDelayTest, Holds_I_arith_decay_narrow_int32) {
 }
 
 // ---------------------------------------------------------------------------
-// C7: market reconciliation retries forever
-//     (I-life-reconcile-unbounded-retry, I-own-unresolved-offers)
+// C7: market reconciliation retries until the database answers
+//     (I-life-reconcile-retry-until-answered, I-own-unresolved-offers)
 // ---------------------------------------------------------------------------
 
-// Invariant: Game::reconcileMarketOffer performs bounded retries; a
-// permanently-failing resolve must not reschedule forever. Today the closure
-// reschedules itself every second with no retry counter, no cap and no
-// dead-letter erase. The dispatcher is not running in this process, so the
-// deferred task is executed by hand — the same closure the loop would run.
-TEST(InvariantMarketReconcileTest, KnownBroken_I_life_reconcile_unbounded_retry) {
+// Invariant: an uncertain market fill is reconciled as soon as the database
+// can answer it, and not before. While it cannot (resolve() reports false)
+// the offer stays in the unresolved set, which is what keeps the fill pending
+// for the players involved, and one reconcile task is scheduled; the first
+// answer releases the offer and schedules nothing more. The loop has no retry
+// cap on purpose: the pending-fill flag is cleared only by a successful
+// resolve, and while it is set the save manager refuses to save those
+// players, so a loop that gave up would strand them until a restart. The
+// dispatcher is not running in this process, so the deferred tasks are
+// executed by hand — the same closures the loop would run.
+TEST(InvariantMarketReconcileTest, Holds_I_life_reconcile_retry_until_answered) {
 	constexpr uint32_t kOfferId = 987654;
-	constexpr int kRetryCap = 3; // any sane bound; maintainers pick the number
+	constexpr int kUnansweredRounds = 12; // well past any plausible retry cap
 
-	g_game().reconcileMarketOffer(kOfferId, [] { return false; }); // resolve() fails permanently
+	auto &game = g_game();
+	game.unresolvedMarketOffers_.insert(kOfferId);
+	int rounds = 0;
+	game.reconcileMarketOffer(kOfferId, [&rounds] { return rounds >= kUnansweredRounds; });
 
+	// The dispatcher loop is not running, so an executed task is never erased
+	// from scheduledTasksRef; track executed event ids to not re-run them.
 	auto &dispatcher = g_dispatcher();
-	int attempts = 0;
-	std::shared_ptr<Task> pending;
-	while (attempts <= kRetryCap + 4) {
-		pending = nullptr;
+	std::unordered_set<uint64_t> executed;
+	for (;;) {
+		std::shared_ptr<Task> pending;
 		for (const auto &[eventId, task] : dispatcher.scheduledTasksRef) {
-			if (task && !task->isCanceled() && task->getContext() == "Game::reconcileMarketOffer") {
-				pending = task;
-				break;
+			if (!task || task->isCanceled() || task->getContext() != "Game::reconcileMarketOffer" || executed.contains(eventId)) {
+				continue;
 			}
+			EXPECT_EQ(pending, nullptr) << "more than one reconcile task is pending for the offer";
+			pending = task;
+			executed.insert(eventId);
 		}
 		if (!pending) {
 			break;
 		}
 		pending->execute();
-		++attempts;
+		++rounds;
+		if (rounds <= kUnansweredRounds) {
+			EXPECT_TRUE(game.unresolvedMarketOffers_.contains(kOfferId))
+				<< "round " << rounds << ": the offer was released while the database still could not answer";
+		}
 	}
+	game.unresolvedMarketOffers_.erase(kOfferId);
 
-	EXPECT_FALSE(pending) << "after " << attempts
-						  << " failed attempts reconciliation is still scheduled: no retry cap, the 1 Hz task and the "
-							 "unresolvedMarketOffers_ entry live forever";
-	EXPECT_LE(attempts, kRetryCap) << "reconciliation must terminate after a bounded number of retries";
+	EXPECT_EQ(rounds, kUnansweredRounds + 1)
+		<< "reconciliation must end on the first answer, after " << kUnansweredRounds << " unanswered rounds";
+	EXPECT_FALSE(game.unresolvedMarketOffers_.contains(kOfferId)) << "an answered offer must be released";
 }
 
 // ---------------------------------------------------------------------------
