@@ -43,6 +43,7 @@
 #include "items/containers/inbox/inbox.hpp"
 #include "items/containers/rewards/reward.hpp"
 #include "items/containers/rewards/rewardchest.hpp"
+#include "items/decay/decay.hpp"
 #include "items/items.hpp"
 #include "items/items_classification.hpp"
 #include "lua/callbacks/events_callbacks.hpp"
@@ -9742,6 +9743,10 @@ void Game::shutdown() {
 	map.spawnsMonster.clear();
 	map.spawnsNpc.clear();
 	raids.clear();
+	// AGENTS static-ownership gate: release the enrolled decay items while the
+	// dispatcher and logger are still alive, not during static destruction
+	// (I_life_decay_static_retention).
+	g_decay().drainForShutdown();
 
 	if (serviceManager) {
 		serviceManager->stop();

@@ -579,9 +579,9 @@ TEST(InvariantShutdownDrainTest, KnownBroken_I_life_zones_static_registry) {
 	Zone::zonesByPosition.clear();
 }
 
-// Same gate for Decay: decayMap retains shared_ptr<Item> entries through
-// shutdown; no drain exists anywhere.
-TEST(InvariantShutdownDrainTest, KnownBroken_I_life_decay_static_retention) {
+// Same gate for Decay: decayMap retained shared_ptr<Item> entries through
+// shutdown; Game::shutdown now drains the registry via Decay::drainForShutdown.
+TEST(InvariantShutdownDrainTest, Holds_I_life_decay_static_retention) {
 	auto &items = Item::items.getItems();
 	registerItemType(INV_DECAY_ITEM_ID);
 	items[INV_DECAY_ITEM_ID].decayTo = INV_DECAY_TARGET_ID;

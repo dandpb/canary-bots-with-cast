@@ -23,6 +23,12 @@ public:
 	void startDecay(const std::shared_ptr<Item> &item);
 	void stopDecay(const std::shared_ptr<Item> &item);
 
+	// AGENTS static-ownership gate: explicit idempotent drain of the decay
+	// registry during controlled shutdown (called by Game::shutdown), so
+	// enrolled items are released while the dispatcher and logger still live
+	// instead of during static destruction (I_life_decay_static_retention).
+	void drainForShutdown();
+
 private:
 	void checkDecay();
 	static void internalDecayItem(const std::shared_ptr<Item> &item);

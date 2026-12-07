@@ -90,6 +90,14 @@ void Decay::startDecay(const std::shared_ptr<Item> &item) {
 	}
 }
 
+void Decay::drainForShutdown() {
+	if (eventId != 0) {
+		g_dispatcher().stopEvent(eventId);
+		eventId = 0;
+	}
+	decayMap.clear();
+}
+
 void Decay::stopDecay(const std::shared_ptr<Item> &item) {
 	if (!item) {
 		return;
