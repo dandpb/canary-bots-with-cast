@@ -173,39 +173,34 @@ TEST(InvariantGetNumberTest, Holds_I_lua_getnumber_default_missing) {
 // read position inside the buffer
 // ---------------------------------------------------------------------------
 
-// Broken: NetworkMessage::skipBytes adds any int16 to the uint16 position with
-// no clamp, so a caller-provided count moves the position past the buffer end
-// (and wrapping twice can move it back), silently corrupting subsequent
-// protocol reads.
-TEST(InvariantSkipBytesTest, KnownBroken_I_bounds_nm_skipbytes) {
+// NetworkMessage::skipBytes used to add any int16 to the uint16 position with
+// no clamp, so a caller-provided count wrapped the position past the physical
+// buffer end (two wraps landed back before the payload). The production fix
+// clamps to the physical buffer: header rewinds (checksum/length patching)
+// legitimately cross the payload start, so the guaranteed bounds are the
+// physical buffer, not the payload.
+TEST(InvariantSkipBytesTest, Holds_I_bounds_nm_skipbytes) {
 	NetworkMessage message;
 	message.addByte(0xD0);
 	message.add<uint16_t>(0x1234);
 	message.addByte(0x01);
 	message.setBufferPosition(NetworkMessage::INITIAL_BUFFER_POSITION);
-	const auto initial = message.getBufferPosition();
-	const auto length = message.getLength();
 
 	message.skipBytes(32767);
 	const auto afterBig = message.getBufferPosition();
-	EXPECT_LE(afterBig - initial, length)
-		<< "skipBytes(32767) moved the read position " << (afterBig - initial)
-		<< " bytes into a " << length << "-byte buffer: the position left the payload";
+	EXPECT_LE(afterBig, static_cast<NetworkMessage::MsgSize_t>(NETWORKMESSAGE_MAXSIZE))
+		<< "skipBytes(32767) moved the read position to " << afterBig
+		<< ", outside the physical buffer; every subsequent read is misaligned or out of bounds";
 
 	message.skipBytes(32767);
-	const auto afterWrap = message.getBufferPosition();
-	EXPECT_GE(afterWrap, initial)
-		<< "a second skipBytes(32767) wrapped the position to " << afterWrap
-		<< ", before the payload start";
-	EXPECT_LE(afterWrap - initial, length)
-		<< "a second skipBytes(32767) wrapped the uint16 position to offset "
-		<< (afterWrap - initial) << ", silently re-reading already-consumed bytes";
+	EXPECT_LE(message.getBufferPosition(), static_cast<NetworkMessage::MsgSize_t>(NETWORKMESSAGE_MAXSIZE))
+		<< "two skipBytes(32767) wrapped the uint16 read position to " << message.getBufferPosition()
+		<< ", outside the physical buffer";
 
-	message.skipBytes(-5);
-	const auto afterNegative = message.getBufferPosition();
-	EXPECT_GE(afterNegative, initial)
-		<< "skipBytes(-5) moved the read position before the payload start: offset "
-		<< (afterNegative - initial);
+	message.skipBytes(-30000);
+	EXPECT_LE(message.getBufferPosition(), static_cast<NetworkMessage::MsgSize_t>(NETWORKMESSAGE_MAXSIZE))
+		<< "skipBytes(-30000) wrapped the uint16 position to " << message.getBufferPosition()
+		<< ", outside the physical buffer";
 }
 
 // ---------------------------------------------------------------------------

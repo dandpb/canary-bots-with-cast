@@ -121,7 +121,20 @@ Position NetworkMessage::getPosition() {
 
 // Skips count unknown/unused bytes in an incoming message
 void NetworkMessage::skipBytes(int16_t count) {
-	info.position += count;
+	// The read/write position is a uint16 and used to wrap past its end for
+	// large counts (a double wrap even landed back before the payload),
+	// silently misaligning every subsequent protocol read
+	// (I_bounds_nm_skipbytes). Header rewinds (checksum/length patching)
+	// legitimately go below the payload start, so the clamp is the physical
+	// buffer, not the payload.
+	int32_t target = static_cast<int32_t>(info.position) + count;
+	if (target < 0) {
+		target = 0;
+	}
+	if (target > static_cast<int32_t>(buffer.size())) {
+		target = static_cast<int32_t>(buffer.size());
+	}
+	info.position = static_cast<MsgSize_t>(target);
 }
 
 void NetworkMessage::addString(const std::string &value, const std::source_location &location /*= std::source_location::current()*/, const std::string &function /* = ""*/) {
