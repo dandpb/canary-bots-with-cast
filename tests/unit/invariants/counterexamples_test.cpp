@@ -367,9 +367,9 @@ protected:
 };
 
 // AGENTS combat-pairing gate: a combat transformation must never overwrite an
-// already computed component. Today applyImbuementElementalDamage replaces a
-// pre-existing secondary component wholesale.
-TEST_F(ImbuementPairingTest, KnownBroken_I_arith_imbuement_secondary_pairing) {
+// already computed component. applyImbuementElementalDamage used to replace a
+// pre-existing secondary component wholesale; it now leaves one in place.
+TEST_F(ImbuementPairingTest, Holds_I_arith_imbuement_secondary_pairing) {
 	auto item = Item::CreateItem(INV_IMBUEMENT_ITEM_ID);
 	ASSERT_NE(item, nullptr);
 	item->setImbuement(0, static_cast<uint16_t>(INV_TEST_IMBUEMENT_ID), 1000);

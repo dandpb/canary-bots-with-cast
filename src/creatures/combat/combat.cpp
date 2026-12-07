@@ -964,6 +964,13 @@ CombatDamage Combat::applyImbuementElementalDamage(const std::shared_ptr<Player>
 			break;
 		}
 
+		// The secondary component may already carry damage computed from
+		// another element source; overwriting it would silently drop that
+		// damage entirely (I_arith_imbuement_secondary_pairing).
+		if (damage.secondary.type != COMBAT_NONE) {
+			break;
+		}
+
 		float damagePercent = imbuementInfo.imbuement->elementDamage / 100.0;
 
 		damage.secondary.type = imbuementInfo.imbuement->combatType;
