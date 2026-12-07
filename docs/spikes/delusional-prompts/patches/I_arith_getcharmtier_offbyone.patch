@@ -1,0 +1,44 @@
+diff --git a/src/creatures/players/player.cpp b/src/creatures/players/player.cpp
+index 4d9cf33..10e4270
+--- a/src/creatures/players/player.cpp
++++ b/src/creatures/players/player.cpp
+@@ -1823,13 +1823,19 @@ void Player::setMaxMinorCharmEchoes(uint32_t points) {
+ }
+ 
+ uint8_t Player::getCharmTier(charmRune_t charmId) const {
+-	if (charmId == CHARM_NONE || charmId > charmsArray.size()) {
++	// charmId == charmsArray.size() is one past the last valid index: only
++	// ids strictly below the array size may touch it
++	// (I_arith_getcharmtier_offbyone).
++	if (charmId == CHARM_NONE || charmId >= charmsArray.size()) {
+ 		return 0;
+ 	}
+ 	return charmsArray[charmId].tier;
+ }
+ 
+ void Player::setCharmTier(charmRune_t charmId, uint8_t newTier) {
++	if (charmId == CHARM_NONE || charmId >= charmsArray.size()) {
++		return;
++	}
+ 	charmsArray[charmId].tier = newTier;
+ }
+ 
+diff --git a/tests/unit/invariants/counterexamples_test.cpp b/tests/unit/invariants/counterexamples_test.cpp
+index 0ab1e4e..a79670c
+--- a/tests/unit/invariants/counterexamples_test.cpp
++++ b/tests/unit/invariants/counterexamples_test.cpp
+@@ -157,10 +157,10 @@ TEST_F(TransformSentinelTest, KnownBroken_I_arith_transform_sentinel_65535) {
+ // ---------------------------------------------------------------------------
+ 
+ // Invariant: getCharmTier (and setCharmTier) reject any id that does not
+-// index charmsArray, in particular charmId == charmsArray.size(). Today the
+-// guard is `charmId > charmsArray.size()`, so id == size reads/writes one
+-// element past the std::array.
+-TEST(InvariantCharmTierTest, KnownBroken_I_arith_getcharmtier_offbyone) {
++// index charmsArray, in particular charmId == charmsArray.size(). The guards
++// used `>`, so id == size read/wrote one element past the std::array; both
++// accessors now reject it.
++TEST(InvariantCharmTierTest, Holds_I_arith_getcharmtier_offbyone) {
+ 	auto player = std::make_shared<Player>(std::shared_ptr<ProtocolGame> {});
+ 	constexpr auto sentinelId = static_cast<charmRune_t>(magic_enum::enum_count<charmRune_t>() + 1);
+ 

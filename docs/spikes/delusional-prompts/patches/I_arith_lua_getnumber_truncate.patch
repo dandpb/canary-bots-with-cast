@@ -1,0 +1,53 @@
+diff --git a/src/lua/functions/lua_functions_loader.hpp b/src/lua/functions/lua_functions_loader.hpp
+index a81f445..9fd4048
+--- a/src/lua/functions/lua_functions_loader.hpp
++++ b/src/lua/functions/lua_functions_loader.hpp
+@@ -15,6 +15,7 @@
+ #include "lua/scripts/script_environment.hpp"
+ 
+ #ifndef USE_PRECOMPILED_HEADERS
++	#include <limits>
+ 	#include <memory>
+ 	#include <string_view>
+ 	#include <type_traits>
+@@ -226,6 +227,19 @@ public:
+ 					return T(0);
+ 				}
+ 			}
++			// Values beyond T's range were silently static_cast-truncated
++			// (70000 -> 4464 for uint16_t) and accepted as valid binding
++			// arguments; clamp to the type's boundary instead
++			// (I_arith_lua_getnumber_truncate).
++			if (number >= static_cast<long double>(std::numeric_limits<T>::max())) {
++				g_logger().debug("[{}] overflow, clamping to the type's max, called line: {}:{}, in {}", __FUNCTION__, location.line(), location.column(), location.function_name());
++				return std::numeric_limits<T>::max();
++			}
++			if constexpr (std::is_signed_v<T>) {
++				if (number <= static_cast<long double>(std::numeric_limits<T>::lowest())) {
++					return std::numeric_limits<T>::lowest();
++				}
++			}
+ 			return static_cast<T>(number);
+ 		}
+ 		if constexpr (std::is_floating_point_v<T>) {
+diff --git a/tests/unit/invariants/lua_gate_test.cpp b/tests/unit/invariants/lua_gate_test.cpp
+index c4d0b95..03d3c2a
+--- a/tests/unit/invariants/lua_gate_test.cpp
++++ b/tests/unit/invariants/lua_gate_test.cpp
+@@ -133,11 +133,11 @@ TEST(InvariantLuaMoneyGateTest, Holds_I_lua_money_gate_production) {
+ // C9: Lua::getNumber range handling
+ // ---------------------------------------------------------------------------
+ 
+-// Broken: values beyond T's max are silently static_cast-truncated
+-// (70000 -> 4464 for uint16_t), with no clamp, no error and no log. The
+-// negative-to-zero side of the same helper is covered by
+-// Holds_I_lua_getnumber_negative_unsigned_zero below.
+-TEST(InvariantGetNumberTest, KnownBroken_I_arith_lua_getnumber_truncate) {
++// Values beyond T's max used to be silently static_cast-truncated
++// (70000 -> 4464 for uint16_t), with no clamp, no error and no log; the
++// helper now clamps to T's max. The negative-to-zero side of the same helper
++// is covered by Holds_I_lua_getnumber_negative_unsigned_zero below.
++TEST(InvariantGetNumberTest, Holds_I_arith_lua_getnumber_truncate) {
+ 	SimpleLuaState state;
+ 	lua_pushnumber(state.state(), 70000.0);
+ 	const auto truncated = Lua::getNumber<uint16_t>(state.state(), 1);

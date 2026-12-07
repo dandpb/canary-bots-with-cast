@@ -1,0 +1,35 @@
+diff --git a/src/creatures/combat/combat.cpp b/src/creatures/combat/combat.cpp
+index 70c09ae..536b417
+--- a/src/creatures/combat/combat.cpp
++++ b/src/creatures/combat/combat.cpp
+@@ -964,6 +964,13 @@ CombatDamage Combat::applyImbuementElementalDamage(const std::shared_ptr<Player>
+ 			break;
+ 		}
+ 
++		// The secondary component may already carry damage computed from
++		// another element source; overwriting it would silently drop that
++		// damage entirely (I_arith_imbuement_secondary_pairing).
++		if (damage.secondary.type != COMBAT_NONE) {
++			break;
++		}
++
+ 		float damagePercent = imbuementInfo.imbuement->elementDamage / 100.0;
+ 
+ 		damage.secondary.type = imbuementInfo.imbuement->combatType;
+diff --git a/tests/unit/invariants/counterexamples_test.cpp b/tests/unit/invariants/counterexamples_test.cpp
+index 28e40aa..7823349
+--- a/tests/unit/invariants/counterexamples_test.cpp
++++ b/tests/unit/invariants/counterexamples_test.cpp
+@@ -332,9 +332,9 @@ protected:
+ };
+ 
+ // AGENTS combat-pairing gate: a combat transformation must never overwrite an
+-// already computed component. Today applyImbuementElementalDamage replaces a
+-// pre-existing secondary component wholesale.
+-TEST_F(ImbuementPairingTest, KnownBroken_I_arith_imbuement_secondary_pairing) {
++// already computed component. applyImbuementElementalDamage used to replace a
++// pre-existing secondary component wholesale; it now leaves one in place.
++TEST_F(ImbuementPairingTest, Holds_I_arith_imbuement_secondary_pairing) {
+ 	auto item = Item::CreateItem(INV_IMBUEMENT_ITEM_ID);
+ 	ASSERT_NE(item, nullptr);
+ 	item->setImbuement(0, static_cast<uint16_t>(INV_TEST_IMBUEMENT_ID), 1000);

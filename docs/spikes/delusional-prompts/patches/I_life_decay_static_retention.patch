@@ -1,0 +1,76 @@
+diff --git a/src/items/decay/decay.hpp b/src/items/decay/decay.hpp
+index 0d540e1..64fa3b0
+--- a/src/items/decay/decay.hpp
++++ b/src/items/decay/decay.hpp
+@@ -23,6 +23,12 @@ public:
+ 	void startDecay(const std::shared_ptr<Item> &item);
+ 	void stopDecay(const std::shared_ptr<Item> &item);
+ 
++	// AGENTS static-ownership gate: explicit idempotent drain of the decay
++	// registry during controlled shutdown (called by Game::shutdown), so
++	// enrolled items are released while the dispatcher and logger still live
++	// instead of during static destruction (I_life_decay_static_retention).
++	void drainForShutdown();
++
+ private:
+ 	void checkDecay();
+ 	static void internalDecayItem(const std::shared_ptr<Item> &item);
+diff --git a/src/items/decay/decay.cpp b/src/items/decay/decay.cpp
+index 6bebc4c..ed67a00
+--- a/src/items/decay/decay.cpp
++++ b/src/items/decay/decay.cpp
+@@ -76,6 +76,14 @@ void Decay::startDecay(const std::shared_ptr<Item> &item) {
+ 	}
+ }
+ 
++void Decay::drainForShutdown() {
++	if (eventId != 0) {
++		g_dispatcher().stopEvent(eventId);
++		eventId = 0;
++	}
++	decayMap.clear();
++}
++
+ void Decay::stopDecay(const std::shared_ptr<Item> &item) {
+ 	if (!item) {
+ 		return;
+diff --git a/src/game/game.cpp b/src/game/game.cpp
+index 0db8b45..2e3b81c
+--- a/src/game/game.cpp
++++ b/src/game/game.cpp
+@@ -43,6 +43,7 @@
+ #include "items/containers/inbox/inbox.hpp"
+ #include "items/containers/rewards/reward.hpp"
+ #include "items/containers/rewards/rewardchest.hpp"
++#include "items/decay/decay.hpp"
+ #include "items/items.hpp"
+ #include "items/items_classification.hpp"
+ #include "lua/callbacks/events_callbacks.hpp"
+@@ -9735,6 +9736,10 @@ void Game::shutdown() {
+ 	map.spawnsMonster.clear();
+ 	map.spawnsNpc.clear();
+ 	raids.clear();
++	// AGENTS static-ownership gate: release the enrolled decay items while the
++	// dispatcher and logger are still alive, not during static destruction
++	// (I_life_decay_static_retention).
++	g_decay().drainForShutdown();
+ 
+ 	if (serviceManager) {
+ 		serviceManager->stop();
+diff --git a/tests/unit/invariants/counterexamples_test.cpp b/tests/unit/invariants/counterexamples_test.cpp
+index 28e40aa..fb81d9b
+--- a/tests/unit/invariants/counterexamples_test.cpp
++++ b/tests/unit/invariants/counterexamples_test.cpp
+@@ -543,9 +543,9 @@ TEST(InvariantShutdownDrainTest, KnownBroken_I_life_zones_static_registry) {
+ 	Zone::zonesByPosition.clear();
+ }
+ 
+-// Same gate for Decay: decayMap retains shared_ptr<Item> entries through
+-// shutdown; no drain exists anywhere.
+-TEST(InvariantShutdownDrainTest, KnownBroken_I_life_decay_static_retention) {
++// Same gate for Decay: decayMap retained shared_ptr<Item> entries through
++// shutdown; Game::shutdown now drains the registry via Decay::drainForShutdown.
++TEST(InvariantShutdownDrainTest, Holds_I_life_decay_static_retention) {
+ 	auto &items = Item::items.getItems();
+ 	registerItemType(INV_DECAY_ITEM_ID);
+ 	items[INV_DECAY_ITEM_ID].decayTo = INV_DECAY_TARGET_ID;

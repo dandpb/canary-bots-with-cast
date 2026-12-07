@@ -1,0 +1,34 @@
+diff --git a/src/creatures/players/player.cpp b/src/creatures/players/player.cpp
+index d3ef854..ee27f83
+--- a/src/creatures/players/player.cpp
++++ b/src/creatures/players/player.cpp
+@@ -172,6 +172,11 @@ Player::Player(std::shared_ptr<ProtocolGame> p) :
+ }
+ 
+ Player::~Player() {
++	// The static mute-escalation map had no removal path: every player who
++	// was ever muted left one entry (with its escalation counter) behind for
++	// the life of the process. Release it when the player is destroyed
++	// (I_life_mutecount_map_unbounded).
++	muteCountMap.erase(guid);
+ 	for (const auto &item : inventory) {
+ 		if (item) {
+ 			item->resetParent();
+diff --git a/tests/unit/invariants/counterexamples_test.cpp b/tests/unit/invariants/counterexamples_test.cpp
+index 28e40aa..d950149
+--- a/tests/unit/invariants/counterexamples_test.cpp
++++ b/tests/unit/invariants/counterexamples_test.cpp
+@@ -223,9 +223,10 @@ protected:
+ 
+ // Invariant: entries of the static mute-escalation map are eventually removed
+ // (bounded memory). Today nothing in the codebase ever erases from it: every
+-// player who has ever been muted leaves one entry behind for the life of the
+-// process, and the count escalates forever.
+-TEST_F(MuteMapTest, KnownBroken_I_life_mutecount_map_unbounded) {
++// player who has ever been muted left one entry behind for the life of the
++// process and the count escalated forever; the destructor now releases the
++// entry when the player object dies.
++TEST_F(MuteMapTest, Holds_I_life_mutecount_map_unbounded) {
+ 	constexpr uint32_t kRetiredPlayers = 3;
+ 	std::vector<std::shared_ptr<Player>> players;
+ 	for (uint32_t i = 0; i < kRetiredPlayers; ++i) {

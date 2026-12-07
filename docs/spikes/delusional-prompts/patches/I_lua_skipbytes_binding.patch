@@ -1,0 +1,59 @@
+diff --git a/src/lua/functions/core/network/network_message_functions.cpp b/src/lua/functions/core/network/network_message_functions.cpp
+index bb8b02f..f1a7d59
+--- a/src/lua/functions/core/network/network_message_functions.cpp
++++ b/src/lua/functions/core/network/network_message_functions.cpp
+@@ -324,14 +324,31 @@ int NetworkMessageFunctions::luaNetworkMessageReset(lua_State* L) {
+ 
+ int NetworkMessageFunctions::luaNetworkMessageSkipBytes(lua_State* L) {
+ 	// networkMessage:skipBytes(number)
+-	const int16_t number = Lua::getNumber<int16_t>(L, 2);
+ 	const auto &message = Lua::getUserdataShared<NetworkMessage>(L, 1, "NetworkMessage");
+-	if (message) {
+-		message->skipBytes(number);
+-		Lua::pushBoolean(L, true);
+-	} else {
++	if (!message) {
+ 		lua_pushnil(L);
++		return 1;
++	}
++	// The binding forwarded any int16 straight into skipBytes, so a
++	// script-provided count moved the read position outside the buffer (or
++	// wrapped it before the payload start). A script's read cursor must stay
++	// inside the message it holds: clamp forward skips to the unread payload
++	// and rewinds to the payload start (I_lua_skipbytes_binding). Rewinds
++	// below the payload start are a C++-side header concern, unreachable from
++	// scripts.
++	const int16_t requested = Lua::getNumber<int16_t>(L, 2);
++	const int32_t position = static_cast<int32_t>(message->getBufferPosition());
++	const int32_t payloadStart = static_cast<int32_t>(NetworkMessage::INITIAL_BUFFER_POSITION);
++	const int32_t payloadEnd = payloadStart + static_cast<int32_t>(message->getLength());
++	int32_t target = position + requested;
++	if (target < payloadStart) {
++		target = payloadStart;
+ 	}
++	if (target > payloadEnd) {
++		target = payloadEnd;
++	}
++	message->skipBytes(static_cast<int16_t>(target - position));
++	Lua::pushBoolean(L, true);
+ 	return 1;
+ }
+ 
+diff --git a/tests/unit/invariants/lua_gate_test.cpp b/tests/unit/invariants/lua_gate_test.cpp
+index aeb56b5..a070b7e
+--- a/tests/unit/invariants/lua_gate_test.cpp
++++ b/tests/unit/invariants/lua_gate_test.cpp
+@@ -212,9 +212,10 @@ TEST(InvariantSkipBytesTest, KnownBroken_I_bounds_nm_skipbytes) {
+ // C13b: the same position invariant at the Lua binding layer
+ // ---------------------------------------------------------------------------
+ 
+-// The Lua binding forwards any int16 straight into skipBytes; same defect
+-// reachable from scripts (misalignment only, reads stay bounds-checked).
+-TEST(InvariantSkipBytesTest, KnownBroken_I_lua_skipbytes_binding) {
++// The Lua binding used to forward any int16 straight into skipBytes; it now
++// clamps a script's read cursor to the message it holds (misalignment only,
++// reads stay bounds-checked).
++TEST(InvariantSkipBytesTest, Holds_I_lua_skipbytes_binding) {
+ 	SimpleLuaState state;
+ 	NetworkMessageFunctions::init(state.state());
+ 

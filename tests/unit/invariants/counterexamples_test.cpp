@@ -1,0 +1,571 @@
+/**
+ * Invariant counterexamples (spike: "find all implicit invariants, prove them or
+ * find counterexamples"). Each KnownBroken test asserts what SHOULD hold and
+ * fails on today's code because the invariant does not hold; each Invariant
+ * test holds today and was shown red by mutating the guard it guards in a
+ * private mirror (see docs/spikes/delusional-prompts/invariants.md).
+ *
+ * Tests are ordered: everything that schedules dispatcher work must run before
+ * the shutdown tests at the bottom, because Game::shutdown() permanently flips
+ * the dispatcher's shuttingDown flag for this process.
+ */
+
+#include <gtest/gtest.h>
+
+#include <algorithm>
+#include <mutex>
+#include <optional>
+#include <thread>
+#include <unordered_map>
+#include <unordered_set>
+
+// White-box observation only: these classes keep their task registries and
+// maps private or protected, and no public accessor exposes the state the
+// invariants talk about. Access-independent layout on the Itanium ABI keeps
+// this safe; the same pattern is used by tests/unit/players/party_test.cpp.
+#define private public
+#define protected public
+#include "config/configmanager.hpp"
+#include "creatures/combat/combat.hpp"
+#include "creatures/players/imbuements/imbuements.hpp"
+#include "creatures/players/player.hpp"
+#include "game/game.hpp"
+#include "game/scheduling/dispatcher.hpp"
+#include "game/scheduling/task.hpp"
+#include "game/zones/zone.hpp"
+#include "items/decay/decay.hpp"
+#undef protected
+#undef private
+
+#include "creatures/combat/condition.hpp"
+#include "creatures/creatures_definitions.hpp"
+#include "creatures/players/grouping/groups.hpp"
+#include "io/iobestiary.hpp"
+#include "items/containers/container.hpp"
+#include "items/cylinder.hpp"
+#include "items/item.hpp"
+#include "items/items.hpp"
+#include "lib/di/container.hpp"
+#include "lib/thread/thread_pool.hpp"
+
+namespace {
+	// ids kept clear of tests/unit/items/item_creation_test.cpp (64998-65004)
+	constexpr uint16_t INV_STACKABLE_ID = 65100;
+	constexpr uint16_t INV_STACKABLE_TARGET_ID = 65101;
+	constexpr uint16_t INV_CHARGED_ID = 65102;
+	constexpr uint16_t INV_CHARGED_TARGET_ID = 65103;
+	constexpr uint16_t INV_CONTAINER_ID = 65110;
+	constexpr uint16_t INV_IMBUEMENT_ITEM_ID = 65120;
+	constexpr uint16_t INV_DECAY_ITEM_ID = 65130;
+	constexpr uint16_t INV_DECAY_TARGET_ID = 65131;
+	constexpr uint16_t INV_DECAY_ITEM_2_ID = 65132;
+	constexpr uint32_t INV_TEST_IMBUEMENT_ID = 98;
+
+	void registerItemType(uint16_t id) {
+		auto &items = Item::items.getItems();
+		if (items.size() <= id) {
+			items.resize(static_cast<size_t>(id) + 1);
+		}
+		items[id] = ItemType {};
+		items[id].id = id;
+	}
+} // namespace
+
+// ---------------------------------------------------------------------------
+// C1: Game::transformItem sentinel (I-arith-transform-sentinel-65535)
+// ---------------------------------------------------------------------------
+
+class TransformSentinelTest : public testing::Test {
+protected:
+	void SetUp() override {
+		auto &items = Item::items.getItems();
+		originalItemsSize = items.size();
+
+		for (const uint16_t id : { INV_STACKABLE_ID, INV_STACKABLE_TARGET_ID, INV_CHARGED_ID, INV_CHARGED_TARGET_ID, INV_CONTAINER_ID }) {
+			if (id < originalItemsSize) {
+				originalItems[id].emplace(std::move(items[id]));
+			}
+		}
+
+		registerItemType(INV_STACKABLE_ID);
+		items[INV_STACKABLE_ID].stackable = true;
+		items[INV_STACKABLE_ID].type = ITEM_TYPE_NONE;
+
+		registerItemType(INV_STACKABLE_TARGET_ID);
+		items[INV_STACKABLE_TARGET_ID].stackable = true;
+		// A different market category forces Game::transformItem into the final
+		// branch, which substitutes a brand-new item object.
+		items[INV_STACKABLE_TARGET_ID].type = ITEM_TYPE_ARMOR;
+
+		registerItemType(INV_CHARGED_ID);
+		items[INV_CHARGED_ID].charges = 20;
+		items[INV_CHARGED_ID].type = ITEM_TYPE_NONE;
+
+		registerItemType(INV_CHARGED_TARGET_ID);
+		items[INV_CHARGED_TARGET_ID].charges = 20;
+		items[INV_CHARGED_TARGET_ID].type = ITEM_TYPE_ARMOR;
+
+		registerItemType(INV_CONTAINER_ID);
+		items[INV_CONTAINER_ID].maxItems = 20;
+	}
+
+	void TearDown() override {
+		auto &items = Item::items.getItems();
+		for (const uint16_t id : { INV_STACKABLE_ID, INV_STACKABLE_TARGET_ID, INV_CHARGED_ID, INV_CHARGED_TARGET_ID, INV_CONTAINER_ID }) {
+			if (originalItems[id]) {
+				items[id] = std::move(*originalItems[id]);
+			}
+		}
+		if (items.size() > originalItemsSize) {
+			items.resize(originalItemsSize);
+		}
+	}
+
+	size_t originalItemsSize = 0;
+	std::unordered_map<uint16_t, std::optional<ItemType>> originalItems;
+};
+
+// Invariant: every path that substitutes a new item must preserve the old
+// subtype/count/charges when Game::transformItem is called with the default
+// newCount = -1. Today the sentinel -1 reaches Item::transform(uint16_t) as
+// 65535 and Item's constructor truncates it to 255 (stackable) / 65535
+// (charges).
+TEST_F(TransformSentinelTest, KnownBroken_I_arith_transform_sentinel_65535) {
+	auto container = std::make_shared<Container>(INV_CONTAINER_ID, 20);
+
+	auto stackable = Item::CreateItem(INV_STACKABLE_ID, 100);
+	ASSERT_NE(stackable, nullptr);
+	container->addThing(stackable);
+	auto transformed = g_game().transformItem(stackable, INV_STACKABLE_TARGET_ID);
+	ASSERT_NE(transformed, nullptr) << "transformItem returned nullptr";
+	EXPECT_EQ(transformed->getSubType(), 100)
+		<< "stackable count 100 was not preserved by transformItem with default newCount: got subType "
+		<< transformed->getSubType() << " (the 65535 sentinel truncated to uint8)";
+
+	auto charged = Item::CreateItem(INV_CHARGED_ID);
+	ASSERT_NE(charged, nullptr);
+	container->addThing(charged);
+	auto chargedTransformed = g_game().transformItem(charged, INV_CHARGED_TARGET_ID);
+	ASSERT_NE(chargedTransformed, nullptr) << "transformItem returned nullptr";
+	EXPECT_EQ(chargedTransformed->getSubType(), 20)
+		<< "charges 20 were not preserved by transformItem with default newCount: got subType "
+		<< chargedTransformed->getSubType() << " (the 65535 sentinel stored as charges)";
+}
+
+// ---------------------------------------------------------------------------
+// C4: getCharmTier off-by-one (I-arith-getcharmtier-offbyone)
+// ---------------------------------------------------------------------------
+
+// Invariant: getCharmTier (and setCharmTier) reject any id that does not
+// index charmsArray, in particular charmId == charmsArray.size(). Today the
+// guard is `charmId > charmsArray.size()`, so id == size reads/writes one
+// element past the std::array.
+TEST(InvariantCharmTierTest, KnownBroken_I_arith_getcharmtier_offbyone) {
+	auto player = std::make_shared<Player>(std::shared_ptr<ProtocolGame> {});
+	constexpr auto sentinelId = static_cast<charmRune_t>(magic_enum::enum_count<charmRune_t>() + 1);
+
+	EXPECT_EQ(player->getCharmTier(CHARM_NONE), 0) << "CHARM_NONE must read as tier 0";
+	EXPECT_EQ(player->getCharmTier(CHARM_FATAL), 0) << "a fresh player has no charm tiers";
+
+	player->setCharmTier(sentinelId, 7);
+	EXPECT_EQ(player->getCharmTier(sentinelId), 0)
+		<< "charmId == charmsArray.size() (= enum_count+1 = "
+		<< static_cast<int>(sentinelId) << ") must be rejected; today the write went out of bounds and read back "
+		<< static_cast<int>(player->getCharmTier(sentinelId));
+}
+
+// ---------------------------------------------------------------------------
+// C5: muteCountMap never erased (I-life-mutecount-map-unbounded) and the
+//     mute duration uint32 overflow (I-arith-mute-time-overflow)
+// ---------------------------------------------------------------------------
+
+class MuteMapTest : public testing::Test {
+protected:
+	static void SetUpTestSuite() {
+		// No public setter exists for config values; seed the cache directly.
+		g_configManager().m_configInteger[ConfigKey_t::MAX_MESSAGEBUFFER] = 4;
+	}
+
+	void TearDown() override {
+		for (const uint32_t guid : muteGuids) {
+			Player::muteCountMap.erase(guid);
+		}
+	}
+
+	// Drives one real mute: from MessageBufferCount == max+2, a single
+	// addMessageBuffer + removeMessageBuffer pair escalates the mute count.
+	void muteNTimes(const std::shared_ptr<Player> &player, uint32_t n) {
+		const uint32_t guid = player->getGUID();
+		muteGuids.insert(guid);
+		// First mute: consecutive removeMessageBuffer calls mute twice
+		// (calls max and max+1), the rest of the loop escalates one per pair.
+		for (uint32_t i = 0; i < MAX_MESSAGE_BUFFER_WARMUP && Player::muteCountMap[guid] < n; ++i) {
+			player->removeMessageBuffer();
+		}
+		while (Player::muteCountMap[guid] < n) {
+			player->addMessageBuffer();
+			player->removeMessageBuffer();
+		}
+	}
+
+	std::shared_ptr<Player> newTestPlayer(uint32_t guid) {
+		auto player = std::make_shared<Player>(std::shared_ptr<ProtocolGame> {});
+		// removeMessageBuffer consults hasFlag(CannotBeMuted), which reads
+		// group->flags; production players always carry a group from login.
+		player->group = std::make_shared<Group>();
+		player->setGUID(guid);
+		return player;
+	}
+
+	static constexpr uint32_t MAX_MESSAGE_BUFFER_WARMUP = 8;
+	std::unordered_set<uint32_t> muteGuids;
+};
+
+// Invariant: entries of the static mute-escalation map are eventually removed
+// (bounded memory). Today nothing in the codebase ever erases from it: every
+// player who has ever been muted leaves one entry behind for the life of the
+// process, and the count escalates forever.
+TEST_F(MuteMapTest, KnownBroken_I_life_mutecount_map_unbounded) {
+	constexpr uint32_t kRetiredPlayers = 3;
+	std::vector<std::shared_ptr<Player>> players;
+	for (uint32_t i = 0; i < kRetiredPlayers; ++i) {
+		auto player = newTestPlayer(700100 + i);
+		muteNTimes(player, 1);
+		players.push_back(player);
+	}
+	ASSERT_EQ(Player::muteCountMap.size(), kRetiredPlayers) << "precondition: each muted player has one entry";
+
+	// The players log out and never return.
+	players.clear();
+
+	EXPECT_TRUE(Player::muteCountMap.empty())
+		<< "muteCountMap still holds " << Player::muteCountMap.size()
+		<< " entries for players who logged out forever; no code path ever erases from it";
+}
+
+// Invariant: the mute escalation duration must stay a sane non-negative tick
+// count for every reachable muteCount. muteTime = 5*muteCount^2 overflows
+// int32 at muteCount >= 656 and today hands a negative duration to
+// Condition::createCondition.
+TEST_F(MuteMapTest, KnownBroken_I_arith_mute_time_overflow) {
+	auto player = newTestPlayer(700200);
+	const uint32_t guid = player->getGUID();
+	muteGuids.insert(guid);
+
+	muteNTimes(player, 700); // reachable in principle: each mute is one offense
+	ASSERT_EQ(Player::muteCountMap[guid], 700u) << "precondition: escalation reached 700";
+
+	const auto condition = player->getCondition(CONDITION_MUTED);
+	ASSERT_NE(condition, nullptr) << "player should be muted";
+	EXPECT_GE(condition->getTicks(), 0)
+		<< "mute condition duration must be non-negative; muteCount=700 gives ticks=" << condition->getTicks()
+		<< " (5*700^2*1000 = 2450000000 overflows int32)";
+}
+
+// ---------------------------------------------------------------------------
+// C9: Lua::getNumber silently truncates (I-arith-lua-getnumber-truncate,
+//     I-lua-getnumber-upper) — see lua_gate_test.cpp for the remaining rows.
+// ---------------------------------------------------------------------------
+
+// ---------------------------------------------------------------------------
+// C3: charm chance bounds helper (I-arith-charm-chance-direct-index)
+// ---------------------------------------------------------------------------
+
+// Holds: the bounds-checked helper Charm::getChance returns 0.0 beyond the
+// vector for every shape the Lua setter can produce, including the 2-entry
+// chance table that leaves tier 3 out of bounds for the eight raw
+// chance[tier] reads in game.cpp/monster.cpp (those sites cannot be exercised
+// without a booted combat fixture; documented, not proven).
+TEST(InvariantCharmChanceTest, Holds_I_arith_charm_chance_helper_bounds) {
+	Charm charm;
+
+	charm.chance = {0.0, 5.0, 10.0, 11.0}; // shipped shape: setter prepends 0 to a 3-entry Lua table
+	EXPECT_DOUBLE_EQ(charm.getChance(0), 0.0);
+	EXPECT_DOUBLE_EQ(charm.getChance(1), 5.0);
+	EXPECT_DOUBLE_EQ(charm.getChance(3), 11.0) << "tier 3 of the shipped 3-entry table is the last valid element";
+
+	charm.chance = {0.0, 5.0}; // 2-entry table: size 3, tier 3 is out of bounds
+	EXPECT_DOUBLE_EQ(charm.getChance(1), 5.0);
+	EXPECT_DOUBLE_EQ(charm.getChance(3), 0.0)
+		<< "getChance must return 0.0 beyond the vector; a 2-entry chance table leaves tier 3 OOB for raw indexing";
+	EXPECT_DOUBLE_EQ(charm.getChance(200), 0.0) << "absurd tiers must also be rejected";
+}
+
+// ---------------------------------------------------------------------------
+// C11: imbuement split clobbers a computed secondary
+//      (I-arith-imbuement-secondary-pairing)
+// ---------------------------------------------------------------------------
+
+class ImbuementPairingTest : public testing::Test {
+protected:
+	void SetUp() override {
+		auto &items = Item::items.getItems();
+		originalItemsSize = items.size();
+		if (INV_IMBUEMENT_ITEM_ID < originalItemsSize) {
+			originalItem.emplace(std::move(items[INV_IMBUEMENT_ITEM_ID]));
+		}
+		registerItemType(INV_IMBUEMENT_ITEM_ID);
+		items[INV_IMBUEMENT_ITEM_ID].weaponType = WEAPON_SWORD; // not AMMO: the item stays the imbuement carrier
+		items[INV_IMBUEMENT_ITEM_ID].imbuementSlot = 1;
+		items[INV_IMBUEMENT_ITEM_ID].type = ITEM_TYPE_NONE;
+
+		auto &imbuements = g_imbuements();
+		imbuements.imbuementMap.emplace(INV_TEST_IMBUEMENT_ID, Imbuement(static_cast<uint16_t>(INV_TEST_IMBUEMENT_ID), 1));
+		auto &imbuement = imbuements.imbuementMap.at(INV_TEST_IMBUEMENT_ID);
+		imbuement.combatType = COMBAT_ENERGYDAMAGE;
+		imbuement.elementDamage = 25; // 25% split
+	}
+
+	void TearDown() override {
+		g_imbuements().imbuementMap.erase(INV_TEST_IMBUEMENT_ID);
+		auto &items = Item::items.getItems();
+		if (originalItem) {
+			items[INV_IMBUEMENT_ITEM_ID] = std::move(*originalItem);
+		}
+		if (items.size() > originalItemsSize) {
+			items.resize(originalItemsSize);
+		}
+	}
+
+	size_t originalItemsSize = 0;
+	std::optional<ItemType> originalItem;
+};
+
+// AGENTS combat-pairing gate: a combat transformation must never overwrite an
+// already computed component. Today applyImbuementElementalDamage replaces a
+// pre-existing secondary component wholesale.
+TEST_F(ImbuementPairingTest, KnownBroken_I_arith_imbuement_secondary_pairing) {
+	auto item = Item::CreateItem(INV_IMBUEMENT_ITEM_ID);
+	ASSERT_NE(item, nullptr);
+	item->setImbuement(0, static_cast<uint16_t>(INV_TEST_IMBUEMENT_ID), 1000);
+
+	CombatDamage damage;
+	damage.primary.type = COMBAT_PHYSICALDAMAGE;
+	damage.primary.value = 100;
+	damage.secondary.type = COMBAT_EARTHDAMAGE; // pre-computed secondary component
+	damage.secondary.value = 40;
+
+	const auto result = Combat::applyImbuementElementalDamage(nullptr, item, damage);
+	EXPECT_EQ(result.secondary.type, COMBAT_EARTHDAMAGE)
+		<< "pre-existing secondary component was clobbered: type is now "
+		<< magic_enum::enum_name(result.secondary.type) << " (imbuement element)";
+	EXPECT_EQ(result.secondary.value, 40)
+		<< "pre-existing secondary component was clobbered: value is now " << result.secondary.value
+		<< " (imbuement split of the primary)";
+
+	// Positive control: the split itself is order-correct when no secondary
+	// was computed before (primary read before overwrite).
+	CombatDamage cleanDamage;
+	cleanDamage.primary.type = COMBAT_PHYSICALDAMAGE;
+	cleanDamage.primary.value = 100;
+	const auto cleanResult = Combat::applyImbuementElementalDamage(nullptr, item, cleanDamage);
+	EXPECT_EQ(cleanResult.primary.value, 75) << "primary must keep (1 - pct) of the damage";
+	EXPECT_EQ(cleanResult.secondary.type, COMBAT_ENERGYDAMAGE);
+	EXPECT_EQ(cleanResult.secondary.value, 25) << "secondary must receive pct of the original primary";
+}
+
+// ---------------------------------------------------------------------------
+// C2: decay delay narrowed to int32 (I-arith-decay-narrow-int32)
+// ---------------------------------------------------------------------------
+
+class DecayDelayTest : public testing::Test {
+protected:
+	void SetUp() override {
+		auto &items = Item::items.getItems();
+		originalItemsSize = items.size();
+		for (const uint16_t id : { INV_DECAY_ITEM_ID, INV_DECAY_TARGET_ID, INV_CONTAINER_ID }) {
+			if (id < originalItemsSize) {
+				originalItems[id].emplace(std::move(items[id]));
+			}
+		}
+		registerItemType(INV_DECAY_ITEM_ID);
+		items[INV_DECAY_ITEM_ID].decayTo = INV_DECAY_TARGET_ID;
+		items[INV_DECAY_ITEM_ID].decayTime = 1000;
+
+		registerItemType(INV_DECAY_TARGET_ID);
+
+		registerItemType(INV_CONTAINER_ID);
+		items[INV_CONTAINER_ID].maxItems = 20;
+
+		container = std::make_shared<Container>(INV_CONTAINER_ID, 20);
+		// canDecay() walks the parent chain via isRemoved(): an unparented
+		// container counts as "removed", so anchor it like the game does.
+		container->setParent(VirtualCylinder::virtualCylinder);
+	}
+
+	void TearDown() override {
+		auto &items = Item::items.getItems();
+		for (const uint16_t id : { INV_DECAY_ITEM_ID, INV_DECAY_TARGET_ID, INV_CONTAINER_ID }) {
+			if (originalItems[id]) {
+				items[id] = std::move(*originalItems[id]);
+			}
+		}
+		if (items.size() > originalItemsSize) {
+			items.resize(originalItemsSize);
+		}
+	}
+
+	std::shared_ptr<Container> container;
+	size_t originalItemsSize = 0;
+	std::unordered_map<uint16_t, std::optional<ItemType>> originalItems;
+};
+
+// Invariant: the decay re-check is scheduled with a delay equal to the time
+// remaining until the next decay. decay.cpp computes
+// max<int32_t>(SCHEDULER_MINTICKS, static_cast<int32_t>(remaining)) on an
+// int64 remaining: at 2.6e9 ms (30 days) the cast turns negative and the
+// event is scheduled at the 50 ms mintick instead, which re-arms itself in
+// checkDecay and produces a wake loop for weeks.
+TEST_F(DecayDelayTest, KnownBroken_I_arith_decay_narrow_int32) {
+	auto item = Item::CreateItem(INV_DECAY_ITEM_ID);
+	ASSERT_NE(item, nullptr);
+	container->addThing(item); // parented, so canDecay() sees a live item
+	constexpr int64_t kThirtyDaysMs = 2592000000;
+	item->setAttribute(ItemAttribute_t::DURATION, kThirtyDaysMs);
+
+	g_decay().startDecay(item);
+
+	std::shared_ptr<Task> decayEvent;
+	for (const auto &[eventId, task] : g_dispatcher().scheduledTasksRef) {
+		if (task && task->getContext() == "Decay::checkDecay") {
+			decayEvent = task;
+			break;
+		}
+	}
+	ASSERT_NE(decayEvent, nullptr) << "startDecay must schedule a decay check";
+
+	g_decay().stopDecay(item); // leave the shared decay map clean
+
+	EXPECT_GT(decayEvent->getDelay(), 1000000u)
+		<< "remaining " << kThirtyDaysMs << " ms was scheduled with delay " << decayEvent->getDelay()
+		<< " ms: static_cast<int32_t> wrapped the int64 remaining negative and max() picked SCHEDULER_MINTICKS";
+}
+
+// ---------------------------------------------------------------------------
+// C7: market reconciliation retries forever
+//     (I-life-reconcile-unbounded-retry, I-own-unresolved-offers)
+// ---------------------------------------------------------------------------
+
+// Invariant: Game::reconcileMarketOffer performs bounded retries; a
+// permanently-failing resolve must not reschedule forever. Today the closure
+// reschedules itself every second with no retry counter, no cap and no
+// dead-letter erase. The dispatcher is not running in this process, so the
+// deferred task is executed by hand — the same closure the loop would run.
+TEST(InvariantMarketReconcileTest, KnownBroken_I_life_reconcile_unbounded_retry) {
+	constexpr uint32_t kOfferId = 987654;
+	constexpr int kRetryCap = 3; // any sane bound; maintainers pick the number
+
+	g_game().reconcileMarketOffer(kOfferId, [] { return false; }); // resolve() fails permanently
+
+	auto &dispatcher = g_dispatcher();
+	int attempts = 0;
+	std::shared_ptr<Task> pending;
+	while (attempts <= kRetryCap + 4) {
+		pending = nullptr;
+		for (const auto &[eventId, task] : dispatcher.scheduledTasksRef) {
+			if (task && !task->isCanceled() && task->getContext() == "Game::reconcileMarketOffer") {
+				pending = task;
+				break;
+			}
+		}
+		if (!pending) {
+			break;
+		}
+		pending->execute();
+		++attempts;
+	}
+
+	EXPECT_FALSE(pending) << "after " << attempts
+						  << " failed attempts reconciliation is still scheduled: no retry cap, the 1 Hz task and the "
+							 "unresolvedMarketOffers_ entry live forever";
+	EXPECT_LE(attempts, kRetryCap) << "reconciliation must terminate after a bounded number of retries";
+}
+
+// ---------------------------------------------------------------------------
+// C6: dispatcher ThreadTask slots (I-life-dispatcher-threadslots)
+// ---------------------------------------------------------------------------
+
+// Invariant: every thread that could first-call the dispatcher has a
+// ThreadTask slot: threads[ThreadPool::getThreadId()] must stay in bounds.
+// The vector is sized pool_count + 4 once, while getThreadId() hands out a
+// fresh sequential id to ANY new thread. Nothing checks the index. This test
+// only observes the id counter (it never performs the out-of-bounds
+// threads[id] access itself).
+TEST(InvariantDispatcherSlotsTest, KnownBroken_I_life_dispatcher_threadslots) {
+	auto &dispatcher = g_dispatcher();
+	const int capacity = static_cast<int>(dispatcher.threads.size());
+
+	std::mutex idsMutex;
+	std::vector<int> ids;
+	std::vector<std::jthread> threads;
+	for (int i = 0; i < capacity + 2; ++i) {
+		threads.emplace_back([&ids, &idsMutex] {
+			const int id = ThreadPool::getThreadId();
+			std::scoped_lock lock(idsMutex);
+			ids.push_back(id);
+		});
+	}
+	for (auto &thread : threads) {
+		thread.join();
+	}
+
+	const auto maxId = *std::max_element(ids.begin(), ids.end());
+	EXPECT_LT(maxId, capacity)
+		<< "ThreadPool::getThreadId() handed out id " << maxId << " but Dispatcher::threads only has " << capacity
+		<< " slots (pool+4); the first enqueue from such a thread indexes threads[" << maxId << "] unchecked";
+}
+
+// ---------------------------------------------------------------------------
+// C12: static registries not drained at shutdown
+//      (I-life-zones-static-registry, I-life-decay-static-retention)
+// ---------------------------------------------------------------------------
+
+// These two tests run LAST: Game::shutdown() flips the dispatcher's
+// shuttingDown flag for the rest of the process.
+
+// AGENTS static-ownership gate: global owners of gameplay objects provide an
+// explicit idempotent drain during controlled shutdown. Zone::clearZones()
+// exists but Game::shutdown() never calls it, so zonesByPosition keeps its
+// self-retained shared_ptrs into static destruction.
+TEST(InvariantShutdownDrainTest, KnownBroken_I_life_zones_static_registry) {
+	auto zone = Zone::addZone("inv-shutdown-drain-zone");
+	ASSERT_NE(zone, nullptr) << "test zone must register";
+	zone->addPosition(Position(30001, 30002, 7));
+	ASSERT_FALSE(Zone::zonesByPosition.empty()) << "precondition: the registry holds the zone position";
+
+	g_game().shutdown();
+
+	EXPECT_TRUE(Zone::zonesByPosition.empty())
+		<< "Game::shutdown left " << Zone::zonesByPosition.size()
+		<< " position buckets in Zone::zonesByPosition: the registry and its retained zones are destroyed after main";
+	Zone::zones.clear();
+	Zone::zonesByID.clear();
+	Zone::zonesByPosition.clear();
+}
+
+// Same gate for Decay: decayMap retains shared_ptr<Item> entries through
+// shutdown; no drain exists anywhere.
+TEST(InvariantShutdownDrainTest, KnownBroken_I_life_decay_static_retention) {
+	auto &items = Item::items.getItems();
+	registerItemType(INV_DECAY_ITEM_ID);
+	items[INV_DECAY_ITEM_ID].decayTo = INV_DECAY_TARGET_ID;
+	items[INV_DECAY_ITEM_ID].decayTime = 1000;
+	registerItemType(INV_DECAY_TARGET_ID);
+
+	auto container = std::make_shared<Container>(INV_CONTAINER_ID, 20);
+	items[INV_CONTAINER_ID].maxItems = 20;
+	container->setParent(VirtualCylinder::virtualCylinder);
+
+	auto item = Item::CreateItem(INV_DECAY_ITEM_ID);
+	ASSERT_NE(item, nullptr);
+	container->addThing(item);
+	item->setAttribute(ItemAttribute_t::DURATION, int64_t { 3600000 });
+	g_decay().startDecay(item);
+	ASSERT_FALSE(g_decay().decayMap.empty()) << "precondition: an item is enrolled in the decay map";
+
+	g_game().shutdown();
+
+	EXPECT_TRUE(g_decay().decayMap.empty())
+		<< "Decay::decayMap still holds " << g_decay().decayMap.size()
+		<< " timestamps after Game::shutdown: enrolled items are freed during static destruction";
+}

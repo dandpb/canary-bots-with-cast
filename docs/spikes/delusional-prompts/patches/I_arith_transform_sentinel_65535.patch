@@ -1,0 +1,39 @@
+diff --git a/src/game/game.cpp b/src/game/game.cpp
+index 0db8b45..b2fd6ca
+--- a/src/game/game.cpp
++++ b/src/game/game.cpp
+@@ -3587,7 +3587,14 @@ std::shared_ptr<Item> Game::transformItem(std::shared_ptr<Item> item, uint16_t n
+ 	}
+ 
+ 	// Replacing the the old item with the new while maintaining the old position
+-	auto newItem = item->transform(newId, newCount);
++	// The -1 sentinel means "keep the old subtype": passing it through lets
++	// Item::transform store 65535 as count/charges (uint8-truncated to 255 for
++	// stackables) instead of preserving the old value
++	// (I_arith_transform_sentinel_65535).
++	if (newCount == -1) {
++		newCount = item->getSubType();
++	}
++	auto newItem = item->transform(newId, static_cast<uint16_t>(newCount));
+ 	if (newItem == nullptr) {
+ 		g_logger().error("[{}] new item with id {} is nullptr (ERROR CODE: 02)", __FUNCTION__, newId);
+ 		return nullptr;
+diff --git a/tests/unit/invariants/counterexamples_test.cpp b/tests/unit/invariants/counterexamples_test.cpp
+index 28e40aa..2aa861b
+--- a/tests/unit/invariants/counterexamples_test.cpp
++++ b/tests/unit/invariants/counterexamples_test.cpp
+@@ -127,10 +127,10 @@ protected:
+ 
+ // Invariant: every path that substitutes a new item must preserve the old
+ // subtype/count/charges when Game::transformItem is called with the default
+-// newCount = -1. Today the sentinel -1 reaches Item::transform(uint16_t) as
+-// 65535 and Item's constructor truncates it to 255 (stackable) / 65535
+-// (charges).
+-TEST_F(TransformSentinelTest, KnownBroken_I_arith_transform_sentinel_65535) {
++// newCount = -1. The sentinel used to reach Item::transform(uint16_t) as
++// 65535, truncated to 255 (stackable) / 65535 (charges); Game::transformItem
++// now resolves the sentinel to the old subtype before substituting.
++TEST_F(TransformSentinelTest, Holds_I_arith_transform_sentinel_65535) {
+ 	auto container = std::make_shared<Container>(INV_CONTAINER_ID, 20);
+ 
+ 	auto stackable = Item::CreateItem(INV_STACKABLE_ID, 100);
