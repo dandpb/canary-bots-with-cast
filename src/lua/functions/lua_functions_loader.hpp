@@ -15,6 +15,8 @@
 #include "lua/scripts/script_environment.hpp"
 
 #ifndef USE_PRECOMPILED_HEADERS
+	#include <cmath>
+	#include <limits>
 	#include <memory>
 	#include <string_view>
 	#include <type_traits>
@@ -215,6 +217,15 @@ public:
 	static T getNumber(lua_State* L, int32_t arg, std::source_location location = std::source_location::current()) {
 		auto number = lua_tonumber(L, arg);
 
+		// Converting NaN to an integer or an enum is undefined; read it as the
+		// type's zero instead of relying on what the cast happens to produce.
+		if constexpr (std::is_enum_v<T> || std::is_integral_v<T>) {
+			if (std::isnan(number)) {
+				g_logger().debug("[{}] not a number, setting to default value (0), called line: {}:{}, in {}", __FUNCTION__, location.line(), location.column(), location.function_name());
+				return T(0);
+			}
+		}
+
 		if constexpr (std::is_enum_v<T>) {
 			return static_cast<T>(static_cast<int64_t>(number));
 		}
@@ -224,6 +235,19 @@ public:
 				if (number < 0) {
 					g_logger().debug("[{}] overflow, setting to default unsigned value (0), called line: {}:{}, in {}", __FUNCTION__, location.line(), location.column(), location.function_name());
 					return T(0);
+				}
+			}
+			// Values beyond T's range were silently static_cast-truncated
+			// (70000 -> 4464 for uint16_t) and accepted as valid binding
+			// arguments; clamp to the type's boundary instead
+			// (I_arith_lua_getnumber_truncate).
+			if (number >= static_cast<long double>(std::numeric_limits<T>::max())) {
+				g_logger().debug("[{}] overflow, clamping to the type's max, called line: {}:{}, in {}", __FUNCTION__, location.line(), location.column(), location.function_name());
+				return std::numeric_limits<T>::max();
+			}
+			if constexpr (std::is_signed_v<T>) {
+				if (number <= static_cast<long double>(std::numeric_limits<T>::lowest())) {
+					return std::numeric_limits<T>::lowest();
 				}
 			}
 			return static_cast<T>(number);

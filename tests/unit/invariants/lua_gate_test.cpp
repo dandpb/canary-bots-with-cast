@@ -12,6 +12,7 @@
 #include "server/network/message/networkmessage.hpp"
 
 #include <algorithm>
+#include <limits>
 #include <string>
 
 namespace {
@@ -133,18 +134,29 @@ TEST(InvariantLuaMoneyGateTest, Holds_I_lua_money_gate_production) {
 // C9: Lua::getNumber range handling
 // ---------------------------------------------------------------------------
 
-// Broken: values beyond T's max are silently static_cast-truncated
-// (70000 -> 4464 for uint16_t), with no clamp, no error and no log. The
-// negative-to-zero side of the same helper is covered by
-// Holds_I_lua_getnumber_negative_unsigned_zero below.
-TEST(InvariantGetNumberTest, KnownBroken_I_arith_lua_getnumber_truncate) {
-	SimpleLuaState state;
-	lua_pushnumber(state.state(), 70000.0);
-	const auto truncated = Lua::getNumber<uint16_t>(state.state(), 1);
-	EXPECT_EQ(truncated, 65535)
-		<< "getNumber<uint16_t>(70000) must clamp (or reject), but silently truncated to " << truncated
-		<< " (= 70000 mod 65536), accepted by the binding as a valid value";
-}
+// Values beyond T's max used to be silently static_cast-truncated
+// (70000 -> 4464 for uint16_t), with no clamp, no error and no log; the
+// helper now clamps to T's max. The negative-to-zero side of the same helper
+// is covered by Holds_I_lua_getnumber_negative_unsigned_zero below.
+	TEST(InvariantGetNumberTest, Holds_I_arith_lua_getnumber_truncate) {
+		SimpleLuaState state;
+		lua_pushnumber(state.state(), 70000.0);
+		const auto truncated = Lua::getNumber<uint16_t>(state.state(), 1);
+		EXPECT_EQ(truncated, 65535)
+			<< "getNumber<uint16_t>(70000) must clamp (or reject), but silently truncated to " << truncated
+			<< " (= 70000 mod 65536), accepted by the binding as a valid value";
+		EXPECT_EQ(Lua::getNumber<int16_t>(state.state(), 1), std::numeric_limits<int16_t>::max()) << "the signed upper boundary clamps as well";
+
+		lua_pop(state.state(), 1);
+		lua_pushnumber(state.state(), -70000.0);
+		EXPECT_EQ(Lua::getNumber<int16_t>(state.state(), 1), std::numeric_limits<int16_t>::min()) << "the signed lower boundary must clamp, not wrap";
+
+		// NaN has no integer value: converting it is undefined, so it reads as 0.
+		lua_pop(state.state(), 1);
+		lua_pushnumber(state.state(), std::numeric_limits<double>::quiet_NaN());
+		EXPECT_EQ(Lua::getNumber<uint16_t>(state.state(), 1), 0) << "NaN on an unsigned binding";
+		EXPECT_EQ(Lua::getNumber<int32_t>(state.state(), 1), 0) << "NaN on a signed binding";
+	}
 
 // Holds: negative numbers coerced to unsigned bindings yield 0, not the
 // two's-complement truncation (guard exists in the helper).
