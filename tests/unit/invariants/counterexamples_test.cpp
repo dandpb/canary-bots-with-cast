@@ -258,9 +258,10 @@ protected:
 
 // Invariant: entries of the static mute-escalation map are eventually removed
 // (bounded memory). Today nothing in the codebase ever erases from it: every
-// player who has ever been muted leaves one entry behind for the life of the
-// process, and the count escalates forever.
-TEST_F(MuteMapTest, KnownBroken_I_life_mutecount_map_unbounded) {
+// player who has ever been muted left one entry behind for the life of the
+// process and the count escalated forever; the destructor now releases the
+// entry when the player object dies.
+TEST_F(MuteMapTest, Holds_I_life_mutecount_map_unbounded) {
 	constexpr uint32_t kRetiredPlayers = 3;
 	std::vector<std::shared_ptr<Player>> players;
 	for (uint32_t i = 0; i < kRetiredPlayers; ++i) {

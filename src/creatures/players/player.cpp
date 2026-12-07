@@ -172,6 +172,11 @@ Player::Player(std::shared_ptr<ProtocolGame> p) :
 }
 
 Player::~Player() {
+	// The static mute-escalation map had no removal path: every player who
+	// was ever muted left one entry (with its escalation counter) behind for
+	// the life of the process. Release it when the player is destroyed
+	// (I_life_mutecount_map_unbounded).
+	muteCountMap.erase(guid);
 	for (const auto &item : inventory) {
 		if (item) {
 			item->resetParent();
