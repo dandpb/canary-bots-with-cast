@@ -1,0 +1,383 @@
+diff --git a/E:/Development/tibia/.scratch/zcode-canary-spikes/split-a/full/src/map/spectators.hpp b/E:/Development/tibia/.scratch/zcode-canary-spikes/split-b/spectators.hpp
+index 7341bd6b4..0e562a638 100644
+--- a/src/map/spectators.hpp
++++ b/src/map/spectators.hpp
+@@ -9,6 +9,8 @@
+ 
+ #pragma once
+ 
++#include "game/movement/position.hpp"
++
+ class Creature;
+ class Player;
+ class Monster;
+@@ -18,6 +20,25 @@ struct Position;
+ // Forward declaration para CreatureVector
+ using CreatureVector = std::vector<std::shared_ptr<Creature>>;
+ 
++// One region-index registration of a cached snapshot: everything the
++// invalidation test needs, so a tile change never touches the cache map for
++// candidates outside its coverage.
++struct SpectatorRegionRef {
++	Position center;
++	int32_t minRangeX;
++	int32_t maxRangeX;
++	int32_t minRangeY;
++	int32_t maxRangeY;
++	uint8_t centerZ;
++	uint8_t zMin;
++	uint8_t zMax;
++	// The entry this registration was made for. Invalidation prunes a stale
++	// entry from the one block it walks; the registrations it left in other
++	// blocks then name an entry that is gone, or a newer one at the same
++	// center, and are dropped on sight by this number.
++	uint64_t serial;
++};
++
+ struct SpectatorsCache {
+ 	struct FloorData {
+ 		std::optional<CreatureVector> floor;
+@@ -33,12 +54,29 @@ struct SpectatorsCache {
+ 	FloorData monsters;
+ 	FloorData npcs;
+ 	FloorData players;
++
++	// Region-block keys this entry registered itself under for per-area
++	// invalidation. Empty while the entry is not registered (during creation).
++	std::vector<uint64_t> blocks;
++	// Identity shared with the entry's registrations (see SpectatorRegionRef).
++	uint64_t serial { 0 };
++
++	// False after invalidation dropped every list: the entry is a shell until
++	// its center is queried again (or a tile it covers changes, which prunes it).
++	[[nodiscard]] bool hasSnapshot() const {
++		return creatures.floor || creatures.multiFloor || monsters.floor || monsters.multiFloor || npcs.floor || npcs.multiFloor || players.floor || players.multiFloor;
++	}
+ };
+ 
+ class Spectators {
+ public:
+ 	static void clearCache();
+ 
++	// A creature entered or left the tile at `pos`. Drops the lists of only
++	// the cached snapshots whose coverage contains that tile, instead of
++	// discarding every cached snapshot on the map.
++	static void invalidateTile(const Position &pos);
++
+ 	template <typename T>
+ 		requires std::is_base_of_v<Creature, T>
+ 	Spectators find(const Position &centerPos, bool multifloor = false, int32_t minRangeX = 0, int32_t maxRangeX = 0, int32_t minRangeY = 0, int32_t maxRangeY = 0, bool useCache = true) {
+@@ -117,6 +155,19 @@ public:
+ 
+ private:
+ 	static phmap::flat_hash_map<Position, SpectatorsCache> spectatorsCache;
++	// Region block key -> registrations of the cached entries whose coverage
++	// reaches into that block. The per-area index behind invalidateTile.
++	static phmap::flat_hash_map<uint64_t, std::vector<SpectatorRegionRef>> spectatorRegionIndex;
++
++	// The z window getSpectators scans for a multifloor query at centerZ.
++	static void spectatorZRange(uint8_t centerZ, uint8_t &minRangeZ, uint8_t &maxRangeZ);
++	// Whether a cached registration's coverage contains the tile (with the z
++	// parallax shift the multifloor scan applies).
++	static bool entryCoversTile(const SpectatorRegionRef &ref, const Position &tile);
++	// (Re)register the entry in every region block its coverage may reach.
++	static void registerSpectatorEntry(const Position &center, SpectatorsCache &cache);
++	// Remove the entry's registrations; block keys may keep empty vectors.
++	static void unregisterSpectatorEntry(SpectatorsCache &cache);
+ 
+ 	Spectators find(const Position &centerPos, bool multifloor = false, bool onlyPlayers = false, bool onlyMonsters = false, bool onlyNpcs = false, int32_t minRangeX = 0, int32_t maxRangeX = 0, int32_t minRangeY = 0, int32_t maxRangeY = 0, bool useCache = true);
+ 	CreatureVector getSpectators(const Position &centerPos, bool multifloor = false, bool onlyPlayers = false, bool onlyMonsters = false, bool onlyNpcs = false, int32_t minRangeX = 0, int32_t maxRangeX = 0, int32_t minRangeY = 0, int32_t maxRangeY = 0);
+diff --git a/E:/Development/tibia/.scratch/zcode-canary-spikes/split-a/full/src/map/spectators.cpp b/E:/Development/tibia/.scratch/zcode-canary-spikes/split-b/spectators.cpp
+index 948652c25..ceb28f0d0 100644
+--- a/src/map/spectators.cpp
++++ b/src/map/spectators.cpp
+@@ -13,6 +13,7 @@
+ #include "game/game.hpp"
+ 
+ phmap::flat_hash_map<Position, SpectatorsCache> Spectators::spectatorsCache;
++phmap::flat_hash_map<uint64_t, std::vector<SpectatorRegionRef>> Spectators::spectatorRegionIndex;
+ 
+ namespace {
+ 	void deduplicateCreatureSnapshot(CreatureVector &creatures) {
+@@ -31,10 +32,169 @@ namespace {
+ 
+ 		creatures = std::move(uniqueCreatures);
+ 	}
++
++	// A cached snapshot covers a box around its center. Per-area invalidation
++	// walks one 32x32 block of the map per changed tile, and each block holds
++	// only the registrations whose coverage reaches into it, so a tile change
++	// tests a handful of candidates instead of the whole cache.
++	constexpr int32_t REGION_BLOCK_SHIFT = 5;
++	constexpr int32_t REGION_BLOCK_SIZE = 1 << REGION_BLOCK_SHIFT;
++	// Safety margin on every coverage edge: a rounding mistake in the geometry
++	// below may then only over-invalidate (rebuild one tile early), never keep
++	// a stale snapshot.
++	constexpr int32_t COVERAGE_MARGIN = 1;
++	// Cached snapshots own creatures, so the cache must not grow without end
++	// on quiet areas of the map. Past this bound the cache falls back to the
++	// old full wipe; scans rebuild it with identical results.
++	constexpr size_t SPECTATOR_CACHE_MAX_ENTRIES = 65536;
++
++	// Identity of a cache entry, shared with its registrations (see
++	// SpectatorRegionRef).
++	uint64_t spectatorEntrySerial = 0;
++
++	uint64_t regionBlockKey(int32_t x, int32_t y) {
++		const auto bx = static_cast<uint32_t>(x >> REGION_BLOCK_SHIFT);
++		const auto by = static_cast<uint32_t>(y >> REGION_BLOCK_SHIFT);
++		return (static_cast<uint64_t>(bx) << 32) | by;
++	}
++}
++
++void Spectators::spectatorZRange(uint8_t centerZ, uint8_t &minRangeZ, uint8_t &maxRangeZ) {
++	// The same branches as the multifloor scan itself, so coverage matches
++	// what was built.
++	if (centerZ > MAP_INIT_SURFACE_LAYER) {
++		minRangeZ = static_cast<uint8_t>(std::max<int8_t>(centerZ - MAP_LAYER_VIEW_LIMIT, 0u));
++		maxRangeZ = static_cast<uint8_t>(std::min<int8_t>(centerZ + MAP_LAYER_VIEW_LIMIT, MAP_MAX_LAYERS - 1));
++	} else if (centerZ == MAP_INIT_SURFACE_LAYER - 1) {
++		minRangeZ = 0;
++		maxRangeZ = static_cast<uint8_t>((MAP_INIT_SURFACE_LAYER - 1) + MAP_LAYER_VIEW_LIMIT);
++	} else if (centerZ == MAP_INIT_SURFACE_LAYER) {
++		minRangeZ = 0;
++		maxRangeZ = static_cast<uint8_t>(MAP_INIT_SURFACE_LAYER + MAP_LAYER_VIEW_LIMIT);
++	} else {
++		minRangeZ = 0;
++		maxRangeZ = MAP_INIT_SURFACE_LAYER;
++	}
++}
++
++bool Spectators::entryCoversTile(const SpectatorRegionRef &ref, const Position &tile) {
++	const int32_t minX = ref.center.x + ref.minRangeX - COVERAGE_MARGIN;
++	const int32_t maxX = ref.center.x + ref.maxRangeX + COVERAGE_MARGIN;
++	const int32_t minY = ref.center.y + ref.minRangeY - COVERAGE_MARGIN;
++	const int32_t maxY = ref.center.y + ref.maxRangeY + COVERAGE_MARGIN;
++
++	// Floor snapshots hold exactly the center floor with the unshifted box.
++	if (tile.z == ref.centerZ && tile.x >= minX && tile.x <= maxX && tile.y >= minY && tile.y <= maxY) {
++		return true;
++	}
++
++	// Multi-floor snapshots accept a creature at z with the z parallax shift
++	// getSpectators applies: cpos.x - (center.z - cpos.z).
++	if (tile.z < ref.zMin || tile.z > ref.zMax) {
++		return false;
++	}
++	const int32_t shiftedX = tile.x + tile.z - ref.centerZ;
++	const int32_t shiftedY = tile.y + tile.z - ref.centerZ;
++	return shiftedX >= minX && shiftedX <= maxX && shiftedY >= minY && shiftedY <= maxY;
++}
++
++void Spectators::registerSpectatorEntry(const Position &center, SpectatorsCache &cache) {
++	uint8_t minRangeZ = 0;
++	uint8_t maxRangeZ = 0;
++	spectatorZRange(center.z, minRangeZ, maxRangeZ);
++
++	const SpectatorRegionRef ref {
++		.center = center,
++		.minRangeX = cache.minRangeX,
++		.maxRangeX = cache.maxRangeX,
++		.minRangeY = cache.minRangeY,
++		.maxRangeY = cache.maxRangeY,
++		.centerZ = center.z,
++		.zMin = minRangeZ,
++		.zMax = maxRangeZ,
++		.serial = cache.serial,
++	};
++
++	// Blocks overlapped by the coverage x/y with the widest z parallax shift
++	// on either side, so every tile the scan could have read registers.
++	const int32_t covMinX = center.x + cache.minRangeX + static_cast<int32_t>(center.z) - maxRangeZ - COVERAGE_MARGIN;
++	const int32_t covMaxX = center.x + cache.maxRangeX + static_cast<int32_t>(center.z) - minRangeZ + COVERAGE_MARGIN;
++	const int32_t covMinY = center.y + cache.minRangeY + static_cast<int32_t>(center.z) - maxRangeZ - COVERAGE_MARGIN;
++	const int32_t covMaxY = center.y + cache.maxRangeY + static_cast<int32_t>(center.z) - minRangeZ + COVERAGE_MARGIN;
++
++	const int32_t blockMinX = std::max(covMinX, 0) >> REGION_BLOCK_SHIFT;
++	const int32_t blockMaxX = std::max(std::min(covMaxX, 0xFFFF), 0) >> REGION_BLOCK_SHIFT;
++	const int32_t blockMinY = std::max(covMinY, 0) >> REGION_BLOCK_SHIFT;
++	const int32_t blockMaxY = std::max(std::min(covMaxY, 0xFFFF), 0) >> REGION_BLOCK_SHIFT;
++
++	cache.blocks.reserve(cache.blocks.size() + static_cast<size_t>((blockMaxX - blockMinX + 1) * (blockMaxY - blockMinY + 1)));
++	for (int32_t bx = blockMinX; bx <= blockMaxX; ++bx) {
++		for (int32_t by = blockMinY; by <= blockMaxY; ++by) {
++			const auto key = regionBlockKey(bx << REGION_BLOCK_SHIFT, by << REGION_BLOCK_SHIFT);
++			spectatorRegionIndex[key].emplace_back(ref);
++			cache.blocks.emplace_back(key);
++		}
++	}
++}
++
++void Spectators::unregisterSpectatorEntry(SpectatorsCache &cache) {
++	// Block keys keep their (possibly empty) registration vectors, so no
++	// erase here can invalidate a block iterator.
++	for (const auto key : cache.blocks) {
++		if (auto it = spectatorRegionIndex.find(key); it != spectatorRegionIndex.end()) {
++			auto &registrations = it->second;
++			if (const auto refIt = std::ranges::find_if(registrations, [&cache](const SpectatorRegionRef &ref) { return ref.serial == cache.serial; }); refIt != registrations.end()) {
++				registrations.erase(refIt);
++			}
++		}
++	}
++	cache.blocks.clear();
+ }
+ 
+ void Spectators::clearCache() {
+ 	spectatorsCache.clear();
++	spectatorRegionIndex.clear();
++}
++
++void Spectators::invalidateTile(const Position &tile) {
++	const auto blockIt = spectatorRegionIndex.find(regionBlockKey(tile.x, tile.y));
++	if (blockIt == spectatorRegionIndex.end()) {
++		return;
++	}
++
++	auto &registrations = blockIt->second;
++	for (size_t index = 0; index < registrations.size();) {
++		if (!entryCoversTile(registrations[index], tile)) {
++			++index;
++			continue;
++		}
++
++		const auto entryIt = spectatorsCache.find(registrations[index].center);
++		if (entryIt != spectatorsCache.end() && entryIt->second.serial == registrations[index].serial) {
++			auto &cache = entryIt->second;
++			if (cache.hasSnapshot()) {
++				// Snapshots own their creatures: release them now, as the full
++				// wipe this replaces did, rather than when the entry is queried
++				// again. The lists are dropped, not emptied: an emptied list
++				// would still answer the next query of its type from the cache.
++				// The entry keeps its registration, so the next query at its
++				// center rescans into it without touching the index.
++				cache.creatures = {};
++				cache.monsters = {};
++				cache.npcs = {};
++				cache.players = {};
++				++index;
++				continue;
++			}
++			// Already invalid and still not queried again: prune it, so that
++			// busy tiles do not accumulate shells to walk.
++			spectatorsCache.erase(entryIt);
++		}
++		// A registration of a pruned entry: swap it out and test the element
++		// that takes its place.
++		registrations[index] = registrations.back();
++		registrations.pop_back();
++	}
+ }
+ 
+ Spectators &Spectators::insert(const std::shared_ptr<Creature> &creature) {
+@@ -101,9 +261,7 @@ bool Spectators::checkCache(const SpectatorsCache::FloorData &specData, bool onl
+ 			const bool typeMatches = onlyPlayers ? creature->getPlayerRaw() != nullptr
+ 				: onlyMonsters                      ? creature->getMonsterRaw() != nullptr
+ 				: onlyNpcs                          ? creature->getNpcRaw() != nullptr
+-				                                   : true;
+-			// Every request is filtered by distance, an all-creatures request too:
+-			// it used to be handed the whole list whatever range it asked for.
++													: true;
+ 			if (typeMatches
+ 			    && centerPos.x - specPos.x >= minRangeX
+ 			    && centerPos.y - specPos.y >= minRangeY
+@@ -126,19 +284,7 @@ CreatureVector Spectators::getSpectators(const Position &centerPos, bool multifl
+ 	uint8_t maxRangeZ = centerPos.z;
+ 
+ 	if (multifloor) {
+-		if (centerPos.z > MAP_INIT_SURFACE_LAYER) {
+-			minRangeZ = static_cast<uint8_t>(std::max<int8_t>(centerPos.z - MAP_LAYER_VIEW_LIMIT, 0u));
+-			maxRangeZ = static_cast<uint8_t>(std::min<int8_t>(centerPos.z + MAP_LAYER_VIEW_LIMIT, MAP_MAX_LAYERS - 1));
+-		} else if (centerPos.z == MAP_INIT_SURFACE_LAYER - 1) {
+-			minRangeZ = 0;
+-			maxRangeZ = (MAP_INIT_SURFACE_LAYER - 1) + MAP_LAYER_VIEW_LIMIT;
+-		} else if (centerPos.z == MAP_INIT_SURFACE_LAYER) {
+-			minRangeZ = 0;
+-			maxRangeZ = MAP_INIT_SURFACE_LAYER + MAP_LAYER_VIEW_LIMIT;
+-		} else {
+-			minRangeZ = 0;
+-			maxRangeZ = MAP_INIT_SURFACE_LAYER;
+-		}
++		spectatorZRange(centerPos.z, minRangeZ, maxRangeZ);
+ 	}
+ 
+ 	const int32_t min_y = centerPos.y + minRangeY;
+@@ -226,6 +372,9 @@ Spectators Spectators::find(const Position &centerPos, bool multifloor, bool onl
+ 			cache.minRangeY = minRangeY = std::min<int32_t>(minRangeY, cache.minRangeY);
+ 			cache.maxRangeX = maxRangeX = std::max<int32_t>(maxRangeX, cache.maxRangeX);
+ 			cache.maxRangeY = maxRangeY = std::max<int32_t>(maxRangeY, cache.maxRangeY);
++			// The coverage grew, so the per-area registration must follow it.
++			unregisterSpectatorEntry(cache);
++			registerSpectatorEntry(centerPos, cache);
+ 			// The other lists of this entry were scanned with the narrower
+ 			// range: drop them, each is rescanned when its type is asked for.
+ 			cache.creatures = {};
+@@ -261,8 +410,21 @@ Spectators Spectators::find(const Position &centerPos, bool multifloor, bool onl
+ 
+ 	auto spectators = getSpectators(centerPos, multifloor, onlyPlayers, onlyMonsters, onlyNpcs, minRangeX, maxRangeX, minRangeY, maxRangeY);
+ 
++	// Unbounded growth guard, checked before the new entry owns anything: on
++	// quiet map areas snapshots would otherwise accumulate forever. Behaves
++	// like the old full wipe; every later query rebuilds its scan with
++	// identical results.
++	if (!cacheFound && spectatorsCache.size() >= SPECTATOR_CACHE_MAX_ENTRIES) {
++		clearCache();
++	}
++
+ 	// It is necessary to create the cache even if no spectators is found, so that there is no future query.
+ 	auto &cache = cacheFound ? it->second : spectatorsCache.emplace(centerPos, SpectatorsCache { .minRangeX = minRangeX, .maxRangeX = maxRangeX, .minRangeY = minRangeY, .maxRangeY = maxRangeY, .creatures = {}, .monsters = {}, .npcs = {}, .players = {} }).first->second;
++	if (!cacheFound) {
++		cache.serial = ++spectatorEntrySerial;
++		registerSpectatorEntry(centerPos, cache);
++	}
++
+ 	// Every cached list is a scan over the entry's whole range: a list scanned
+ 	// for a narrower request would later be served as it is to a full-range
+ 	// request of its type. A narrower miss is answered and not kept.
+diff --git a/E:/Development/tibia/.scratch/zcode-canary-spikes/split-a/full/src/items/tile.cpp b/E:/Development/tibia/.scratch/zcode-canary-spikes/split-b/tile.cpp
+index 9c1687590..1ab43f314 100644
+--- a/src/items/tile.cpp
++++ b/src/items/tile.cpp
+@@ -1168,7 +1168,7 @@ void Tile::addThing(int32_t, const std::shared_ptr<Thing> &thing) {
+ 
+ 	const auto &creature = thing->getCreature();
+ 	if (creature) {
+-		Spectators::clearCache();
++		Spectators::invalidateTile(getPosition());
+ 		creature->setParent(static_self_cast<Tile>());
+ 
+ 		CreatureVector* creatures = makeCreatures();
+@@ -1385,7 +1385,7 @@ void Tile::removeThing(const std::shared_ptr<Thing> &thing, uint32_t count) {
+ 		if (creatures) {
+ 			const auto it = std::ranges::find(*creatures, thing);
+ 			if (it != creatures->end()) {
+-				Spectators::clearCache();
++				Spectators::invalidateTile(getPosition());
+ 				creatures->erase(it);
+ 				g_game().map.markNavigationOccupancyChanged(getPosition());
+ 			}
+@@ -1800,7 +1800,7 @@ void Tile::internalAddThing(uint32_t, const std::shared_ptr<Thing> &thing) {
+ 
+ 	const auto &creature = thing->getCreature();
+ 	if (creature) {
+-		Spectators::clearCache();
++		Spectators::invalidateTile(getPosition());
+ 
+ 		CreatureVector* creatures = makeCreatures();
+ 		creatures->insert(creatures->begin(), creature);
+diff --git a/E:/Development/tibia/.scratch/zcode-canary-spikes/split-a/full/src/creatures/monsters/monster.cpp b/E:/Development/tibia/.scratch/zcode-canary-spikes/split-b/monster.cpp
+index 2e3cc368b..e2a0322ed 100644
+--- a/src/creatures/monsters/monster.cpp
++++ b/src/creatures/monsters/monster.cpp
+@@ -771,7 +771,11 @@ void Monster::updateTargetList() {
+ 		visiblePlayerSpectatorIds.clear();
+ 	}
+ 	const bool monsterPerfTestFriendlyFire = g_configManager().getBoolean(MONSTER_PERF_TEST_FRIENDLY_FIRE);
+-	for (const auto &spectator : Spectators().find<Creature>(position, true, 0, 0, 0, 0, false)) {
++	// Cached: the spectator cache invalidates per area on every creature step
++	// (Spectators::invalidateTile), so a cached snapshot equals the fresh scan
++	// this call used to take on every think. Idling monsters re-query the same
++	// spot once per second; the cache turns that into a lookup.
++	for (const auto &spectator : Spectators().find<Creature>(position, true, 0, 0, 0, 0, true)) {
+ 		if (spectator.get() != this && canSee(spectator->getPosition())) {
+ 			addVisiblePlayerSpectator(spectator);
+ 			onCreatureFound(spectator, false, monsterPerfTestFriendlyFire);
