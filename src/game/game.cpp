@@ -3587,7 +3587,14 @@ std::shared_ptr<Item> Game::transformItem(std::shared_ptr<Item> item, uint16_t n
 	}
 
 	// Replacing the the old item with the new while maintaining the old position
-	auto newItem = item->transform(newId, newCount);
+	// The -1 sentinel means "keep the old subtype": passing it through lets
+	// Item::transform store 65535 as count/charges (uint8-truncated to 255 for
+	// stackables) instead of preserving the old value
+	// (I_arith_transform_sentinel_65535).
+	if (newCount == -1) {
+		newCount = item->getSubType();
+	}
+	auto newItem = item->transform(newId, static_cast<uint16_t>(newCount));
 	if (newItem == nullptr) {
 		g_logger().error("[{}] new item with id {} is nullptr (ERROR CODE: 02)", __FUNCTION__, newId);
 		return nullptr;

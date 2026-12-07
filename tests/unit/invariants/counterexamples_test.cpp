@@ -127,10 +127,10 @@ protected:
 
 // Invariant: every path that substitutes a new item must preserve the old
 // subtype/count/charges when Game::transformItem is called with the default
-// newCount = -1. Today the sentinel -1 reaches Item::transform(uint16_t) as
-// 65535 and Item's constructor truncates it to 255 (stackable) / 65535
-// (charges).
-TEST_F(TransformSentinelTest, KnownBroken_I_arith_transform_sentinel_65535) {
+// newCount = -1. The sentinel used to reach Item::transform(uint16_t) as
+// 65535, truncated to 255 (stackable) / 65535 (charges); Game::transformItem
+// now resolves the sentinel to the old subtype before substituting.
+TEST_F(TransformSentinelTest, Holds_I_arith_transform_sentinel_65535) {
 	auto container = std::make_shared<Container>(INV_CONTAINER_ID, 20);
 
 	auto stackable = Item::CreateItem(INV_STACKABLE_ID, 100);
