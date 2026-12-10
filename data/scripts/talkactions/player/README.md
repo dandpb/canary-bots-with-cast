@@ -15,6 +15,7 @@ Package implementation for `data/scripts/talkactions/player`, providing componen
 - `botParty.onSay` (`[bot_party.lua:botParty.onSay]`)
 - `talk.onSay` (`[brain.lua:talk.onSay]`)
 - `!livestream` (`[livestream_system.lua]`): Player livestream management talkaction (`on`, `off`, `desc`, `password`, `kick`, `ban`, `unban`, `bans`, `mute`, `unmute`, `mutes`, `show`, `status`).
+- `!autoloot` (`[auto_loot.lua]`): AutoLoot switch (`off`, `on` = regular kills, `all` = including bosses); the confirmation names the `autoLootMinRarity` floor.
 
 ## Invariants
 - None

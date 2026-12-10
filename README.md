@@ -236,6 +236,7 @@ Optional GPT-6 Luna party companions (Responses, Decisions, persistent contextua
 | `/party leave` | Dismiss your party bots (each rolls its next activity from where it stands) |
 | *(client invite)* | Inviting a bot from the game client works too — it accepts after 1.5-4.5s unless it's mid-fight or on a bot party hunt |
 | `!livestream on` · `!livestream off` | Start / stop streaming your character (upstream's player livestream) |
+| `!autoloot off` · `!autoloot on` · `!autoloot all` | AutoLoot (needs `autoLoot = true`): drops go straight to your containers without opening the corpse. With `autoLootMinRarity = 3` only Rare or Very Rare drops do; everything else stays on the corpse for you to check |
 | `/cast on` · `/cast off` | This fork's player cast. Available when `allowPlayerCast = true` in `config.lua` (default `false`) |
 | `/house "<name>" owner` | Claim a free bot house (needs no house + enough gold for rent) |
 | `/house "<name>" sub-owner` | Become sub-owner of a bot house |
@@ -252,7 +253,7 @@ All **241** `bot*` keys live in `config.lua` — there is deliberately no second
 config file. Note that `config.lua.dist` includes a trailing `-- Solo + bots: preset CASUAL`
 section that overrides selected defaults (e.g., `rateUseStages = true`, `rateLoot = 3`,
 `rateSpawn = 3`, `deathLosePercent = 0`, `botGangEnable = false`, `botGangTargetPlayers = false`,
-`botMarketAcceptChancePct = 60`, `autoLoot = true`, `autoBank = true`). Changing a **value** is hot
+`botMarketAcceptChancePct = 60`, `autoLoot = true`, `autoLootMinRarity = 3`, `autoBank = true`). Changing a **value** is hot
 (`/cavebot _global reloadconfig`); adding or renaming a key needs a rebuild.
 
 ```lua
