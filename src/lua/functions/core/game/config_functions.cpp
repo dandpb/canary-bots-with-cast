@@ -51,6 +51,7 @@ void ConfigFunctions::init(lua_State* L) {
 	Lua::registerVariable(L, "configKeys", "FORCE_LOGOUT_ON_CONNECTION_LOSS", static_cast<lua_Number>(FORCE_LOGOUT_ON_CONNECTION_LOSS));
 	// Appended beyond magic_enum's range to preserve existing bot config ordinals.
 	Lua::registerVariable(L, "configKeys", "BOT_POPULATION_REFERENCE_BOTS", static_cast<lua_Number>(BOT_POPULATION_REFERENCE_BOTS));
+	Lua::registerVariable(L, "configKeys", "AUTOLOOT_MIN_RARITY", static_cast<lua_Number>(AUTOLOOT_MIN_RARITY));
 }
 
 int ConfigFunctions::luaConfigManagerGetString(lua_State* L) {

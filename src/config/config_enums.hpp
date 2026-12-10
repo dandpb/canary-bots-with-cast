@@ -502,4 +502,6 @@ enum ConfigKey_t : uint16_t {
 	BOT_LEARNING_CONFIG_KEYS(BOT_CFG_ENUMERATOR, BOT_CFG_ENUMERATOR, BOT_CFG_ENUMERATOR)
 #undef BOT_CFG_ENUMERATOR
 	BOT_POPULATION_REFERENCE_BOTS,
+	// AutoLoot rarity floor. Appended last for the same reason as the keys above: nothing shifts.
+	AUTOLOOT_MIN_RARITY,
 };

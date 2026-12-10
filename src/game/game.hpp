@@ -312,6 +312,10 @@ public:
 	[[nodiscard]] static uint16_t calculateHighscorePages(uint32_t totalEntries, uint8_t entriesPerPage);
 	[[nodiscard]] static uint16_t resolveRandomMountClientId(const Mounts &mounts, uint8_t randomMountId);
 	[[nodiscard]] static bool outfitAppearanceSupportsMount(const Canary::protobuf::appearances::Appearance &appearance);
+	// Item ids of a loot table that AutoLoot may collect under a rarity floor: an id qualifies only when
+	// its most common entry is still rare enough. Classes are the bestiary's (IOBestiary::calculateDifficult),
+	// clamped to 0..4; 0 keeps every id.
+	[[nodiscard]] static std::set<uint16_t> autoLootRareItemIds(int32_t minRarity, const std::vector<LootBlock> &lootList);
 	static std::string getSkillNameById(uint8_t &skill);
 
 	// House Auction
@@ -407,7 +411,8 @@ public:
 	void playerSetFightModes(uint32_t playerId, FightMode_t fightMode, bool chaseMode, bool secureMode, PvpMode_t pvpMode = PVP_MODE_DOVE);
 	void playerLookAt(uint32_t playerId, uint16_t itemId, const Position &pos, uint8_t stackPos);
 	void playerLookInBattleList(uint32_t playerId, uint32_t creatureId);
-	void playerQuickLootCorpse(const std::shared_ptr<Player> &player, const std::shared_ptr<Container> &corpse, const Position &position, bool notify = true);
+	// autoLootOnly, when set, restricts the collection to these item ids (AutoLoot's rare drops).
+	void playerQuickLootCorpse(const std::shared_ptr<Player> &player, const std::shared_ptr<Container> &corpse, const Position &position, bool notify = true, const std::set<uint16_t> *autoLootOnly = nullptr);
 	void playerQuickLoot(uint32_t playerId, const Position &pos, uint16_t itemId, uint8_t stackPos, const std::shared_ptr<Item> &defaultItem = nullptr, bool lootAllCorpses = false, bool autoLoot = false);
 	void playerLootAllCorpses(const std::shared_ptr<Player> &player, const Position &pos, bool lootAllCorpses);
 	void playerLootNearbyCorpses(const std::shared_ptr<Player> &player, uint16_t radius);

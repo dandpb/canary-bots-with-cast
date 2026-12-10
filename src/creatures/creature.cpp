@@ -13,6 +13,7 @@
 #include "creatures/combat/condition.hpp"
 #include "creatures/combat/combat.hpp"
 #include "creatures/monsters/monster.hpp"
+#include "creatures/monsters/monsters.hpp"
 #include "creatures/players/grouping/party.hpp"
 #include "game/game.hpp"
 #include "game/scheduling/dispatcher.hpp"
@@ -811,10 +812,20 @@ bool Creature::dropCorpse(const std::shared_ptr<Creature> &lastHitCreature, cons
 				auto isReachable = g_game().map.getPathMatching(player->getPosition(), dirList, FrozenPathingConditionCall(corpse->getPosition()), fpp);
 
 				if (player->checkAutoLoot(monster->isRewardBoss()) && isReachable) {
-					g_dispatcher().addEvent([player, corpseContainer, corpsePosition = corpse->getPosition()] {
-						g_game().playerQuickLootCorpse(player, corpseContainer, corpsePosition);
-					},
-					                        "Game::playerQuickLootCorpse");
+					// autoLootMinRarity keeps the common drops on the corpse: above zero the event only collects
+					// the ids the loot table classes as rare enough, and a table without any schedules nothing.
+					const int32_t minRarity = g_configManager().getNumber(AUTOLOOT_MIN_RARITY);
+					std::set<uint16_t> rareItemIds;
+					const auto &monsterType = monster->getMonsterType();
+					if (minRarity > 0 && monsterType) {
+						rareItemIds = Game::autoLootRareItemIds(minRarity, monsterType->info.lootItems);
+					}
+					if (minRarity <= 0 || !rareItemIds.empty()) {
+						g_dispatcher().addEvent([player, corpseContainer, corpsePosition = corpse->getPosition(), rareItemIds, rareOnly = minRarity > 0] {
+							g_game().playerQuickLootCorpse(player, corpseContainer, corpsePosition, true, rareOnly ? &rareItemIds : nullptr);
+						},
+						                        "Game::playerQuickLootCorpse");
+					}
 				}
 
 				corpse->sendUpdateToClient(player);

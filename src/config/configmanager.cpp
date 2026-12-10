@@ -218,6 +218,8 @@ bool ConfigManager::load() {
 	loadBoolConfig(L, ALLOW_RELOAD, "allowReload", false);
 	loadBoolConfig(L, AUTOBANK, "autoBank", false);
 	loadBoolConfig(L, AUTOLOOT, "autoLoot", false);
+	// Lowest bestiary loot class AutoLoot collects (0 = every item), kept beside the switch it refines.
+	loadIntConfig(L, AUTOLOOT_MIN_RARITY, "autoLootMinRarity", 0);
 	loadBoolConfig(L, BOT_PLAYERS_SHOW_AS_ONLINE, "botPlayersShowAsOnline", true);
 	// Bot Liveness Pack booleans (see BOT_SYSTEM_DOCS.md)
 	loadBoolConfig(L, BOT_PERSONALITY_REROLL_ON_RESTART, "botPersonalityRerollOnRestart", true);

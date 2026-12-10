@@ -1,6 +1,7 @@
 target_sources(
     canary_ut
-    PRIVATE bot_population_test.cpp
+    PRIVATE auto_loot_rarity_test.cpp
+            bot_population_test.cpp
             condition_factory_test.cpp
             dispatcher_budget_test.cpp
             dispatcher_policy_test.cpp

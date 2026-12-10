@@ -304,8 +304,10 @@ onlyPremiumAccount = false
 -- NOTE: if showLootsInBestiary is true, will cause all loots to be shown in the bestiary even if the player has not reached the required number of kills
 -- NOTE: minTownIdToBankTransferFromMain blocks towns less than defined from receiving money transfers
 -- NOTE: enableSupportOutfit enable GODS and GMS to select support outfit (gamemaster, customer support or community manager)
+-- NOTE: autoLootMinRarity = lowest loot class AutoLoot collects automatically, by the bestiary's loot groups (0 = every item, 1 = Uncommon, 2 = Semi-Rare, 3 = Rare, 4 = Very Rare); requires autoLoot = true
 depotChest = 4
 autoLoot = false
+autoLootMinRarity = 0
 autoBank = false
 toggleGoldPouchAllowAnything = false
 toggleGoldPouchQuickLootOnly = false
@@ -1682,6 +1684,7 @@ kickIdlePlayerAfterMinutes = 60
 toggleReceiveReward = true
 
 autoLoot = true
+autoLootMinRarity = 3  -- only Rare or Very Rare drops are collected automatically, the rest stays on the corpse
 autoBank = true
 toggleFreeQuest = true
 preyFreeThirdSlot = true

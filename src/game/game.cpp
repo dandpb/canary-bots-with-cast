@@ -3669,7 +3669,28 @@ ReturnValue Game::internalTeleport(const std::shared_ptr<Thing> &thing, const Po
 	return RETURNVALUE_NOTPOSSIBLE;
 }
 
-void Game::playerQuickLootCorpse(const std::shared_ptr<Player> &player, const std::shared_ptr<Container> &corpse, const Position &position, bool notify) {
+std::set<uint16_t> Game::autoLootRareItemIds(int32_t minRarity, const std::vector<LootBlock> &lootList) {
+	const auto rarity = std::clamp<int32_t>(minRarity, 0, 4);
+
+	// One item id can sit in several entries: it is only as rare as its most common one.
+	std::unordered_map<uint16_t, uint32_t> commonestChance;
+	for (const LootBlock &loot : lootList) {
+		auto [it, inserted] = commonestChance.try_emplace(loot.id, loot.chance);
+		if (!inserted) {
+			it->second = std::max(it->second, loot.chance);
+		}
+	}
+
+	std::set<uint16_t> rareItemIds;
+	for (const auto &[itemId, chance] : commonestChance) {
+		if (g_iobestiary().calculateDifficult(chance) >= rarity) {
+			rareItemIds.insert(itemId);
+		}
+	}
+	return rareItemIds;
+}
+
+void Game::playerQuickLootCorpse(const std::shared_ptr<Player> &player, const std::shared_ptr<Container> &corpse, const Position &position, bool notify, const std::set<uint16_t> *autoLootOnly) {
 	if (!player || !corpse) {
 		return;
 	}
@@ -3682,6 +3703,10 @@ void Game::playerQuickLootCorpse(const std::shared_ptr<Player> &player, const st
 
 	for (ContainerIterator it = corpse->iterator(); it.hasNext(); it.advance()) {
 		const auto &item = *it;
+		// Under AutoLoot's rarity floor the rest of the corpse is neither collected nor reported as missed.
+		if (autoLootOnly && autoLootOnly->count(item->getID()) == 0) {
+			continue;
+		}
 		bool listed = player->isQuickLootListedItem(item);
 		if ((listed && ignoreListItems) || (!listed && !ignoreListItems)) {
 			if (item->getWorth() != 0) {
@@ -3735,6 +3760,10 @@ void Game::playerQuickLootCorpse(const std::shared_ptr<Player> &player, const st
 	for (ContainerIterator it = corpse->iterator(); it.hasNext(); it.advance()) {
 		const auto &corpseItem = *it;
 		if (!corpseItem) {
+			continue;
+		}
+
+		if (autoLootOnly && autoLootOnly->count(corpseItem->getID()) == 0) {
 			continue;
 		}
 
