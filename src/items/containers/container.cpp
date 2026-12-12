@@ -875,6 +875,20 @@ void Container::removeThingSilently(const std::shared_ptr<Thing> &thing, uint32_
 	removeThing(thing, count, false);
 }
 
+void Container::updateStackSilently(const std::shared_ptr<Item> &item, uint32_t count) {
+	if (!item || item->getParent().get() != this || !item->isStackable()) return;
+	const int32_t oldWeight = item->getWeight();
+	updateCacheOnRemove(item);
+	item->setSubType(count);
+	updateCacheOnAdd(item);
+	updateItemWeight(-oldWeight + item->getWeight());
+}
+
+void Container::notifyStagedUpdate(const std::shared_ptr<Item> &item) {
+	const int32_t index = getThingIndex(item);
+	if (index >= 0 && getParent()) onUpdateContainerItem(index, item, item);
+}
+
 void Container::notifyStagedAddition(const std::shared_ptr<Item> &item) {
 	if (getParent()) onAddContainerItem(item);
 }

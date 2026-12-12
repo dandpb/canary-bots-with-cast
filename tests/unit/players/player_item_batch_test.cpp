@@ -75,6 +75,7 @@ protected:
 		itemType.movable = true;
 		itemType.stackable = true;
 		itemType.stackSize = 100;
+		itemType.weight = 2;
 	}
 
 	static std::shared_ptr<Player> makePlayer() {
@@ -159,6 +160,36 @@ TEST_F(PlayerItemBatchTest, AcceptsStackableBatchWhenItFitsExactlyOneInboxSlot) 
 	ASSERT_NE(item, nullptr);
 	EXPECT_EQ(kStackableItemId, item->getID());
 	EXPECT_EQ(100, item->getItemCount());
+}
+
+TEST_F(PlayerItemBatchTest, PendingReceiptRestoresMergedAndNewStacksWithTheirWeight) {
+	auto player = makePlayer();
+	auto inbox = player->getInbox();
+	inbox->setMaxInboxItems(2);
+	const auto original = Item::createItemBatch(kStackableItemId, 60, 0);
+	ASSERT_NE(original, nullptr);
+	inbox->addThing(original);
+	const auto before = inbox->getWeight();
+	Player::StagedDelivery delivery;
+	uint32_t delivered = 0;
+	ASSERT_EQ(RETURNVALUE_NOERROR, player->addItemBatchToPaginedContainer(inbox, kStackableItemId, 90, delivered, FLAG_NOLIMIT, 0, &delivery));
+	ASSERT_EQ(90U, delivered);
+	ASSERT_EQ(2U, inbox->size());
+	ASSERT_EQ(100U, original->getItemCount());
+	ASSERT_EQ(before + 180, inbox->getWeight());
+
+	delivery.undo(inbox);
+	ASSERT_EQ(1U, inbox->size());
+	ASSERT_EQ(60U, original->getItemCount());
+	ASSERT_EQ(before, inbox->getWeight());
+
+	delivery.restore(inbox);
+	delivery.notify(inbox);
+	EXPECT_EQ(2U, inbox->size());
+	EXPECT_EQ(100U, original->getItemCount());
+	ASSERT_EQ(1U, delivery.added.size());
+	EXPECT_EQ(50U, delivery.added.front()->getItemCount());
+	EXPECT_EQ(before + 180, inbox->getWeight());
 }
 
 TEST_F(PlayerItemBatchTest, DryRunLeavesExistingInboxStacksUntouched) {

@@ -1026,9 +1026,17 @@ bool BotEngine::hibernateBot(uint32_t guid) {
 				continue;
 			}
 			for (const auto &member : assembly.members) {
+				// The virtual team is together now, including anyone still on the way.
+				if (auto support = getBotState(member.guid); support && support->active
+				    && support->partyHuntId == party && !support->isPartyHuntLeader
+				    && support->state != BotAIState::PARTY) {
+					releasePartyMemberActivity(*support, "virtual_assembly");
+					support->state = BotAIState::PARTY;
+				}
 				const auto rv = s_rvMember.find(member.guid);
 				if (rv != s_rvMember.end() && rv->second == entry->first) s_rvMember.erase(rv);
 			}
+			if (bot.state == BotAIState::IDLE) startAssembledHunt(bot, party);
 			g_logger().info("[BotEngine] [PARTYRV] assembly #{} kind=bot finalized-as-virtual "
 				"(leader '{}' hibernating mid-assembly)", entry->first, bot.name);
 			++s_prv.asmFinalizedVirtual;

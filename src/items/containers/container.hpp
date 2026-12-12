@@ -271,6 +271,8 @@ public:
 
 	void removeThing(const std::shared_ptr<Thing> &thing, uint32_t count) final;
 	void removeThingSilently(const std::shared_ptr<Thing> &thing, uint32_t count);
+	void updateStackSilently(const std::shared_ptr<Item> &item, uint32_t count);
+	void notifyStagedUpdate(const std::shared_ptr<Item> &item);
 	void notifyStagedAddition(const std::shared_ptr<Item> &item);
 
 	/**

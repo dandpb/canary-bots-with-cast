@@ -280,6 +280,60 @@ def test_rejects_foreign_container_before_stop(tmp_path, monkeypatch):
     assert [call.args[0] for call in fake.call_args_list] == ["ps", "inspect"]
 
 
+@pytest.mark.parametrize(
+    "running,signal,failed,accepted",
+    [
+        (False, False, True, False),
+        (False, False, False, False),
+        (False, True, True, False),
+        (False, True, False, True),
+        (True, True, False, False),
+    ],
+)
+def test_stop_requires_latest_shutdown_save(
+    tmp_path, monkeypatch, running, signal, failed, accepted
+):
+    pilot = make_pilot(tmp_path)
+    (tmp_path / "logs").mkdir()
+    pilot.ids = Mock(
+        side_effect=[{"game": "a" * 64, "database": "b" * 64}, {"database": "b" * 64}]
+    )
+    logs = (
+        "2026-12-12T09:59:59Z SIGTERM received, shutting game server down...\n"
+        if signal
+        else ""
+    )
+    logs += (
+        "2026-12-12T10:00:00Z Server saved 100 players in 350 milliseconds\n"
+        "2026-12-12T10:00:01Z [BotEngine] saveAllStates: saved 100 bot states\n"
+    )
+    if failed:
+        logs += "2026-12-12T11:00:00Z Server save completed with 1 failed writes\n"
+    state = qa.json.dumps(
+        {
+            "StartedAt": "2026-12-12T09:00:00Z",
+            "Running": False,
+            "ExitCode": 0,
+            "OOMKilled": False,
+        }
+    )
+    calls = ["true", "ok", "false", state] if running else ["false", "ok", state]
+    fake = Mock(side_effect=[*calls, "ok"])
+    monkeypatch.setattr(qa, "docker", fake)
+    monkeypatch.setattr(qa.time, "time", lambda: 1797090000)
+    monkeypatch.setattr(
+        qa.subprocess,
+        "run",
+        lambda args, **options: options["stdout"].write(logs.encode()),
+    )
+    if accepted:
+        pilot.stop()
+    else:
+        with pytest.raises(ValueError, match="unconfirmed"):
+            pilot.stop()
+    assert any(c.args[0] == "rm" for c in fake.call_args_list) == accepted
+
+
 def test_automatic_cleanup_on_bootstrap_error(tmp_path, monkeypatch):
     pilot = make_pilot(tmp_path)
     pilot.validate = Mock()

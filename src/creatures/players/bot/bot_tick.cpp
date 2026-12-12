@@ -1126,7 +1126,7 @@ void BotEngine::virtualAdvanceTraveling(BotState &bot, int64_t elapsed_ms) {
 			bot.travelPhase = "arrived";
 		}
 	} else if (bot.travelPhase == "arrived" || bot.travelPhase.empty()) {
-		// Update townId/townName, clear travel state, transition to IDLE
+		// Update townId/townName and clear the completed journey.
 		if (bot.travelDestTownId > 0) {
 			bot.townId = bot.travelDestTownId;
 			auto nameIt = travelTownNames_.find(bot.travelDestTownId);
@@ -1140,7 +1140,16 @@ void BotEngine::virtualAdvanceTraveling(BotState &bot, int64_t elapsed_ms) {
 		// that bypasses startTravel must not inherit it and hit the virtual ceiling at once.
 		s_travelStartTime.erase(bot.guid);
 		s_vtravelSimMs.erase(bot.guid);
-		bot.pendingHuntAfterTravel = false; // can't kick off hunt here; live AI or virtual reroll handles
+		// Arrival can precede the next wake. The supports still follow this
+		// reservation and would dissolve the party if they found an idle leader.
+		if (bot.pendingHuntAfterTravel && bot.isPartyHuntLeader && bot.partyHuntId && bot.huntScriptId) {
+			const auto script = s_partyHuntScript.find(bot.partyHuntId);
+			if (script != s_partyHuntScript.end() && script->second == bot.huntScriptId) {
+				startAssembledHunt(bot, bot.partyHuntId);
+				return;
+			}
+		}
+		bot.pendingHuntAfterTravel = false;
 		bot.state = BotAIState::IDLE;
 		bot.nextRerollTime = OTSYS_TIME() + uniform_random(5, 15) * 1000LL;
 	}
@@ -2097,6 +2106,7 @@ void BotEngine::dissolveVirtualPartyHunt(uint32_t partyHuntId, const std::string
 		// s_botToPartyHunt.size() is the cap numerator, so a stranded entry would permanently
 		// consume cap headroom. No-op when already absent; the erase below stays harmlessly.
 		s_botToPartyHunt.erase(guid);
+		recordPartyExit(guid);
 		auto it = guidToIndex_.find(guid);
 		if (it == guidToIndex_.end()) continue;
 		auto& mBot = bots_[it->second];

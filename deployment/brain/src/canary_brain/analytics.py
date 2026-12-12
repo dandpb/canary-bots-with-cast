@@ -377,6 +377,12 @@ def _episodes(
             )
     reports = [result.report(action) for action, result in actions.items()]
     reports.sort(key=lambda item: item["count"], reverse=True)
+    # Store.prune shares one cap across all bots and leaves no deletion marker.
+    # At the cap, even a smaller filtered sample may have lost older outcomes.
+    retained = db.execute(
+        "SELECT count(*) FROM (SELECT 1 FROM records WHERE kind='episode' LIMIT ?)",
+        (MAX_EPISODES,),
+    ).fetchone()[0]
     return {
         "total": outcomes.total(),
         "retreats": actions["retreat"].outcomes.total() if "retreat" in actions else 0,
@@ -385,7 +391,7 @@ def _episodes(
         else 0,
         "rewarded": sum(result.scored for result in actions.values()),
         "oldest_at": oldest_at,
-        "truncated": outcomes.total() > MAX_EPISODES,
+        "truncated": retained >= MAX_EPISODES,
         "actions": reports,
         "outcomes": [
             {"status": key, "count": count} for key, count in outcomes.most_common()

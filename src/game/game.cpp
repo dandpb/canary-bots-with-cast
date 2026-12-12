@@ -11151,7 +11151,7 @@ void Game::playerAcceptMarketOffer(uint32_t playerId, uint32_t timestamp, uint16
 	};
 
 	std::ostringstream offerStatus;
-	std::vector<std::shared_ptr<Item>> staged;
+	Player::StagedDelivery staged;
 	uint32_t delivered = amount;
 	uint64_t totalPrice = offer.price * amount;
 	uint64_t historyId = 0;
@@ -11213,7 +11213,7 @@ void Game::playerAcceptMarketOffer(uint32_t playerId, uint32_t timestamp, uint16
 		if (outcome == DBTransaction::Outcome::Committed) {
 			seller->setBankBalance(seller->getBankBalance() + totalPrice);
 		} else {
-			for (const auto &item : staged) inbox->removeThingSilently(item, item->getItemCount());
+			staged.undo(inbox);
 			if (outcome == DBTransaction::Outcome::Uncertain) {
 				for (const auto &actor : realPlayers) PendingSettlements::hold(actor->getGUID(), operation);
 			} else if (mutated) {
@@ -11229,7 +11229,7 @@ void Game::playerAcceptMarketOffer(uint32_t playerId, uint32_t timestamp, uint16
 			if (committed.value_or(false) && synthetic) {
 				Player::PlayerLock lock(counterparty);
 				if (buyOffer) {
-					for (const auto &item : staged) inbox->internalAddThing(item);
+					staged.restore(inbox);
 				} else if (counterparty->getBankBalance() <= std::numeric_limits<uint64_t>::max() - totalPrice) {
 					counterparty->setBankBalance(counterparty->getBankBalance() + totalPrice);
 				}
@@ -11244,7 +11244,7 @@ void Game::playerAcceptMarketOffer(uint32_t playerId, uint32_t timestamp, uint16
 		return;
 	}
 
-	for (const auto &item : staged) inbox->notifyStagedAddition(item);
+	staged.notify(inbox);
 	if (!buyOffer) {
 		g_metrics().addCounter("balance_decrease", totalPrice, { { "player", buyer->getName() }, { "context", "market_purchase" } });
 		if (!storeCoin) buyer->onReceiveMail();

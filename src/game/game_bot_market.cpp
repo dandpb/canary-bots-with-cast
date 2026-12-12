@@ -179,12 +179,16 @@ bool Game::botAcceptMarketOffer(uint32_t botGuid, uint32_t offerId, uint16_t amo
 		|| PendingSettlements::has(offer.playerId) || g_saveManager().hasPendingPlayerSave(offer.playerId)) return false;
 
 	const bool humanBuying = offer.type == MARKETACTION_BUY;
-	if (!humanBuying && offer.price * amount > bot->getMoney() + bot->getBankBalance()) return false;
+	if (offer.price > std::numeric_limits<uint64_t>::max() / amount) return false;
+	const uint64_t cost = offer.price * amount;
+	const auto &seller = humanBuying ? bot : counterparty;
+	if (seller->getBankBalance() > std::numeric_limits<uint64_t>::max() - cost) return false;
+	if (!humanBuying && cost > bot->getBankBalance() && cost - bot->getBankBalance() > bot->getMoney()) return false;
 	const auto &recipient = humanBuying ? counterparty : bot;
 	const auto inbox = recipient->getInbox();
 	if (!inbox) return false;
 
-	std::vector<std::shared_ptr<Item>> staged;
+	Player::StagedDelivery staged;
 	uint32_t delivered = 0;
 	uint64_t total = 0;
 	const auto operation = PendingSettlements::newOperation();
@@ -195,8 +199,8 @@ bool Game::botAcceptMarketOffer(uint32_t botGuid, uint32_t offerId, uint16_t amo
 		outcome = DBTransaction::executeWithOutcome([&] {
 			if (!IOMarket::lockFillOffer(offer)) return false;
 			recipient->addItemBatchToPaginedContainer(inbox, itemType.id, amount, delivered, FLAG_NOLIMIT, offer.tier, &staged);
-			if (delivered == 0) return false;
-			total = offer.price * delivered;
+			if (delivered != amount) return false;
+			total = cost;
 			if (!humanBuying && counterparty->isOnline() && !IOLoginDataSave::saveSettlementInventory(counterparty)) return false;
 			const bool checkpoint = humanBuying ? IOLoginDataSave::savePlayerInbox(counterparty)
 				: g_database().executeQuery(fmt::format("UPDATE players SET balance={} WHERE id={}",
@@ -209,7 +213,7 @@ bool Game::botAcceptMarketOffer(uint32_t botGuid, uint32_t offerId, uint16_t amo
 			counterparty->setBankBalance(counterparty->getBankBalance() + total);
 		}
 		if (outcome != DBTransaction::Outcome::Committed) {
-			for (const auto &item : staged) inbox->removeThingSilently(item, item->getItemCount());
+			staged.undo(inbox);
 		}
 		if (outcome == DBTransaction::Outcome::Uncertain) {
 			PendingSettlements::hold(offer.playerId, operation);
@@ -225,10 +229,8 @@ bool Game::botAcceptMarketOffer(uint32_t botGuid, uint32_t offerId, uint16_t amo
 			bot->setBankBalance(bot->getBankBalance() - debit);
 			removeMoney(bot, total - debit);
 		}
-		for (const auto &item : staged) {
-			if (restoreInbox) inbox->internalAddThing(item);
-			inbox->notifyStagedAddition(item);
-		}
+		if (restoreInbox) staged.restore(inbox);
+		staged.notify(inbox);
 		if (recipient->isOnline()) recipient->onReceiveMail();
 	};
 	if (outcome == DBTransaction::Outcome::Uncertain) {
@@ -410,7 +412,7 @@ bool Game::refundMarketOffer(const MarketOfferEx &offer, const std::shared_ptr<P
 	const auto inbox = returnItems ? owner->getInbox() : nullptr;
 	if (returnItems && !inbox) return false;
 
-	std::vector<std::shared_ptr<Item>> staged;
+	Player::StagedDelivery staged;
 	const auto operation = PendingSettlements::newOperation();
 	uint64_t historyId = 0;
 	DBTransaction::Outcome outcome;
@@ -450,7 +452,7 @@ bool Game::refundMarketOffer(const MarketOfferEx &offer, const std::shared_ptr<P
 		if (outcome == DBTransaction::Outcome::Committed) {
 			if (owner && gold) owner->setBankBalance(owner->getBankBalance() + gold);
 		} else {
-			for (const auto &item : staged) inbox->removeThingSilently(item, item->getItemCount());
+			staged.undo(inbox);
 		}
 		if (outcome == DBTransaction::Outcome::Uncertain && !syntheticBot) {
 			PendingSettlements::hold(offer.playerId, operation);
@@ -462,9 +464,9 @@ bool Game::refundMarketOffer(const MarketOfferEx &offer, const std::shared_ptr<P
 		if (restore) {
 			Player::PlayerLock lock(owner);
 			if (gold) owner->setBankBalance(owner->getBankBalance() + gold);
-			for (const auto &item : staged) inbox->internalAddThing(item);
+			staged.restore(inbox);
 		}
-		for (const auto &item : staged) inbox->notifyStagedAddition(item);
+		staged.notify(inbox);
 		if (gold) {
 			g_metrics().addCounter("balance_increase", gold, { { "player", owner->getName() },
 				{ "context", syntheticBot ? "market_purchase_refund_bot" : "market_purchase_refund" } });

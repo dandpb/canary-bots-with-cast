@@ -46,6 +46,11 @@ HIBERNATION_ACCESS(Beds, BotEngine::bedSleepers_);
 HIBERNATION_ACCESS(RealismTick, BotEngine::tickRealismTimers);
 HIBERNATION_ACCESS(EndRoam, BotEngine::endRoamSession);
 HIBERNATION_ACCESS(ExitParty, BotEngine::exitPartyMode);
+HIBERNATION_ACCESS(PartyHuntTick, BotEngine::doPartyHunt);
+HIBERNATION_ACCESS(HuntScripts, BotEngine::huntScripts_);
+HIBERNATION_ACCESS(TravelPositions, BotEngine::travelPositions_);
+HIBERNATION_ACCESS(AdvanceTravel, BotEngine::virtualAdvanceTraveling);
+HIBERNATION_ACCESS(DissolveVirtual, BotEngine::dissolveVirtualPartyHunt);
 HIBERNATION_ACCESS(Dissolve, BotEngine::dissolvePartyHunt);
 HIBERNATION_ACCESS(Experience, Player::experience);
 HIBERNATION_ACCESS(Viewers, Player::setSyntheticCastViewers);
@@ -57,6 +62,7 @@ HIBERNATION_ACCESS(SessionClient, Player::client);
 HIBERNATION_ACCESS(SessionPlayer, ProtocolGame::player);
 HIBERNATION_ACCESS(ReplaceSession, ProtocolGame::replacePlayerClient);
 HIBERNATION_ACCESS(ReleaseSession, Protocol::release);
+HIBERNATION_ACCESS(LivestreamSessions, LivestreamManager::sessions);
 HIBERNATION_ACCESS(FixtureIp, Connection::ip);
 #undef HIBERNATION_ACCESS
 
@@ -136,11 +142,16 @@ protected:
 			s_botToPartyHunt.erase(id);
 			s_rvMember.erase(id);
 			s_reclaimToInactive.erase(id);
+			s_travelStartTime.erase(id);
+			s_travelDestPOI.erase(id);
+			s_travelSrcPOI.erase(id);
+			s_travelArriveTarget.erase(id);
 			s_pendingInvites.erase(id);
 		}
 		s_audFirstActPending = originalPending;
 		s_partyAssembly.erase(assembly);
 		s_partyHuntMembers.erase(hunt);
+		s_partyHuntScript.erase(hunt);
 		s_partyHuntLeaderGuid.erase(hunt);
 	}
 
@@ -486,6 +497,120 @@ TEST_F(BotHibernation, LuaBindingReportsRefusalSuccessAndRepeat) {
 	EXPECT_TRUE(bot(support).hibernated);
 }
 
+TEST_F(BotHibernation, MidAssemblyResumesHuntBeforeFirstSupportTick) {
+	ASSERT_NO_FATAL_FAILURE(placeInWorld());
+	formGroup(true);
+	// The leader holds while the first support has arrived and another is still walking.
+	auto &chief = bot(leader);
+	chief.state = BotAIState::IDLE;
+	auto &script = state(HuntScripts {}).emplace_back();
+	script.id = 74010;
+	script.townId = chief.townId = 1;
+	chief.huntScriptId = s_partyHuntScript[hunt] = script.id;
+	auto &members = s_partyAssembly.at(assembly).members;
+	members.at(0).phase = RvPhase::ARRIVED;
+	members.at(0).canaryJoined = true;
+	members.at(1).phase = RvPhase::WALKING_IN;
+	bot(third).state = BotAIState::IDLE;
+	for (auto id : {support, third}) s_partyLeaderId[id] = players.front()->getID();
+	const auto forming = Party::create(players.front());
+	ASSERT_TRUE(forming);
+	ASSERT_TRUE(forming->invitePlayer(players.at(1)));
+	ASSERT_TRUE(forming->joinParty(players.at(1)));
+
+	ASSERT_TRUE(engine->hibernateBot(leader));
+	EXPECT_FALSE(s_partyAssembly.contains(assembly));
+	for (auto id : {leader, support, third}) ASSERT_TRUE(bot(id).hibernated);
+	ASSERT_TRUE(engine->wakeBot(third));
+	const auto group = players.front()->getParty();
+	ASSERT_TRUE(group);
+	EXPECT_EQ(chief.state, BotAIState::HUNTING);
+	EXPECT_EQ(chief.huntPhase, HuntPhase::PREPARING);
+	EXPECT_FALSE(chief.pendingHuntAfterTravel);
+	EXPECT_EQ(chief.huntScriptId, script.id);
+	for (auto id : {support, third}) {
+		EXPECT_FALSE(s_rvMember.contains(id));
+		EXPECT_EQ(bot(id).state, BotAIState::PARTY);
+		EXPECT_EQ(players.at(id - leader)->getParty(), group);
+	}
+
+	// Checking the materialized Party alone misses dissolution on the next tick.
+	((*engine).*accessMember(PartyHuntTick {}))(bot(support));
+	ASSERT_TRUE(s_partyHuntMembers.contains(hunt));
+	EXPECT_EQ(s_partyHuntMembers.at(hunt).size(), 3);
+	for (auto id : {leader, support, third}) {
+		EXPECT_EQ(bot(id).partyHuntId, hunt);
+		EXPECT_EQ(players.at(id - leader)->getParty(), group);
+	}
+	((*engine).*accessMember(Dissolve {}))(hunt, "fixture");
+}
+
+TEST_F(BotHibernation, MidAssemblyStartsTravelToReservedHuntInAnotherTown) {
+	ASSERT_NO_FATAL_FAILURE(placeInWorld());
+	formGroup(true);
+	auto &chief = bot(leader);
+	chief.state = BotAIState::IDLE;
+	chief.townId = 1;
+	auto &script = state(HuntScripts {}).emplace_back();
+	script.id = 74011;
+	script.townId = 2;
+	chief.huntScriptId = s_partyHuntScript[hunt] = script.id;
+	state(TravelPositions {})[1].emplace_back(Position(2200, 2202, 7), "boat");
+	state(TravelPositions {})[2].emplace_back(Position(2202, 2202, 7), "boat");
+	auto &traveler = bot(third);
+	traveler.state = BotAIState::TRAVELING;
+	traveler.travelDestTownId = 1;
+	traveler.travelPhase = "walk_to_boat";
+	s_partyAssembly.at(assembly).members.at(1).phase = RvPhase::TRAVELLING;
+
+	ASSERT_TRUE(engine->hibernateBot(leader));
+	ASSERT_TRUE(engine->wakeBot(leader));
+	EXPECT_EQ(chief.state, BotAIState::TRAVELING);
+	EXPECT_TRUE(chief.pendingHuntAfterTravel);
+	EXPECT_EQ(chief.travelDestTownId, script.townId);
+	EXPECT_EQ(chief.huntScriptId, script.id);
+	EXPECT_EQ(traveler.state, BotAIState::PARTY);
+	EXPECT_EQ(traveler.travelDestTownId, 0);
+	EXPECT_TRUE(traveler.travelPhase.empty());
+	((*engine).*accessMember(PartyHuntTick {}))(bot(support));
+	ASSERT_TRUE(s_partyHuntMembers.contains(hunt));
+	// Finish the journey off-world, then wake from the other side of the barrier.
+	ASSERT_TRUE(engine->hibernateBot(leader));
+	chief.travelPhase = "arrived";
+	((*engine).*accessMember(AdvanceTravel {}))(chief, 500);
+	EXPECT_EQ(chief.townId, script.townId);
+	EXPECT_FALSE(chief.pendingHuntAfterTravel);
+	EXPECT_EQ(chief.state, BotAIState::HUNTING);
+	EXPECT_EQ(chief.huntPhase, HuntPhase::PREPARING);
+	ASSERT_TRUE(engine->wakeBot(support));
+	((*engine).*accessMember(PartyHuntTick {}))(bot(support));
+	EXPECT_EQ(bot(support).partyHuntId, hunt);
+	((*engine).*accessMember(Dissolve {}))(hunt, "fixture");
+}
+
+TEST_F(BotHibernation, VirtualDissolutionReturnsOnlyInactiveRecruitToRoster) {
+	ASSERT_NO_FATAL_FAILURE(placeInWorld());
+	formGroup(false);
+	s_partyWasInactive[support] = true;
+	s_partyWasInactive[third] = false;
+	for (auto id : {support, third}) s_partyLeaderId[id] = players.front()->getID();
+	ASSERT_TRUE(engine->hibernateBot(leader));
+	((*engine).*accessMember(DissolveVirtual {}))(hunt, "virtual_leaving_timer");
+	ASSERT_FALSE(s_partyHuntMembers.contains(hunt));
+	for (auto id : {support, third}) {
+		EXPECT_FALSE(s_partyWasInactive.contains(id));
+		EXPECT_FALSE(s_partyLeaderId.contains(id));
+		EXPECT_EQ(bot(id).partyHuntId, 0);
+		EXPECT_TRUE(bot(id).hibernated);
+		ASSERT_TRUE(engine->wakeBot(id));
+		ASSERT_TRUE(engine->hibernateBot(id));
+		EXPECT_EQ(bot(id).active, id == third);
+		EXPECT_EQ(bot(id).hibernated, id == third);
+		EXPECT_FALSE(s_reclaimToInactive.contains(id));
+	}
+	EXPECT_TRUE(bot(leader).hibernated);
+}
+
 TEST_F(BotHibernation, RecruitedMembersSleepAndResumeTogetherBeforeReturningToInactivity) {
 	ASSERT_NO_FATAL_FAILURE(placeInWorld());
 	s_reclaimToInactive.insert(leader);
@@ -715,6 +840,44 @@ TEST_F(CameraCatalogTest, ReleasingTheOldSessionCannotHideItsReplacement) {
 	const auto ended = CameraCatalog::capture();
 	EXPECT_TRUE(ended.cast.empty());
 	EXPECT_TRUE(ended.livestream.empty());
+}
+
+TEST_F(CameraCatalogTest, ReopeningAfterReconnectKeepsLivestreamPreferences) {
+	const auto former = connectHuman();
+	auto &live = g_livestream();
+	live.setInitialState(human, "locked", "Expedicao", 39);
+	const auto reopen = [&] {
+		auto state = live.getState(human);
+		state.broadcast = true;
+		live.applyState(human, state);
+	};
+	reopen();
+	const auto viewer = protocol();
+	std::string reason;
+	ASSERT_TRUE(live.canWatch(human, viewer, "locked", reason)) << reason;
+
+	const auto replacement = connectHuman();
+	EXPECT_FALSE(live.isBroadcasting(human));
+	EXPECT_TRUE(CameraCatalog::capture().livestream.empty());
+	EXPECT_FALSE(live.canWatch(human, viewer, "locked", reason));
+	reopen();
+	((*former).*accessMember(ReleaseSession {}))();
+	EXPECT_FALSE(live.canWatch(human, viewer, "", reason));
+	EXPECT_FALSE(live.canWatch(human, viewer, "wrong", reason));
+	EXPECT_TRUE(live.canWatch(human, viewer, "locked", reason)) << reason;
+	EXPECT_EQ(live.getDescription(human), "Expedicao");
+	const auto &sessions = live.*accessMember(LivestreamSessions {});
+	EXPECT_EQ(sessions.at(humanId).liveRecord, 39U);
+
+	// A disconnect can also release the old protocol before its replacement arrives.
+	((*replacement).*accessMember(ReleaseSession {}))();
+	connectHuman();
+	EXPECT_FALSE(live.isBroadcasting(human));
+	reopen();
+	EXPECT_FALSE(live.canWatch(human, viewer, "", reason));
+	EXPECT_TRUE(live.canWatch(human, viewer, "locked", reason)) << reason;
+	EXPECT_EQ(live.getDescription(human), "Expedicao");
+	EXPECT_EQ(sessions.at(humanId).liveRecord, 39U);
 }
 
 TEST_F(CameraCatalogTest, StaleHumanBroadcastsDisappearWithoutAnOnlineClient) {

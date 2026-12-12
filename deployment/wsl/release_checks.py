@@ -11,7 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "brain/src/canary_b
 from population_census import choose_census
 
 UNCERTAIN = re.compile(
-    r"SHUTDOWN_SAVE_FAILED|saveAllStates: DB query failed|COMMIT_UNCERTAIN"
+    r"SHUTDOWN_SAVE_FAILED|saveAllStates: DB query failed|\b[A-Z][A-Z0-9_]*_UNCERTAIN\b"
     r"|commit failed[^\n]*outcome uncertain|financial transaction is awaiting reconciliation"
     r"|uncertain (?:commit|transaction)|(?:commit|transaction) (?:outcome )?(?:is )?uncertain",
     re.IGNORECASE,
@@ -65,6 +65,41 @@ def quiet_world(
     return {"at": at, "population": counts, "online": online}
 
 
+def shutdown_evidence(logs: str, *, after: float, state: dict) -> dict:
+    """Only signals from this shutdown can establish success."""
+    if (
+        not isinstance(state, dict)
+        or state.get("Running") is not False
+        or state.get("ExitCode") != 0
+        or state.get("OOMKilled") is not False
+        or state.get("Error")
+    ):
+        raise ValueError("abnormal game exit")
+    messages = "\n".join(message for at, message in timestamped(logs) if at >= after)
+    if UNCERTAIN.search(messages):
+        raise ValueError("transaction or save needs investigation")
+    # Bot state is written once by the shutdown event. Player saves can
+    # retry within that shutdown. Do not reuse either from a prior signal.
+    _, signal, messages = messages.rpartition(
+        "SIGTERM received, shutting game server down"
+    )
+    bots = re.findall(r"saveAllStates: saved (\d+)\b", messages)
+    results = re.findall(
+        r"Server saved (\d+) players|Server save completed with (\d+) failed writes",
+        messages,
+    )
+    if (
+        not signal
+        or not results
+        or not results[-1][0]
+        or int(results[-1][0]) == 0
+        or not bots
+        or int(bots[-1]) == 0
+    ):
+        raise ValueError("final player and bot save unconfirmed")
+    return {"attempts": len(results), "players": int(results[-1][0])}
+
+
 def final_save(
     logs: str,
     *,
@@ -73,27 +108,7 @@ def final_save(
     observed: tuple[int, int],
     persisted: tuple[int, int],
 ) -> dict:
-    """Only signals from this shutdown can establish success."""
-    if (
-        state.get("Running") is not False
-        or state.get("ExitCode") != 0
-        or state.get("OOMKilled") is not False
-        or state.get("Error")
-    ):
-        raise ValueError("abnormal game exit")
-    messages = "\n".join(message for at, message in timestamped(logs) if at >= after)
-    results = re.findall(
-        r"Server saved (\d+) players|Server save completed with (\d+) failed writes",
-        messages,
-    )
-    if (
-        not results
-        or not results[-1][0]
-        or int(results[-1][0]) == 0
-        or not re.search(r"saveAllStates: saved [1-9]\d*", messages)
-        or UNCERTAIN.search(messages)
-    ):
-        raise ValueError("final player and bot save unconfirmed")
+    evidence = shutdown_evidence(logs, after=after, state=state)
     if (
         len(observed) != 2
         or len(persisted) != 2
@@ -102,8 +117,7 @@ def final_save(
     ):
         raise ValueError("missing or regressing level or experience")
     return {
-        "attempts": len(results),
-        "players": int(results[-1][0]),
+        **evidence,
         "level": persisted[0],
         "xp": persisted[1],
     }

@@ -15,7 +15,10 @@ WINDOW = {
     "online": 100,
     "livestream_viewers": 0,
 }
-SAVED = STAMP + "Server saved 100 players\n" + STAMP + "saveAllStates: saved 100"
+SIGNAL = STAMP + "SIGTERM received, shutting game server down...\n"
+BOTS = STAMP + "[BotEngine] saveAllStates: saved 100 bot states\n"
+PLAYERS = STAMP + "Server saved 100 players in 100 milliseconds"
+SAVED = SIGNAL + BOTS + PLAYERS
 EXIT = {
     "after": WINDOW["after"],
     "state": {"Running": False, "ExitCode": 0, "OOMKilled": False},
@@ -26,7 +29,9 @@ EXIT = {
 
 def test_use_active_population_and_last_save():
     assert quiet_world(CENSUS, **WINDOW)["population"]["registered"] == 120
-    retried = STAMP + "Server save completed with 1 failed writes\n" + SAVED
+    retried = (
+        SIGNAL + BOTS + STAMP + "Server save completed with 1 failed writes\n" + PLAYERS
+    )
     assert final_save(retried, **EXIT)["attempts"] == 2
 
 
@@ -64,10 +69,32 @@ def test_stop_is_blocked(logs):
 
 
 @pytest.mark.parametrize(
+    "warning",
+    [
+        "BANK_TRANSFER_UNCERTAIN",
+        "HOUSE_AUCTION_UNCERTAIN house=23",
+        "MARKET_REFUND_COMMIT_UNCERTAIN",
+        "MARKET_COMMIT_UNCERTAIN",
+        "MARKET_ACCEPT_COMMIT_UNCERTAIN",
+    ],
+)
+def test_domain_warning_alone_blocks_both_gates(warning):
+    log = "\n" + STAMP + "[error] " + warning
+    with pytest.raises(ValueError):
+        quiet_world(CENSUS + log, **WINDOW)
+    with pytest.raises(ValueError):
+        final_save(SAVED + log, **EXIT)
+
+
+@pytest.mark.parametrize(
     "logs",
     [
-        SAVED.splitlines()[0],
-        SAVED.splitlines()[1],
+        SIGNAL + BOTS,
+        SIGNAL + PLAYERS,
+        BOTS + PLAYERS,
+        SAVED + "\n" + SIGNAL + PLAYERS,
+        SAVED + "\n" + SIGNAL + BOTS,
+        SAVED + "\n" + STAMP + "saveAllStates: saved 0 bot states",
         SAVED + "\n" + STAMP + "Server save completed with 1 failed writes",
         SAVED + "\n" + STAMP + "SHUTDOWN_SAVE_FAILED",
         SAVED.replace("00:00:20", "00:00:01"),

@@ -195,6 +195,41 @@ def test_action_results_and_scores_use_the_full_window_and_individual_bot(
     assert retained["actions"] == episodes["actions"]
 
 
+def test_global_retention_warning_survives_pruning_at_exact_limit(
+    tmp_path, monkeypatch
+):
+    now = 1795600000.0
+    monkeypatch.setattr(analytics.time, "time", lambda: now)
+    state = Store(tmp_path / "state.sqlite3")
+    monitor = Analytics(state)
+    assert monitor.overview(86400)["episodes"]["truncated"] is False
+    with state.atomic():
+        for index in range(5001):
+            state.put(
+                "episode",
+                str(index),
+                {
+                    "bot": 65002 if index == 1 else 65001,
+                    "candidate": "hunt:18",
+                    "started": now - 5000 + index,
+                    "status": "failed" if index == 0 else "completed",
+                    "terminal": True,
+                },
+            )
+    before = monitor.overview(86400)["episodes"]
+    assert before["total"] == 5001 and before["truncated"] is True
+    assert before["actions"][0]["failed"] == 1
+
+    state.prune()
+    after = monitor.overview(86400)["episodes"]
+    assert after["total"] == 5000 and after["truncated"] is True
+    assert after["actions"][0]["failed"] == 0
+    assert after["actions"][0]["completion_rate"] == 1
+    # Retention is shared across bots. The removed failure belonged to this bot.
+    individual = monitor.trajectory("brain:65001")["episodes"]
+    assert individual["total"] == 4999 and individual["truncated"] is True
+
+
 def test_zero_score_and_absent_or_invalid_scores_are_distinct(tmp_path, monkeypatch):
     now = 1795600000.0
     monkeypatch.setattr(analytics.time, "time", lambda: now)

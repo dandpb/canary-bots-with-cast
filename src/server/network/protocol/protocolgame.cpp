@@ -1039,7 +1039,7 @@ static void stopPlayerBroadcasts(const std::shared_ptr<Player> &caster) {
 	if (caster->isCastBroadcasting()) {
 		caster->setCastBroadcasting(false);
 	}
-	g_livestream().stopBroadcast(caster, true);
+	g_livestream().stopBroadcast(caster, false); // A fast reconnect reuses this Player without reloading its broadcast settings.
 }
 
 void ProtocolGame::replacePlayerClient() {

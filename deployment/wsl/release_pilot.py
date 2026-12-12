@@ -17,7 +17,10 @@ import subprocess
 import sys
 import threading
 import time
+from datetime import datetime
 from pathlib import Path
+
+from release_checks import shutdown_evidence
 
 HERE = Path(__file__).resolve().parent
 PROJECT = "canary-bots-wsl"
@@ -814,12 +817,14 @@ class Pilot:
             if not cid:
                 continue
             try:
+                requested = None
                 if (
                     role == "game"
                     and check_save
                     and docker("inspect", "--format", "{{.State.Running}}", cid)
                     == "true"
                 ):
+                    requested = time.time()
                     docker("kill", "--signal=SIGTERM", cid)
                     wait_for(
                         lambda cid=cid: (
@@ -832,7 +837,6 @@ class Pilot:
                 else:
                     grace = 8 if role in ("monitor", "monitor-snapshot") else 180
                     docker("stop", "--time", str(grace), cid, timeout=grace + 20)
-                code = docker("inspect", "--format", "{{.State.ExitCode}}", cid)
                 target = self.root / "logs" / f"{role}-{cid[:12]}.log"
                 with target.open("wb") as out:
                     subprocess.run(
@@ -845,19 +849,18 @@ class Pilot:
                     )
                 if role == "game" and check_save:
                     logs = target.read_text(encoding="utf-8", errors="replace")
-                    if (
-                        code != "0"
-                        or "Server saved" not in logs
-                        or "saveAllStates: saved" not in logs
-                        or any(
-                            marker in logs
-                            for marker in [
-                                "SHUTDOWN_SAVE_FAILED",
-                                "saveAllStates: DB query failed",
-                            ]
-                        )
-                    ):
-                        issues.append("Check save evidence in " + target.name)
+                    state = json.loads(
+                        docker("inspect", "--format", "{{json .State}}", cid)
+                    )
+                    require(
+                        isinstance(state, dict)
+                        and isinstance(state.get("StartedAt"), str),
+                        "Missing game start evidence",
+                    )
+                    started = datetime.fromisoformat(state["StartedAt"]).timestamp()
+                    shutdown_evidence(
+                        logs, after=max(requested or started, started), state=state
+                    )
                 docker("rm", cid)
             except (
                 OSError,
