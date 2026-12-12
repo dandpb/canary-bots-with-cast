@@ -53,7 +53,10 @@ For a 15.00 install, refresh the bot table definitions with
 `00_bot_schema.sql` and apply `16_runtime_compatibility.sql` before starting
 the new binary. Apply
 [the `saved_at` compatibility migration](../database/bots/24_bot_state_persistence_saved_at.sql)
-if the older database lacks that column. Follow the
+if the older database lacks that column. For volumes without
+`bot_hunt_danger`, apply [migration 25](../database/bots/25_bot_hunt_danger.sql)
+and [verify the restored zones](wsl/README.md#zonas-de-perigo-aprendidas)
+before starting the server. Follow the
 [database guide](../database/bots/README.md) for the remaining idempotent updates. Preserve existing account,
 character, house and market data by keeping the fresh seed archive out of the
 upgrade.
