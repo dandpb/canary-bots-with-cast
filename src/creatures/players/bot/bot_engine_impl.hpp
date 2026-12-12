@@ -4743,6 +4743,10 @@ public:
 	size_t getHibernatedBotCount() const override;
 
 private:
+	enum class HibernationAction { Refuse, Sleep, Deactivate };
+	HibernationAction hibernationAction(const BotState &bot, uint32_t cascadeParty) const;
+	void applyHibernation(BotState &bot, bool cascade);
+
 	void checkpointBotPersistentState(BotState &bot, const std::shared_ptr<Player> &player);
 
 	// Materialize Player from DB and place in world (shared by activateBot reload-from-offline

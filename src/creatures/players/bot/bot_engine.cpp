@@ -39,13 +39,6 @@ bool questRoleForGuid(uint32_t guid) {
 // adds it to an existing table and MUST run before this engine does.
 static constexpr const char* BOT_PERSIST_FRESH_SQL = "`saved_at` >= NOW() - INTERVAL 24 HOUR";
 
-// PARTY_HUNT lifecycle coupling (2026-06-14): mirror of s_inPartyCascade for the HIBERNATE
-// side. hibernateBot blocks an independent (non-leader) party member from hibernating on its
-// own — a support's lifecycle must follow its leader (leader hibernate → whole-team cascade;
-// leader wake → whole-team wake). But the leader cascade itself hibernates members by calling
-// hibernateBot(memberGuid) recursively, which would hit that very block. This flag is set
-// (RAII) around the cascade loop so the recursive member-hibernate calls bypass the block.
-static thread_local bool s_inPartyHibernateCascade = false;
 // Phase B: last [DENSITY] periodic-summary timestamp. 60s cadence.
 static int64_t s_lastDensityPeriodicLogMs = 0;
 // Per-bot last city route source POI (for accurate triedRouteSources tracking)
@@ -736,6 +729,8 @@ bool BotEngine::deactivateBot(uint32_t guid) {
 	auto& bot = bots_[it->second];
 	if (!bot.active) return false;
 	if (bot.state != BotAIState::IDLE && bot.state != BotAIState::DWELLING) return false;
+	// The population scheduler can also select an idle member in transit.
+	if (bot.partyHuntId || s_botToPartyHunt.contains(guid) || s_partyLeaderId.contains(guid) || s_rvMember.contains(guid)) return false;
 	audClearFirstActPending(guid); // #125 review
 
 	// BOT_PARTY_LEAK_FIX: last exit before the Player handle goes. deactivateBot had NO party
@@ -854,6 +849,7 @@ bool BotEngine::deactivateBot(uint32_t guid) {
 	bot.active = false;
 	bot.state = BotAIState::INACTIVE;
 	bot.activatedAt = 0;
+	s_reclaimToInactive.erase(guid);
 	g_logger().info("[BotEngine] Deactivated bot '{}' — removed from world", bot.name);
 	return true;
 }
@@ -878,56 +874,14 @@ namespace {
 	std::unordered_map<uint32_t, int64_t> s_densityBackoff;
 }
 
-bool BotEngine::hibernateBot(uint32_t guid) {
-	auto it = guidToIndex_.find(guid);
-	if (it == guidToIndex_.end()) return false;
-
-	auto &bot = bots_[it->second];
-	if (bot.hibernated) return false;
-	if (brain_ && brain_->keepsExplorerPlaying(guid)) return false;
-	if (brainOwns(guid) && brain_->autonomous == guid) return false;
-	if (brain_ && brain_->keepAwake && brain_->autonomous == guid && botMonoMs() - brain_->heartbeat <= 5000) return false;
-	audClearFirstActPending(guid); // #125 review
-	s_hibernatedAtMs[guid] = OTSYS_TIME(); // #187: wake credits the mana regenerated unseen
-	// #104: nobody is watching a bot that hibernates -- finish its deferred rescue jump first.
-	flushPendingRescue(bot, "hibernate");
-	endIceFishSession(bot, "hibernated");
-	clearLootState(bot.guid);
-	// BOT_LURE_KITE: a hibernated bot has no Player and its virtual twin models neither
-	// behaviour, so both must be dropped here — waking mid-lure with a stale pack timer
-	// (or mid-kite with a cursor into a script the virtual sim has since rerolled) is
-	// exactly the staleness the per-tick gate stamps guard against.
-	clearLureKiteState(bot.guid);
-	// BOT_AMBIENT_ROAM. The session erase is load-bearing, not tidiness: doActivityReroll also
-	// runs for HIBERNATED bots via virtualAdvanceIdle, so a stale entry would keep suppressing
-	// this bot's rerolls and freeze its virtual life permanently. The ledger goes too — a
-	// hibernated bot occupies no density, so it owes the roam reserve nothing.
-	s_roam.erase(guid);
-	s_roamLedger.erase(guid);
-
-	// JITTER DIAGNOSTIC: RAII timer covers all return paths. Threshold 5ms.
-	struct HibTimer {
-		int64_t start;
-		uint32_t guid;
-		std::string name;
-		~HibTimer() {
-			int64_t dt = botMonoMs() - start;
-			if (dt > 5) {
-				g_logger().warn("[HIB_SLOW] guid={} name={} duration={}ms",
-					guid, name, dt);
-			}
-		}
-	};
-	HibTimer jitter_h{botMonoMs(), guid, bot.name};
-	// Race guard: don't hibernate during death Phase 1 (dyingBots_ holds a strong ref;
-	// removeCreature on a despawned creature would corrupt the death state machine).
-	if (dyingBots_.count(guid) > 0) return false;
-
-	auto player = bot.getPlayer();
-
-	// Cast viewer guard: never hibernate while viewers are watching. Cascade with party
-	// leader+viewer keeps the whole team awake (the cascade runs AFTER this guard so a
-	// blocked leader hibernation never triggers member hibernation either).
+BotEngine::HibernationAction BotEngine::hibernationAction(const BotState &bot, uint32_t cascadeParty) const {
+	const auto guid = bot.guid;
+	if (bot.hibernated) return HibernationAction::Refuse;
+	if (brain_ && brain_->keepsExplorerPlaying(guid)) return HibernationAction::Refuse;
+	if (brainOwns(guid) && brain_->autonomous == guid) return HibernationAction::Refuse;
+	if (brain_ && brain_->keepAwake && brain_->autonomous == guid && botMonoMs() - brain_->heartbeat <= 5000) return HibernationAction::Refuse;
+	if (dyingBots_.contains(guid)) return HibernationAction::Refuse;
+	const auto player = bot.getPlayer();
 	if (player && player->getCastViewerCount() > 0) {
 		// Rate-limit log: once per minute per bot. Lua proximity loop fires at 300ms
 		// cadence, so without throttling this spams ~200 lines/min for a single watched bot.
@@ -939,72 +893,10 @@ bool BotEngine::hibernateBot(uint32_t guid) {
 				bot.name, player->getCastViewerCount());
 			lastLog = now;
 		}
-		return false;
+		return HibernationAction::Refuse;
 	}
 
-	// BOT_PARTY_INVITE_RENDEZVOUS trap #10 — a HUMAN-led party member must not hibernate.
-	// This guard hole is PRE-EXISTING, not opened by this feature: bot_hibernation.lua's
-	// awake-bot branch is purely distance-based (it never reads bot.state), and the suppress
-	// below keys on partyHuntId, which human-led members never set. Today's /party members
-	// escape only by accident — they stay glued within trailCfg_.followDist of the human, so
-	// the Lua loop's nearPlayer test never starts their hysteresis. Walk-in ARMS the hole: an
-	// assembling member is deliberately far from the leader for tens of seconds. Hibernating
-	// one would strand its Canary membership, because removeCreature(isLogout=false) skips the
-	// leaveParty branch — the human would keep a member that is no longer in the world.
-	if (s_rvMember.count(guid) > 0
-	    || (s_partyLeaderId.count(guid) > 0 && s_botToPartyHunt.count(guid) == 0)) {
-		static std::unordered_map<uint32_t, int64_t> s_lastHumanPartySkipLog;
-		int64_t nowMs = OTSYS_TIME();
-		auto& lastLog = s_lastHumanPartySkipLog[guid];
-		if (nowMs - lastLog > 60000) {
-			lastLog = nowMs;
-			g_logger().info("[BotEngine] hibernateBot: skipping '{}' — human-led party member (assembling={})",
-				bot.name, s_rvMember.count(guid) > 0);
-		}
-		return false;
-	}
-
-	// BOT_PARTY_INVITE_RENDEZVOUS §3.7 — reclaim-to-inactive routing. This bot was NEVER logged
-	// in before a party conscripted it (findBotsForParty ranks !active candidates, and a party
-	// promotes them to active=true). Hibernating it would keep active=true forever and ratchet
-	// the logged-in population upward with every party, so send it all the way back out instead.
-	//
-	// deactivateBot refuses anything that is not IDLE/DWELLING, and an ex-member that rerolled
-	// its next task from where it stood is routinely HUNTING or TRAVELING by the time the
-	// ordinary reclaim rules reach it — that is the COMMON path, not an edge. So force the
-	// preconditions first. releasePartyMemberActivity is what makes this safe: it hands back
-	// huntScriptId together with its activeHunts_/activeSpawnGroups_ entries, or we would have
-	// traded a population leak for a hunt-reservation leak.
-	if (s_reclaimToInactive.count(guid) > 0) {
-		releasePartyMemberActivity(bot, "reclaim_to_inactive");
-		bot.state = BotAIState::IDLE;
-		if (deactivateBot(guid)) {
-			s_reclaimToInactive.erase(guid);
-			if (audFor(AUD_HIB, guid)) [[unlikely]] {
-				botAudBegin("hib", &bot);
-				botAudStr("result", "deactivated");
-				botAudStr("reason", "reclaim_to_inactive");
-				botAudEnd();
-			}
-			g_logger().info("[BotEngine] reclaim-to-inactive: '{}' deactivated (was never logged in before its party)",
-				bot.name);
-			return true;
-		}
-		// Never leave the bot in limbo — a refusal here degrades to ordinary hibernation and
-		// keeps the set entry. A nonzero rate on this line means the forced preconditions
-		// missed a field deactivateBot checks; it is an implementation bug, not noise.
-		g_logger().warn("[BotEngine] reclaim-to-inactive refused for '{}' — falling back to hibernate", bot.name);
-	}
-
-	// PARTY_HUNT lifecycle coupling (2026-06-14): a support (non-leader) party member must
-	// NEVER hibernate on its own — only via the leader's cascade below. Otherwise a support
-	// that drifts >100 tiles from the EK hibernates independently (bot_hibernation.lua is not
-	// party-aware), then the density wake-cap blocks its proximity re-wake → the ~30s
-	// wake/hibernate oscillation that left cast-watched party supports inert. The cascade
-	// (set via s_inPartyHibernateCascade RAII) bypasses this so the recursive member-hibernate
-	// calls below still work. Dissolve paths clear partyHuntId first, so ex-members hibernate
-	// normally. Mirror of the wake-side s_inPartyCascade exemption in shouldGateWake.
-	if (!s_inPartyHibernateCascade && !bot.isPartyHuntLeader && bot.partyHuntId > 0) {
+	if (!bot.isPartyHuntLeader && bot.partyHuntId != 0 && bot.partyHuntId != cascadeParty) {
 		// Closed-loop telemetry: this only fires when a live support drifted >100 tiles from
 		// every anchor (bot_hibernation.lua wanted to hibernate it). After Fix C (no AdvStone
 		// overlay starving doParty) a healthy support follows the EK and stays in range, so
@@ -1029,55 +921,150 @@ bool BotEngine::hibernateBot(uint32_t guid) {
 			g_logger().info("[BotEngine] PARTY_HUNT cohesion: suppressed independent hibernate of support '{}' (party #{}, distToLeader={}) — drift if recurring",
 				bot.name, bot.partyHuntId, leaderDist);
 		}
-		return false;
+		return HibernationAction::Refuse;
 	}
 
-	// Cascade: party hunt leader → hibernate all members atomically. Snapshot members
-	// first since recursive call may mutate maps. NOTE (hibernateAllEligibleBots edge case):
-	// if a member is iterated before its leader there, the block above skips it; the leader's
-	// cascade then catches it. A member whose leader is somehow NOT in the active set would be
-	// left awake — pre-existing, orthogonal to this fix (party assembly keeps leader+members
-	// in the same active state; dissolve clears partyHuntId on all members).
-	if (player && bot.isPartyHuntLeader && bot.partyHuntId > 0) {
-		// BOT_PARTY_INVITE_RENDEZVOUS trap #7: if this leader is mid-assembly, finalize as virtual —
-		// drop the record and the members' s_rvMember entries BEFORE the cascade runs. Order is
-		// load-bearing: the human-led/assembling guard earlier in this function does NOT check
-		// s_inPartyHibernateCascade, so with the record still intact the cascade's recursive
-		// member-hibernates would be REFUSED, stranding members walking toward a leader that has
-		// left the world.
-		for (auto aIt = s_partyAssembly.begin(); aIt != s_partyAssembly.end();) {
-			if (aIt->second.kind == RvKind::BOT_LED_HUNT && aIt->second.partyHuntId == bot.partyHuntId) {
-				for (const auto& m : aIt->second.members) s_rvMember.erase(m.guid);
-				g_logger().info("[BotEngine] [PARTYRV] assembly #{} kind=bot finalized-as-virtual "
-					"(leader '{}' hibernating mid-assembly)", aIt->first, bot.name);
-				s_prv.asmFinalizedVirtual++;
-				aIt = s_partyAssembly.erase(aIt);
-			} else {
-				++aIt;
+	// Only an assembly belonging to this very hunt can be finalized by its leader.
+	const auto membership = s_botToPartyHunt.find(guid);
+	if (membership != s_botToPartyHunt.end() && membership->second != cascadeParty) {
+		return HibernationAction::Refuse;
+	}
+	if (s_partyLeaderId.contains(guid) && membership == s_botToPartyHunt.end()) {
+		return HibernationAction::Refuse;
+	}
+	if (const auto rv = s_rvMember.find(guid); rv != s_rvMember.end()) {
+		const auto entry = s_partyAssembly.find(rv->second);
+		if (!cascadeParty || entry == s_partyAssembly.end() || entry->second.kind != RvKind::BOT_LED_HUNT
+		    || entry->second.partyHuntId != cascadeParty) {
+			return HibernationAction::Refuse;
+		}
+	}
+
+	// An earlier party may owe this bot a return to the inactive roster.
+	// A new team suspends the return without losing its destination.
+	if (!cascadeParty && !bot.partyHuntId && s_reclaimToInactive.contains(guid)) {
+		return HibernationAction::Deactivate;
+	}
+	return HibernationAction::Sleep;
+}
+
+bool BotEngine::hibernateBot(uint32_t guid) {
+	const auto candidate = getBotState(guid);
+	if (!candidate) return false;
+	auto &bot = *candidate;
+	const auto party = bot.isPartyHuntLeader ? bot.partyHuntId : 0;
+	const auto action = hibernationAction(bot, party);
+	if (action == HibernationAction::Refuse) return false;
+
+	// JITTER DIAGNOSTIC: RAII timer covers all return paths. Threshold 5ms.
+	struct HibTimer {
+		int64_t start;
+		uint32_t guid;
+		std::string name;
+		~HibTimer() {
+			int64_t dt = botMonoMs() - start;
+			if (dt > 5) {
+				g_logger().warn("[HIB_SLOW] guid={} name={} duration={}ms",
+					guid, name, dt);
+			}
+		}
+	};
+	HibTimer jitter_h{botMonoMs(), guid, bot.name};
+
+	if (action == HibernationAction::Deactivate) {
+		flushPendingRescue(bot, "hibernate");
+		releasePartyMemberActivity(bot, "reclaim_to_inactive");
+		bot.state = BotAIState::IDLE;
+		if (deactivateBot(guid)) {
+			clearLureKiteState(guid);
+			if (audFor(AUD_HIB, guid)) [[unlikely]] {
+				botAudBegin("hib", &bot);
+				botAudStr("result", "deactivated");
+				botAudStr("reason", "reclaim_to_inactive");
+				botAudEnd();
+			}
+			g_logger().info("[BotEngine] reclaim-to-inactive: '{}' deactivated (was never logged in before its party)",
+				bot.name);
+			return true;
+		}
+		// Never leave the bot in limbo — a refusal here degrades to ordinary hibernation and
+		// keeps the set entry. A nonzero rate on this line means the forced preconditions
+		// missed a field deactivateBot checks; it is an implementation bug, not noise.
+		g_logger().warn("[BotEngine] reclaim-to-inactive refused for '{}' — falling back to hibernate", bot.name);
+	}
+
+	if (party) {
+		// Single dispatcher turn. Check every active participant, including those
+		// still walking to assembly, before dismantling anything. No recursive veto.
+		std::vector<uint32_t> members;
+		const auto include = [&](uint32_t memberGuid) {
+			if (memberGuid == guid || std::ranges::find(members, memberGuid) != members.end()) return true;
+			const auto member = getBotState(memberGuid);
+			if (!member || !member->active || member->hibernated) return true;
+			if (member->partyHuntId != party || member->isPartyHuntLeader
+			    || hibernationAction(*member, party) != HibernationAction::Sleep) return false;
+			members.push_back(memberGuid);
+			return true;
+		};
+		if (const auto team = s_partyHuntMembers.find(party); team != s_partyHuntMembers.end()) {
+			for (const auto memberGuid : team->second) {
+				if (!include(memberGuid)) return false;
+			}
+		}
+		for (const auto &[id, assembly] : s_partyAssembly) {
+			if (assembly.kind != RvKind::BOT_LED_HUNT || assembly.partyHuntId != party) continue;
+			if (assembly.leaderGuid != guid) return false;
+			for (const auto &member : assembly.members) {
+				if (!include(member.guid)) return false;
 			}
 		}
 
-		// BOT_PARTY_LEAK_FIX: tear the Canary party down HERE, while the leader Player is still
-		// reachable and before the members hibernate. Wake rebuilds it via materializeCanaryParty,
-		// so the invariant dissolveVirtualPartyHunt relies on (a virtual party owns no Canary
-		// Party) holds again.
-		dematerializeCanaryParty(bot.partyHuntId, "leader_hibernate");
-		std::vector<uint32_t> members;
-		auto memberIt = s_partyHuntMembers.find(bot.partyHuntId);
-		if (memberIt != s_partyHuntMembers.end()) {
-			members = memberIt->second;
+		for (auto entry = s_partyAssembly.begin(); entry != s_partyAssembly.end();) {
+			const auto &assembly = entry->second;
+			if (assembly.kind != RvKind::BOT_LED_HUNT || assembly.partyHuntId != party) {
+				++entry;
+				continue;
+			}
+			for (const auto &member : assembly.members) {
+				const auto rv = s_rvMember.find(member.guid);
+				if (rv != s_rvMember.end() && rv->second == entry->first) s_rvMember.erase(rv);
+			}
+			g_logger().info("[BotEngine] [PARTYRV] assembly #{} kind=bot finalized-as-virtual "
+				"(leader '{}' hibernating mid-assembly)", entry->first, bot.name);
+			++s_prv.asmFinalizedVirtual;
+			entry = s_partyAssembly.erase(entry);
 		}
-		// RAII: bypass the member-hibernate block for the duration of the cascade only, so the
-		// recursive hibernateBot(memberGuid) calls actually hibernate the members. Unwinds the
-		// flag on any return/throw (same pattern as the wake-side CascadeGuard).
-		struct HibernateCascadeGuard {
-			HibernateCascadeGuard() { s_inPartyHibernateCascade = true; }
-			~HibernateCascadeGuard() { s_inPartyHibernateCascade = false; }
-		} _hibCascadeGuard;
-		for (uint32_t memberGuid : members) {
-			if (memberGuid != guid) hibernateBot(memberGuid);
+		dematerializeCanaryParty(party, "leader_hibernate");
+		for (const auto memberGuid : members) {
+			if (auto member = getBotState(memberGuid)) {
+				applyHibernation(*member, true);
+			}
 		}
 	}
+	applyHibernation(bot, false);
+	return true;
+}
+
+void BotEngine::applyHibernation(BotState &bot, bool cascade) {
+	const auto guid = bot.guid;
+	const auto player = bot.getPlayer();
+	audClearFirstActPending(guid); // #125 review
+	s_hibernatedAtMs[guid] = OTSYS_TIME(); // #187: wake credits the mana regenerated unseen
+	// #104: nobody is watching a bot that hibernates -- finish its deferred rescue jump first.
+	flushPendingRescue(bot, "hibernate");
+	endIceFishSession(bot, "hibernated");
+	clearLootState(bot.guid);
+	// BOT_LURE_KITE: a hibernated bot has no Player and its virtual twin models neither
+	// behaviour, so both must be dropped here — waking mid-lure with a stale pack timer
+	// (or mid-kite with a cursor into a script the virtual sim has since rerolled) is
+	// exactly the staleness the per-tick gate stamps guard against.
+	clearLureKiteState(bot.guid);
+	// BOT_AMBIENT_ROAM. The session erase is load-bearing, not tidiness: doActivityReroll also
+	// runs for HIBERNATED bots via virtualAdvanceIdle, so a stale entry would keep suppressing
+	// this bot's rerolls and freeze its virtual life permanently. The ledger goes too — a
+	// hibernated bot occupies no density, so it owes the roam reserve nothing.
+	s_roam.erase(guid);
+	s_roamLedger.erase(guid);
 
 	if (brain_ && brain_->isAwakePilot(guid)) finishBrain(bot, "cancelled", "hibernated");
 	if (player) {
@@ -1185,7 +1172,7 @@ bool BotEngine::hibernateBot(uint32_t guid) {
 		botAudBegin("hib", &bot);
 		botAudStr("result", "ok");
 		botAudInt("pool", static_cast<int64_t>(hibernationPool_.size()));
-		botAudInt("cascade", s_inPartyHibernateCascade ? 1 : 0);
+		botAudInt("cascade", cascade ? 1 : 0);
 		botAudInt("anchors", static_cast<int64_t>(currentAnchorPts_.size()));
 		botAudEnd();
 	}
@@ -1198,7 +1185,6 @@ bool BotEngine::hibernateBot(uint32_t guid) {
 	// "occupied" (already in the population) and doesn't pick them as activation
 	// candidates. The tick loop has an explicit `if (bot.hibernated) continue;`
 	// gate to skip them, and processBot's null-player check is bypassed by that gate.
-	return true;
 }
 
 bool BotEngine::wakeBot(uint32_t guid) {

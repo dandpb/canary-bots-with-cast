@@ -526,7 +526,9 @@ void BotEngine::dropAssemblyMember(uint32_t guid, const char* reason) {
 	std::erase_if(members, [guid](const RvMember& m) { return m.guid == guid; });
 	g_logger().info("[BotEngine] [PARTYRV] assembly #{} member guid={} dropped reason={}",
 		assemblyId, guid, reason);
-	if (members.empty()) {
+	// A bot leader is still waiting for the assembly barrier. Let the next
+	// supervisor pass start its reserved hunt even if the last support left.
+	if (members.empty() && aIt->second.kind == RvKind::HUMAN_LED) {
 		s_partyAssembly.erase(aIt);
 	}
 }
@@ -799,7 +801,10 @@ void BotEngine::tickPartyAssembly(int64_t nowMs) {
 				// The human left, died, or logged out. Members stop assembling and reroll where
 				// they stand; doPartyFollow/exitPartyMode owns any that already arrived.
 				for (const auto& m : asmb.members) {
-					s_rvMember.erase(m.guid);
+					const auto membership = s_rvMember.find(m.guid);
+					if (membership == s_rvMember.end() || membership->second != assemblyId) continue;
+					// Detach first so exitPartyMode cannot erase the vector we are iterating.
+					s_rvMember.erase(membership);
 					if (auto it = guidToIndex_.find(m.guid); it != guidToIndex_.end()) {
 						exitPartyMode(bots_[it->second]);
 					}
@@ -938,7 +943,7 @@ void BotEngine::tickPartyAssembly(int64_t nowMs) {
 			for (const auto& m : asmb.members) {
 				if (m.phase != RvPhase::ARRIVED && m.phase != RvPhase::FAILED) { allDone = false; break; }
 			}
-			if (allDone && !asmb.members.empty()) {
+			if (allDone) {
 				auto lIt = guidToIndex_.find(asmb.leaderGuid);
 				if (lIt != guidToIndex_.end()) {
 					auto& lb = bots_[lIt->second];
@@ -998,6 +1003,10 @@ void BotEngine::tickPartyAssembly(int64_t nowMs) {
 void BotEngine::exitPartyMode(BotState& bot) {
 	auto player = bot.getPlayer();
 	uint32_t guid = bot.guid;
+
+	// A dismissal can arrive while the member is still walking in. The old
+	// assembly must stop driving this GUID before another group recruits it.
+	dropAssemblyMember(guid, "party_exit");
 
 	if (player) {
 		// Leave server party if still in one
