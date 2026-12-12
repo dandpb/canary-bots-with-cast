@@ -9,13 +9,15 @@ python3 -B deployment/wsl/qa_status.py --pilot-root "$PILOT" --output "$PILOT/st
 
 A medição padrão faz 120 consultas em cerca de três minutos, com 1,5 segundo entre os inícios e prazo de 1,2 segundo por consulta. O leitor roda dentro do contêiner do jogo de QA, usando a porta interna configurada. O comando confere a identidade do jogo e a rede isolada antes e depois da rodada.
 
-Para medir separadamente o percurso pelo encaminhamento de portas no WSL, execute o segundo comando após terminar o primeiro.
+Cada tentativa concluída é gravada imediatamente em `status-interno-01.samples.jsonl`. O resumo e a identificação do jogo ficam em `status-interno-01.json`. Se Ctrl+C ou SIGTERM interromper a coleta, confira `collector_interrupted` e as tentativas não executadas. Em uma parada abrupta, use as linhas completas do JSONL para diagnóstico. Uma rodada sem resumo válido fica inconclusiva.
+
+Após a medição interna, confira o acesso externo com o smoke do piloto.
 
 ```sh
-python3 -B deployment/wsl/qa_status.py --pilot-root "$PILOT" --via relay --samples 5 --output "$PILOT/status-relay-01.json"
+python3 -B deployment/wsl/smoke.py --pilot-ports 18080 17171 17172 17173
 ```
 
-O segundo percurso inclui o encaminhamento via Docker em `127.0.0.1:17173`. Compare resultados entre rodadas do mesmo percurso. O teste `smoke.py --pilot-ports 18080 17171 17172 17173` usa o mesmo leitor na etapa de status. O coletor e o smoke do piloto recusam execução simultânea pelo mesmo usuário WSL. Programe também as demais consultas avulsas fora da janela medida.
+O smoke usa o mesmo leitor na etapa de status e verifica a porta externa `127.0.0.1:17173`. A disponibilidade dessa porta, por si só, não identifica o jogo que respondeu. O coletor e o smoke do piloto recusam execução simultânea pelo mesmo usuário WSL. Programe também as demais consultas avulsas fora da janela medida.
 
 ## Como interpretar
 

@@ -1,7 +1,10 @@
 """WSL QA status — no Docker, network, clock delays or live credentials."""
 
 import json
+import signal
 import socket
+import subprocess
+from io import BytesIO
 from types import SimpleNamespace
 from unittest.mock import MagicMock, Mock
 
@@ -99,8 +102,17 @@ def test_measure_keeps_three_consecutive_losses(monkeypatch):
     bad = {"elapsed_ms": 1200, "stage": "receive", "error": "timeout", "online": None}
     probe = Mock(side_effect=[good] * 33 + [bad] * 3 + [good] * 84)
     monkeypatch.setattr(qa_tsqp, "probe", probe)
-    monkeypatch.setattr(qa_status, "identity", lambda *_: {})
-    evidence = qa_status.run(None, "relay", 120)
+    monkeypatch.setattr(
+        qa_status,
+        "identity",
+        lambda *_: {"container": "c" * 64, "internal_port": 17173},
+    )
+    monkeypatch.setattr(
+        qa_status,
+        "internal",
+        lambda _game, port, count, _journal: (list(qa_tsqp.measure(port, count)), None),
+    )
+    evidence = qa_status.run(None, 120, BytesIO())
     summary = evidence["status_7173"]
     assert (
         not evidence["passed"]
@@ -128,7 +140,12 @@ def test_competing_smoke_aborts_before_any_request(tmp_path, monkeypatch):
         pass
 
 
-def test_partial_collection_preserved_when_collector_exits(monkeypatch):
+@pytest.mark.parametrize(
+    "problem", ["collector_exit", "collector_timeout", "sigterm", "ctrl_c"]
+)
+def test_partial_collection_preserved_when_collector_exits(
+    tmp_path, monkeypatch, problem
+):
     game = "c" * 64
     monkeypatch.setattr(
         qa_status, "identity", lambda *_: {"container": game, "internal_port": 7173}
@@ -136,14 +153,34 @@ def test_partial_collection_preserved_when_collector_exits(monkeypatch):
     partial = (
         b'{"sample":1,"stage":"complete","error":null,"rtt_ms":0.6,"online":100}\n'
     )
-    runner = Mock(return_value=SimpleNamespace(stdout=partial, returncode=1))
+    path = tmp_path / "run.samples.jsonl"
+    previous = signal.getsignal(signal.SIGTERM)
+
+    def collect(args, **options):
+        options["stdout"].write(partial)
+        assert path.read_bytes() == partial
+        if problem == "sigterm":
+            signal.getsignal(signal.SIGTERM)(signal.SIGTERM, None)
+        if problem == "ctrl_c":
+            options["stdout"].write(b'{"sample":2')
+            raise KeyboardInterrupt
+        if problem == "collector_timeout":
+            raise subprocess.TimeoutExpired(args, options["timeout"])
+        return SimpleNamespace(returncode=1)
+
+    runner = Mock(side_effect=collect)
     monkeypatch.setattr(qa_status.subprocess, "run", runner)
-    evidence = qa_status.run(None, "internal", 120)
+    with path.open("x+b", buffering=0) as journal:
+        evidence = qa_status.run(None, 120, journal)
+    assert signal.getsignal(signal.SIGTERM) == previous
     args = runner.call_args.args[0]
     assert args[:4] == ["docker", "exec", "-i", game] and args[-2:] == ["7173", "120"]
     assert evidence["status_7173"]["unattempted"] == 119
     assert evidence["status_7173"]["rtt_ms"]["p99"] is None
-    assert not evidence["passed"] and evidence["issues"] == ["collector_exit"]
+    expected = "collector_interrupted" if problem in {"sigterm", "ctrl_c"} else problem
+    assert not evidence["passed"] and evidence["issues"] == [expected]
+    assert evidence["samples"] == [json.loads(partial)]
+    assert path.read_bytes().startswith(partial)
 
 
 @pytest.mark.parametrize("port", [7173, 17173, 8080])
@@ -161,21 +198,28 @@ def test_validate_internal_status_port(monkeypatch, port):
     monkeypatch.setattr(qa_status, "docker", lambda *_: json.dumps([info]))
     if port == 8080:
         with pytest.raises(ValueError, match="status port"):
-            qa_status.identity(pilot, "internal")
+            qa_status.identity(pilot)
     else:
-        assert qa_status.identity(pilot, "internal")["internal_port"] == port
+        assert qa_status.identity(pilot)["internal_port"] == port
 
 
 def test_same_samples_cannot_pass_after_game_changes(monkeypatch):
     monkeypatch.setattr(
-        qa_status, "identity", Mock(side_effect=[{"image": "a"}, {"image": "b"}])
+        qa_status,
+        "identity",
+        Mock(
+            side_effect=[
+                {"container": "c" * 64, "internal_port": 7173, "image": "a"},
+                {"image": "b"},
+            ]
+        ),
     )
     monkeypatch.setattr(
-        qa_tsqp,
-        "measure",
-        lambda *_: [{"stage": "complete", "rtt_ms": 0.8, "error": None}],
+        qa_status,
+        "internal",
+        lambda *_: ([{"stage": "complete", "rtt_ms": 0.8, "error": None}], None),
     )
-    result = qa_status.run(None, "relay", 1)
+    result = qa_status.run(None, 1, BytesIO())
     assert not result["passed"] and result["issues"] == ["game_changed"]
 
 
@@ -186,21 +230,32 @@ def test_cli_preserves_evidence_and_fails_on_a_miss(tmp_path, monkeypatch):
     output = tmp_path / "out.json"
     monkeypatch.setattr(qa_status, "read", Mock())
     monkeypatch.setattr(qa_status, "Pilot", Mock())
-    monkeypatch.setattr(qa_status, "identity", lambda *_: {})
-    fake_socket(monkeypatch, b"")
+    monkeypatch.setattr(
+        qa_status,
+        "identity",
+        lambda *_: {"container": "c" * 64, "internal_port": 17173},
+    )
+
+    def simulated(*args, **kwargs):
+        kwargs["stdout"].write(b'{"sample":1,"stage":"receive","error":"empty"}\n')
+        return SimpleNamespace(returncode=0)
+
+    monkeypatch.setattr(qa_status.subprocess, "run", simulated)
     argv = [
         "--pilot-root",
         str(pilot),
         "--samples",
         "1",
-        "--via",
-        "relay",
         "--output",
         str(output),
     ]
     assert qa_status.main(argv) == 1
     original = output.read_text()
     assert json.loads(original)["samples"][0]["error"] == "empty"
+    assert (
+        json.loads((tmp_path / "out.samples.jsonl").read_text())
+        == json.loads(original)["samples"][0]
+    )
     with pytest.raises(FileExistsError):
         qa_status.main(argv)
     assert output.read_text() == original

@@ -6,6 +6,7 @@ Run separately from smoke.py. See QA_STATUS.md for command examples.
 import argparse
 import json
 import math
+import signal
 import statistics
 import subprocess
 from pathlib import Path
@@ -14,7 +15,7 @@ import qa_tsqp
 from release_pilot import Pilot, docker, docker_env, read, require
 
 
-def identity(pilot, via):
+def identity(pilot):
     """Resolve the game again after sampling, never a service name or host port."""
     game = pilot.ids().get("game")
     require(game, "Missing QA game")
@@ -34,12 +35,6 @@ def identity(pilot, via):
         len(ports) == 1 and ports[0] in {"7173", "17173"},
         "Unexpected pilot status port",
     )
-    if via == "relay":
-        lease = read(pilot.root / "lease.json")
-        require(
-            lease and read(pilot.root / "listening.json") == lease,
-            "QA relay unavailable",
-        )
     return {
         "internal_port": int(ports[0]),
         "container": game,
@@ -50,7 +45,7 @@ def identity(pilot, via):
     }
 
 
-def internal(game, port, count):
+def internal(game, port, count, journal):
     # Feed the shared reader to the existing QA game. No mounts, copies or
     # installed packages. Preserve completed rows if the process stops early.
     source = (
@@ -62,6 +57,9 @@ for row in measure(int(sys.argv[1]),int(sys.argv[2])):
     print(json.dumps(row),flush=True)
 """
     )
+    # Docker writes each flushed record straight to the exclusive JSONL file,
+    # without relying on the parent process to drain a pipe before it exits.
+    previous = signal.signal(signal.SIGTERM, signal.default_int_handler)
     try:
         job = subprocess.run(
             [
@@ -76,24 +74,30 @@ for row in measure(int(sys.argv[1]),int(sys.argv[2])):
                 str(count),
             ],
             input=source.encode(),
-            capture_output=True,
+            stdout=journal,
+            stderr=subprocess.PIPE,
             check=False,
             env=docker_env(),
             timeout=count * qa_tsqp.INTERVAL + 30,
         )
-        output = job.stdout
         problem = "collector_exit" if job.returncode else None
-    except subprocess.TimeoutExpired as exc:
-        output = exc.stdout or b""
+    except subprocess.TimeoutExpired:
         problem = "collector_timeout"
+    except KeyboardInterrupt:
+        problem = "collector_interrupted"
+    except OSError:
+        problem = "collector_unavailable"
+    finally:
+        signal.signal(signal.SIGTERM, previous)
+    journal.seek(0)
     rows = []
-    for line in output.splitlines():
+    for line in journal:
         try:
             row = json.loads(line)
         except ValueError:
-            return rows, "invalid_collector_output"
+            return rows, problem or "invalid_collector_output"
         if not isinstance(row, dict) or row.get("sample") != len(rows) + 1:
-            return rows, "invalid_sample_order"
+            return rows, problem or "invalid_sample_order"
         rows.append(row)
     return rows, problem
 
@@ -124,15 +128,14 @@ def report(rows, expected):
     }
 
 
-def run(pilot, via, count):
-    before = identity(pilot, via)
-    if via == "internal":
-        rows, problem = internal(before["container"], before["internal_port"], count)
-    else:
-        rows, problem = list(qa_tsqp.measure(17173, count)), None
+def run(pilot, count, journal):
+    before = identity(pilot)
+    rows, problem = internal(
+        before["container"], before["internal_port"], count, journal
+    )
     problems = [problem] if problem else []
     try:
-        if identity(pilot, via) != before:
+        if identity(pilot) != before:
             problems.append("game_changed")
     except (KeyError, OSError, RuntimeError, ValueError, subprocess.SubprocessError):
         problems.append("game_unconfirmed")
@@ -141,7 +144,6 @@ def run(pilot, via, count):
     return {
         "version": 1,
         **before,
-        "via": via,
         "expected_protocol": qa_tsqp.PROTOCOL,
         "interval_s": qa_tsqp.INTERVAL,
         "timeout_s": qa_tsqp.TIMEOUT,
@@ -157,7 +159,6 @@ def main(argv=None):
     parser.add_argument("--pilot-root", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--samples", type=int, default=120)
-    parser.add_argument("--via", choices=("internal", "relay"), default="internal")
     args = parser.parse_args(argv)
     if not 1 <= args.samples <= 120:
         parser.error("--samples must be between 1 and 120")
@@ -170,13 +171,17 @@ def main(argv=None):
         parser.error("Use the private WSL root created by release_pilot.py")
     with qa_tsqp.exclusive():
         pilot = Pilot(root, read(root / "state.json"))
-        with args.output.open("x", encoding="utf-8") as out:
-            result = run(pilot, args.via, args.samples)
+        samples = args.output.with_suffix(".samples.jsonl")
+        if samples.exists():
+            raise FileExistsError(samples)
+        with (
+            args.output.open("x", encoding="utf-8") as out,
+            samples.open("x+b", buffering=0) as journal,
+        ):
+            result = run(pilot, args.samples, journal)
             json.dump(result, out, indent=2)
             out.write("\n")
-    print(
-        json.dumps({k: result[k] for k in ("passed", "via", "status_7173", "issues")})
-    )
+    print(json.dumps({k: result[k] for k in ("passed", "status_7173", "issues")}))
     return 0 if result["passed"] else 1
 
 
