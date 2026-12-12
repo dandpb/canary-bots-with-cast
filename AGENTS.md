@@ -2,6 +2,10 @@
 
 The global Git, commit, PR, C++ header, exception, and documentation policies apply. This file only records Canary-specific gates.
 
+## Delivery
+
+- Commit scoped changes on a branch, push it to the remote and open a pull request into `main`. Merge only after review, required approvals and checks on the up-to-date revision. For an authorized deployment, build the merged remote `main` revision, verify it on the pilot and check the effective revision after rollout.
+
 ## Recurring Defect Prevention
 
 - For a reusable defect, inspect analogous paths by behavior and ownership, fix confirmed siblings atomically, and keep the audit proportional; do not turn a one-off into a speculative refactor.
