@@ -25,7 +25,14 @@ LUAJIT_ONLY = (
     "tests/lua/bank_transfer_outcome_test.lua",
     "tests/lua/test_bank_command_amounts.lua",
 )
-WSL = ("release_checks", "release_guard", "release_pilot", "camera_catalog")
+WSL = (
+    "release_checks",
+    "release_guard",
+    "release_pilot",
+    "camera_catalog",
+    "qa_status",
+    "danger_recovery",
+)
 FINISHED = {
     "bank_transfer_outcome_test.lua": "PASS: player and guild bank commands",
     "test_bank_command_amounts.lua": " passed, 0 failed",

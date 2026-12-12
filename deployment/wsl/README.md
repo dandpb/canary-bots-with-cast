@@ -407,8 +407,40 @@ Se a tabela antiga ainda não tiver a coluna, ensaie com uma cópia do banco,
 faça o backup e aplique a [migração 24](../../database/bots/24_bot_state_persistence_saved_at.sql).
 Ela mantém as tarefas existentes e a segunda execução conserva seus timestamps.
 Para verificar o instalador e o upgrade no Linux ou WSL, com a imagem
-`mariadb:11.4` disponível localmente, execute `python3 tests/wsl_bootstrap_test.py`
+MariaDB 11.4 fixada por digest em `tools/qa/integration.py`, execute `python3 tests/wsl_bootstrap_test.py`
 na raiz do repositório. O teste usa um container descartável com dados em memória.
+
+### Zonas de perigo aprendidas
+
+O instalador cria `bot_hunt_danger` pelo esquema 00. Reiniciar um volume antigo
+não executa os arquivos de inicialização novamente. Confira a tabela antes da
+atualização e ensaie o procedimento com uma cópia restaurada no piloto.
+
+1. Com o jogo parado após o salvamento e o backup verificado, aplique somente a
+   [migração 25](../../database/bots/25_bot_hunt_danger.sql) no banco selecionado.
+   Compare `SHOW CREATE TABLE bot_hunt_danger` com a definição da migração.
+   Ela cria a tabela ausente e conserva tabelas existentes.
+2. Caso existam zonas salvas fora do banco, revise o último registro cumulativo
+   de cada centro. Na raiz do repositório, execute
+   `python3 deployment/wsl/danger_recovery.py arquivo.json > restaurar.sql`.
+   O arquivo privado contém uma lista `latest` com os campos inteiros da tabela
+   exceto `expires_at`. O gerador ignora `raw` para evitar duplicar eventos.
+   Confira o SQL antes de aplicá-lo com o jogo parado.
+3. Confira a contagem, os centros, o andar, o risco e o horário de cada evento.
+   O SQL ignora datas futuras, zonas vencidas, centros existentes e áreas ativas
+   próximas. Em caso de sobreposição, reconcilie o histórico antes de continuar.
+   O vencimento ocorre sete dias após o último evento. Reaplicar o mesmo arquivo
+   deve inserir zero linhas.
+4. Suba o binário e a biblioteca compilados juntos. Compare `[DANGER] load` no
+   log com as zonas ativas no banco. Confira o salvamento, reinicie o piloto
+   e repita a comparação. Em caso de retorno à imagem anterior, preserve a tabela
+   e o arquivo privado. A versão anterior pode ignorar as zonas ao iniciar.
+
+Durante a validação de status, use a [sonda do piloto](QA_STATUS.md) para
+registrar cada tentativa e as falhas de leitura. Execute o smoke e cada rodada
+separadamente. Preserve também as rodadas com perdas.
+
+### Salvamento ao parar o serviço
 
 Na parada planejada, mantenha o banco ativo enquanto o jogo salva. Com os
 mesmos arquivos e overrides ativos, envie SIGTERM por
