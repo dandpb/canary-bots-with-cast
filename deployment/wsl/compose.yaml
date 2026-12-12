@@ -122,6 +122,7 @@ services:
       BOT_PLAYERS_ONLINE: ${BOT_PLAYERS_ONLINE:-500}
       BOT_POPULATION_REFERENCE_BOTS: ${BOT_POPULATION_REFERENCE_BOTS:-}
       CANARY_BRAIN_CONFIG: /etc/canary-brain/server.json
+      CANARY_CAMERA_CATALOG: /run/canary-public/cameras.json
     depends_on:
       database:
         condition: service_healthy
@@ -136,6 +137,7 @@ services:
       - /home/daniel/canary-bots-wsl/deployment/wsl/runtime/world/otservbr.otbm:/canary/data-otservbr-global/world/otservbr.otbm:ro
       - game-logs:/canary/logs
       - authored-data:/canary/data/bot/authored
+      - camera-catalog:/run/canary-public:rw
     healthcheck:
       test: [CMD, python3, -c, "import socket; socket.create_connection(('127.0.0.1',7173),2).close()"]
       interval: 30s
@@ -181,6 +183,7 @@ services:
       CANARY_SERVER_NAME: Canary bots with cast - WSL
       CANARY_SERVER_IP: ${GAME_PUBLIC_IP:-127.0.0.1}
       CANARY_STATUS_PORT: 7173
+      CANARY_CAMERA_CATALOG: /run/canary-public/cameras.json
       MYAAC_CLIENT_VERSION: 1525
       MYAAC_SITE_URL: http://127.0.0.1:8080
       CANARY_ENABLE_MONK_CREATION: "1"
@@ -192,6 +195,7 @@ services:
     volumes:
       - website-cache:/var/www/html/system/cache
       - ./runtime/store-images:/var/www/html/images/store:ro
+      - camera-catalog:/run/canary-public:ro
     healthcheck:
       test: [CMD, curl, -fsS, http://127.0.0.1/]
       interval: 30s
@@ -208,3 +212,10 @@ volumes:
   authored-data:
   brain-state:
   website-cache:
+  camera-catalog:
+    # Mount the directory so atomic file replacement stays visible to Apache.
+    driver: local
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+      o: size=4m,mode=0755,uid=0,gid=0,noexec,nosuid,nodev

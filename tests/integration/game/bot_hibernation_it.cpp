@@ -1,17 +1,25 @@
 #include "creatures/players/bot/bot_engine_impl.hpp"
 #include "creatures/players/bot/bot_engine_loader.hpp"
+#include "creatures/players/cast/cast_publisher.hpp"
 #include "creatures/players/grouping/groups.hpp"
+#include "creatures/players/livestream/livestream.hpp"
+#include "game/camera_catalog.hpp"
 #include "items/containers/container.hpp"
 #include "lua/functions/core/game/game_functions.hpp"
 #include "map/town.hpp"
 #include "map/utils/mapsector.hpp"
+#include "server/network/connection/connection.hpp"
 
 #include <gtest/gtest.h>
 
 #ifndef USE_PRECOMPILED_HEADERS
 	#include <cstdlib>
+	#include <ctime>
+	#include <functional>
 	#include <memory>
 	#include <string>
+	#include <unordered_map>
+	#include <utility>
 	#include <vector>
 #endif
 
@@ -42,6 +50,14 @@ HIBERNATION_ACCESS(Dissolve, BotEngine::dissolvePartyHunt);
 HIBERNATION_ACCESS(Experience, Player::experience);
 HIBERNATION_ACCESS(Viewers, Player::setSyntheticCastViewers);
 HIBERNATION_ACCESS(LoadedEngine, BotEngineLoader::engine_);
+HIBERNATION_ACCESS(CachedBooleans, ConfigManager::m_configBoolean);
+HIBERNATION_ACCESS(CachedNumbers, ConfigManager::m_configInteger);
+HIBERNATION_ACCESS(PublishExecutor, CastPublisher::executor);
+HIBERNATION_ACCESS(SessionClient, Player::client);
+HIBERNATION_ACCESS(SessionPlayer, ProtocolGame::player);
+HIBERNATION_ACCESS(ReplaceSession, ProtocolGame::replacePlayerClient);
+HIBERNATION_ACCESS(ReleaseSession, Protocol::release);
+HIBERNATION_ACCESS(FixtureIp, Connection::ip);
 #undef HIBERNATION_ACCESS
 
 void setViewers(const std::shared_ptr<Player> &player, uint32_t count) {
@@ -514,5 +530,205 @@ TEST_F(BotHibernation, RecruitedMembersSleepAndResumeTogetherBeforeReturningToIn
 	ASSERT_TRUE(engine->hibernateBot(third));
 	EXPECT_TRUE(bot(third).active);
 	EXPECT_TRUE(bot(third).hibernated);
+}
+
+// The same plugin and character fixture underlie the public camera catalog.
+// Protocols hold local, unconnected transports. No acceptor, reader or server
+// is started. The human cast publisher completes in memory instead of SQL.
+class CameraCatalogTest : public BotHibernation {
+protected:
+	static constexpr uint32_t humanId = 74111;
+	asio::io_context io;
+	std::vector<Connection_ptr> transports;
+	std::shared_ptr<Player> human;
+	std::vector<ProtocolGame_ptr> clients;
+	IBotEngine *&slot = BotEngineLoader::getInstance().*accessMember(LoadedEngine {});
+	std::unordered_map<ConfigKey_t, bool> &flags = g_configManager().*accessMember(CachedBooleans {});
+	std::unordered_map<ConfigKey_t, int32_t> &limits = g_configManager().*accessMember(CachedNumbers {});
+	const bool previousCast = g_configManager().getBoolean(CAST_ENABLED);
+	const bool previousPlayerCast = g_configManager().getBoolean(ALLOW_PLAYER_CAST);
+	const std::unordered_map<ConfigKey_t, int32_t> previousLimits = limits;
+	CastPublisher::Executor originalPublisher;
+
+	void SetUp() override {
+		ASSERT_NO_FATAL_FAILURE(BotHibernation::SetUp());
+		ASSERT_EQ(slot, nullptr);
+		ASSERT_EQ(g_castPublisher().pendingCount(), 0u);
+		originalPublisher = std::exchange(g_castPublisher().*accessMember(PublishExecutor {}),
+			[](const CastPublisher::Operation &, std::function<void(bool)> done) { done(true); });
+		flags[CAST_ENABLED] = true;
+		flags[ALLOW_PLAYER_CAST] = true;
+		limits[LIVESTREAM_CASTER_MIN_LEVEL] = 0;
+		limits[LIVESTREAM_MAXIMUM_VIEWERS] = 1;
+		limits[LIVESTREAM_PREMIUM_MAXIMUM_VIEWERS] = 1;
+		limits[LIVESTREAM_MAXIMUM_VIEWERS_PER_IP] = 0;
+		slot = engine.get();
+	}
+
+	void TearDown() override {
+		if (human) {
+			human->setCastBroadcasting(false);
+			g_livestream().stopBroadcast(human, true);
+			g_livestream().applyState(human, {});
+			(*human).*accessMember(SessionClient {}) = nullptr;
+			g_game().removePlayer(human);
+			for (const auto &client : clients) (*client).*accessMember(SessionPlayer {}) = nullptr;
+		}
+		if (slot == engine.get()) slot = nullptr;
+		flags[CAST_ENABLED] = previousCast;
+		flags[ALLOW_PLAYER_CAST] = previousPlayerCast;
+		limits = previousLimits;
+		if (originalPublisher) {
+			g_castPublisher().*accessMember(PublishExecutor {}) = std::move(originalPublisher);
+		}
+		BotHibernation::TearDown();
+	}
+
+	ProtocolGame_ptr protocol() {
+		transports.push_back(std::make_shared<Connection>(io, nullptr));
+		// Avoid querying a remote endpoint on a deliberately unconnected socket.
+		(*transports.back()).*accessMember(FixtureIp {}) = 0x7f000001;
+		return std::make_shared<ProtocolGame>(transports.back());
+	}
+
+	ProtocolGame_ptr connectHuman() {
+		if (!human) {
+			human = std::make_shared<Player>(nullptr);
+			human->setGroup(std::make_shared<Group>());
+			human->setTown(std::make_shared<Town>(1));
+			human->setGUID(humanId);
+			human->setName("Catalog Broadcaster");
+			human->setID();
+			human->setOnline(true);
+			human->discardPersistence();
+			g_game().addPlayer(human);
+		}
+		auto client = protocol();
+		clients.push_back(client);
+		(*client).*accessMember(SessionPlayer {}) = human;
+		((*client).*accessMember(ReplaceSession {}))();
+		return client;
+	}
+
+	void startStream(const std::string &password = "") {
+		LivestreamState live;
+		live.broadcast = true;
+		live.password = password;
+		g_livestream().applyState(human, live);
+	}
+};
+
+TEST_F(CameraCatalogTest, ActiveCamerasSurviveHibernationAndWakeButNotDeactivation) {
+	ASSERT_NO_FATAL_FAILURE(placeInWorld());
+	EXPECT_TRUE(CameraCatalog::capture().bots.empty());
+	players.front()->setCastBroadcasting(true);
+	players.back()->setCastBroadcasting(true);
+	bot(third).active = false; // stale broadcaster still registered in the engine
+	const std::vector<uint32_t> onlyLeader {leader};
+	EXPECT_EQ(CameraCatalog::capture().bots, onlyLeader);
+	ASSERT_TRUE(engine->hibernateBot(leader));
+	ASSERT_TRUE(bot(leader).hibernated);
+	EXPECT_FALSE(players.front()->isCastBroadcasting());
+	const auto priorWakeOverride = s_forceWakeGuid;
+	EXPECT_EQ(CameraCatalog::capture().bots, onlyLeader);
+	EXPECT_EQ(s_forceWakeGuid, priorWakeOverride);
+	EXPECT_TRUE(bot(leader).hibernated); // Listing must not wake the subject.
+	ASSERT_TRUE(engine->wakeBot(leader));
+	EXPECT_EQ(CameraCatalog::capture().bots, onlyLeader);
+	players.front()->setCastBroadcasting(false);
+	EXPECT_TRUE(CameraCatalog::capture().bots.empty());
+	players.front()->setCastBroadcasting(true);
+	ASSERT_TRUE(engine->deactivateBot(leader));
+	EXPECT_TRUE(CameraCatalog::capture().bots.empty());
+	bot(third).active = true;
+	EXPECT_EQ(CameraCatalog::capture().bots, std::vector<uint32_t> {third});
+}
+
+TEST_F(CameraCatalogTest, HumanModalitiesFollowTheCurrentOptionAndStopIndependently) {
+	connectHuman();
+	const auto before = std::time(nullptr);
+	const auto empty = CameraCatalog::capture();
+	EXPECT_GE(empty.generatedAt, before);
+	EXPECT_LE(empty.generatedAt, std::time(nullptr));
+	EXPECT_TRUE(empty.bots.empty());
+	EXPECT_TRUE(empty.cast.empty());
+	EXPECT_TRUE(empty.livestream.empty());
+	human->setCastBroadcasting(true);
+	startStream("fixture");
+	const std::vector<uint32_t> onlyHuman {humanId};
+	const auto both = CameraCatalog::capture();
+	EXPECT_TRUE(both.allowPlayerCast);
+	EXPECT_EQ(both.cast, onlyHuman);
+	EXPECT_EQ(both.livestream, onlyHuman);
+	flags[ALLOW_PLAYER_CAST] = false;
+	const auto disabled = CameraCatalog::capture();
+	EXPECT_FALSE(disabled.allowPlayerCast);
+	EXPECT_TRUE(disabled.cast.empty());
+	EXPECT_EQ(disabled.livestream, onlyHuman);
+	flags[ALLOW_PLAYER_CAST] = true;
+	g_livestream().stopBroadcast(human, false);
+	const auto castOnly = CameraCatalog::capture();
+	EXPECT_TRUE(castOnly.livestream.empty());
+	EXPECT_EQ(castOnly.cast, onlyHuman);
+	human->setCastBroadcasting(false);
+	EXPECT_TRUE(CameraCatalog::capture().cast.empty());
+}
+
+TEST_F(CameraCatalogTest, ListingDoesNotBypassPasswordCapacityOrSessionEnd) {
+	connectHuman();
+	startStream("fixture");
+	ASSERT_EQ(CameraCatalog::capture().livestream, std::vector<uint32_t> {humanId});
+	auto &live = g_livestream();
+	const auto viewer = protocol();
+	const auto second = protocol();
+	std::string reason;
+	EXPECT_FALSE(live.canWatch(human, viewer, "invalid", reason));
+	ASSERT_TRUE(live.canWatch(human, viewer, "fixture", reason)) << reason;
+	live.addViewer(human, viewer, true);
+	EXPECT_FALSE(live.canWatch(human, second, "fixture", reason));
+	live.removeViewer(viewer, true);
+	EXPECT_TRUE(live.canWatch(human, second, "fixture", reason)) << reason;
+	live.stopBroadcast(human, true);
+	EXPECT_FALSE(live.canWatch(human, second, "fixture", reason));
+	EXPECT_TRUE(CameraCatalog::capture().livestream.empty());
+}
+
+TEST_F(CameraCatalogTest, ReleasingTheOldSessionCannotHideItsReplacement) {
+	const auto former = connectHuman();
+	startStream("old");
+	human->setCastBroadcasting(true);
+	const auto current = connectHuman();
+	const auto takeover = CameraCatalog::capture();
+	EXPECT_TRUE(takeover.cast.empty());
+	EXPECT_TRUE(takeover.livestream.empty());
+	startStream("new");
+	human->setCastBroadcasting(true);
+	((*former).*accessMember(ReleaseSession {}))();
+	const auto published = CameraCatalog::capture();
+	EXPECT_EQ(published.cast, std::vector<uint32_t> {humanId});
+	EXPECT_EQ(published.livestream, std::vector<uint32_t> {humanId});
+	std::string reason;
+	const auto viewer = protocol();
+	EXPECT_FALSE(g_livestream().canWatch(human, viewer, "old", reason));
+	EXPECT_TRUE(g_livestream().canWatch(human, viewer, "new", reason)) << reason;
+	((*current).*accessMember(ReleaseSession {}))();
+	const auto ended = CameraCatalog::capture();
+	EXPECT_TRUE(ended.cast.empty());
+	EXPECT_TRUE(ended.livestream.empty());
+}
+
+TEST_F(CameraCatalogTest, StaleHumanBroadcastsDisappearWithoutAnOnlineClient) {
+	connectHuman();
+	startStream();
+	human->setCastBroadcasting(true);
+	human->setOnline(false);
+	const auto offline = CameraCatalog::capture();
+	EXPECT_TRUE(offline.cast.empty());
+	EXPECT_TRUE(offline.livestream.empty());
+	human->setOnline(true);
+	(*human).*accessMember(SessionClient {}) = nullptr;
+	const auto detached = CameraCatalog::capture();
+	EXPECT_TRUE(detached.cast.empty());
+	EXPECT_TRUE(detached.livestream.empty());
 }
 } // namespace

@@ -938,15 +938,24 @@ async function loadBotProgress(key) {
 }
 
 async function loadCasts(force = false) {
-  if (state.castsBusy || !force && Date.now() - state.castsAt < 30000) return;
+  if (state.castsBusy || !force && Date.now() - state.castsAt < 5000) return;
   state.castsBusy = true;
+  $("cast-refresh").disabled = true;
   write("cast-feedback", "Consultando casts…");
   try {
     state.casts = await api("/api/monitor/casts");
     write("cast-feedback", "");
     renderCasts();
-  } catch (error) { write("cast-feedback", error.message); }
-  finally {
+  } catch (error) {
+    state.casts = null;
+    state.castPage = 0;
+    $("cast-list").replaceChildren();
+    write("cast-count", "");
+    write("cast-page", "");
+    $("cast-prev").disabled = $("cast-next").disabled = true;
+    write("cast-feedback", error.message);
+  } finally {
+    $("cast-refresh").disabled = false;
     state.castsAt = Date.now();
     state.castsBusy = false;
   }
@@ -968,7 +977,7 @@ function renderCasts() {
     copy.addEventListener("click", () => copyText(cast.name));
     item.lastChild.replaceWith(copy);
     return item;
-  }), "Nenhum cast corresponde à busca.");
+  }), query ? "Nenhum cast corresponde à busca." : "Nenhuma transmissão disponível agora.");
   write("cast-count", [`${fmt(rows.length)} ${rows.length === 1 ? "personagem" : "personagens"}`, state.casts.world].filter(Boolean).join(" · "));
   write("cast-page", `Página ${state.castPage + 1} de ${last + 1}`);
   $("cast-prev").disabled = !state.castPage;
@@ -1145,6 +1154,7 @@ $("track-run").addEventListener("change", () => {
   else loadTrack();
 });
 $("copy-cast").addEventListener("click", () => copyText("@cast"));
+$("cast-refresh").addEventListener("click", () => loadCasts(true));
 $("cast-search").addEventListener("input", () => { state.castPage = 0; renderCasts(); });
 $("cast-prev").addEventListener("click", () => { state.castPage--; renderCasts(); });
 $("cast-next").addEventListener("click", () => { state.castPage++; renderCasts(); });

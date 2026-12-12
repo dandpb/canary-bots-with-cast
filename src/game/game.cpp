@@ -7,6 +7,7 @@
  * Website: https://docs.opentibiabr.com/
  */
 
+#include "game/camera_catalog.hpp"
 #include "game/game.hpp"
 
 #include "config/configmanager.hpp"
@@ -933,6 +934,7 @@ void Game::start(ServiceManager* manager) {
 	} else {
 		g_logger().error("[Game] Failed to load bot engine — bots disabled");
 	}
+	CameraCatalog::start();
 }
 
 // JITTER FIX 2026-06-10: single owner for the BotEngine::tick cycleEvent.

@@ -19,6 +19,46 @@ function sendError($message, $code = 3){
 	die(json_encode($ret));
 }
 
+// The WSL game atomically publishes camera eligibility, including wakeable bots.
+// An unavailable snapshot is distinct from a valid world with no cameras.
+function canaryCameraIds(string $path, string $descriptor): ?array
+{
+	if ($path === '' || $path[0] !== '/') {
+		return null;
+	}
+	$maxBytes = 1024 * 1024;
+	$contents = @file_get_contents($path, false, null, 0, $maxBytes + 1);
+	if ($contents === false || strlen($contents) > $maxBytes) {
+		return null;
+	}
+	$catalog = json_decode($contents, false, 4);
+	$now = time();
+	if (($catalog->version ?? null) !== 1 || !is_bool($catalog->allowPlayerCast ?? null)
+		|| !is_int($catalog->generated_at ?? null)
+		|| $catalog->generated_at > $now || $catalog->generated_at < $now - 15) {
+		return null;
+	}
+
+	// Match ProtocolGame::routeViewerLogin. With human /cast disabled the
+	// game routes both human viewer descriptors to the upstream livestream.
+	$humanSource = $catalog->allowPlayerCast && $descriptor === '@cast' ? 'cast' : 'livestream';
+	$ids = [];
+	foreach (['bots', 'cast', 'livestream'] as $source) {
+		if (!is_array($catalog->$source ?? null)) {
+			return null;
+		}
+		foreach ($catalog->$source as $guid) {
+			if (!is_int($guid) || $guid <= 0 || $guid > 4294967295) {
+				return null;
+			}
+			if ($source === 'bots' || $source === $humanSource) {
+				$ids[$guid] = true;
+			}
+		}
+	}
+	return array_keys($ids);
+}
+
 # event schedule function
 function parseEvent($table1, $date, $table2)
 {
@@ -100,9 +140,7 @@ switch ($action) {
 		$port = $config['lua']['gameProtocolPort'];
 
 		// Viewer logins: intercept "@cast" / "@livestream" before authentication (#153, cast C1).
-		// Both descriptors get the same list (bots + both kinds of human caster); the game server
-		// routes the selected name: a bot lands in the bot camera, a human livestream caster in
-		// upstream's livestream (ProtocolGame::routeViewerLogin).
+		// The game server always rechecks the selected session, permissions and capacity.
 		$inputEmail_check = $request->email ?? "";
 		$inputAccountName_check = $request->accountname ?? "";
 		$viewerDescriptor = null;
@@ -129,46 +167,28 @@ switch ($action) {
 				"restrictedstore" => false,
 				"currenttournamentphase" => 2
 			];
-			// Show:
-			//   (a) real-player broadcasters in cast_broadcasters (our /cast; only with
-			//       allowPlayerCast = true, #163 -- with it off the server never writes a human row),
-			//   (b) every bot character (account_id = BOT_ACCOUNT_ID), even when hibernated, AND
-			//   (c) upstream livestream casters that are live right now. active_livestream_casters
-			//       rows are never deleted: livestream_status is 0 after "!livestream off" and on
-			//       every login, so the status filter is what keeps stopped casters off the list.
-			// Hibernated bots' cast_broadcasters row is deleted by C++ (bot_engine.cpp::hibernateBot
-			// line 2432), but they should still appear in the cast list — selecting one triggers
-			// ProtocolGame::botCameraLogin which calls wakeBot synchronously, then
-			// the viewer connects to the freshly-woken Player. Stream OFF for hibernated stays
-			// correct because the in-memory castBroadcasting flag is set false on hibernate and
-			// true on wake.
-			//
-			// bot_active_players is maintained by bot_engine.cpp (registerBot/unregisterBot
-			// at src/creatures/players/bot/bot_engine.cpp:2303,2342) and contains the GUIDs
-			// of bots currently loaded into the C++ engine. Using this instead of a raw
-			// account_id=65000 filter ensures:
-			//   - we only show bots that are actually loaded (not all 997 seeded characters
-			//     when botPlayersOnline < total — see data/scripts/lib/bot_system.lua:15)
-			//   - independent of the botPlayersShowAsOnline config (separate concern)
-			//   - independent of the 10-min players_online update cycle (instant on register)
-			//   - hibernated bots are kept (wake-on-click still works via botCameraLogin)
-			// Table contract: database/bots/00_bot_schema.sql (bot_active_players), schema.sql
-			// (cast_broadcasters, active_livestream_casters).
-			$broadcasters = Player::where(function ($q) {
-				// Inner closure → grouped OR of the three sources
-				$q->whereIn("id", function ($sub) {
-					$sub->select("player_id")->from("cast_broadcasters");
-				})->orWhereIn("id", function ($sub) {
-					$sub->select("player_id")->from("bot_active_players");
-				})->orWhereIn("id", function ($sub) {
-					$sub->select("caster_id")->from("active_livestream_casters")->where("livestream_status", ">", 0);
+			$catalogPath = getenv('CANARY_CAMERA_CATALOG', true);
+			if ($catalogPath !== false) {
+				$ids = canaryCameraIds($catalogPath, $viewerDescriptor);
+				if ($ids === null) {
+					sendError("The broadcast list is temporarily unavailable. Please try again later.");
+				}
+				$query = Player::whereIn("id", $ids);
+			} else {
+				// Sites without a shared catalog retain their existing SQL directory.
+				// bot_active_players includes hibernating bots even after their cast row disappears.
+				$query = Player::where(function ($q) {
+					$q->whereIn("id", function ($sub) {
+						$sub->select("player_id")->from("cast_broadcasters");
+					})->orWhereIn("id", function ($sub) {
+						$sub->select("player_id")->from("bot_active_players");
+					})->orWhereIn("id", function ($sub) {
+						$sub->select("caster_id")->from("active_livestream_casters")->where("livestream_status", ">", 0);
+					});
 				});
-			})
-				// notDeleted() chained OUTSIDE the closure so it AND-binds to the full disjunction:
-				//   (id IN cast_broadcasters OR id IN bot_active_players OR id IN live casters) AND deletion = 0
-				// MyAAC scopeNotDeleted (system/src/Models/Player.php:72) maps to `WHERE deletion = 0`.
-				// The column is `deletion` (BIGINT, 0 = alive), NOT `deleted_at`.
-				->notDeleted()
+			}
+			// Exclude deleted characters across every source in the grouped query.
+			$broadcasters = $query->notDeleted()
 				->selectRaw("id, name, level, sex, vocation, looktype, lookhead, lookbody, looklegs, lookfeet, lookaddons")
 				->orderBy("name")
 				->get();

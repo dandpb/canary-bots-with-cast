@@ -1035,6 +1035,22 @@ void ProtocolGame::AddItem(NetworkMessage &msg, const std::shared_ptr<Item> &ite
 	}
 }
 
+static void stopPlayerBroadcasts(const std::shared_ptr<Player> &caster) {
+	if (caster->isCastBroadcasting()) {
+		caster->setCastBroadcasting(false);
+	}
+	g_livestream().stopBroadcast(caster, true);
+}
+
+void ProtocolGame::replacePlayerClient() {
+	// A late release() can no longer clear the old cameras once ownership
+	// changes. End both sessions now, before installing the new connection.
+	if (player->client && player->client != getThis()) {
+		stopPlayerBroadcasts(player);
+	}
+	player->client = getThis();
+}
+
 void ProtocolGame::release() {
 	// dispatcher thread
 	clearReusableSessionHints();
@@ -1056,10 +1072,7 @@ void ProtocolGame::release() {
 		g_livestream().removeViewer(getThis());
 		player = nullptr;
 	} else if (player && player->client == shared_from_this()) {
-		if (player->isCastBroadcasting()) {
-			player->setCastBroadcasting(false); // Also disconnects all viewers
-		}
-		g_livestream().stopBroadcast(player, true);
+		stopPlayerBroadcasts(player);
 		player->client.reset();
 		player = nullptr;
 	}
@@ -1279,7 +1292,7 @@ void ProtocolGame::connect(const std::string &playerName, OperatingSystem_t oper
 	player->setOperatingSystem(operatingSystem);
 	player->isConnecting = false;
 
-	player->client = getThis();
+	replacePlayerClient();
 	const bool suppressPreLoginPacketsBeforeConnectBootstrap = isCipsoft860Profile(protocolProfile);
 	const bool previousSuppressPreLoginPackets = suppressPreLoginPackets;
 	if (suppressPreLoginPacketsBeforeConnectBootstrap) {

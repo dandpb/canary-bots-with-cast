@@ -3,12 +3,16 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from threading import Thread
 
 import pytest
+from test_monitor_http import request
 
+from canary_brain.analytics import Analytics
 from canary_brain.monitor_media import (
     CastDirectoryUnavailable,
     cast_directory,
     validate_cast_endpoint,
 )
+from canary_brain.operator_http import OperatorServer
+from canary_brain.store import Store
 
 
 @pytest.mark.parametrize(
@@ -104,3 +108,47 @@ def test_cast_catalog_distinguishes_empty_from_unavailable(myaac):
     with pytest.raises(CastDirectoryUnavailable) as error:
         cast_directory(endpoint)
     assert str(error.value) == "Catálogo de cast indisponível."
+
+
+async def test_wsl_cast_error_is_not_an_empty_or_cached_directory(tmp_path, myaac):
+    endpoint, options, requests = myaac
+    server = OperatorServer(
+        None,
+        0,
+        monitor=Analytics(Store(tmp_path / "state.sqlite3")),
+        cast_endpoint=endpoint,
+    )
+    route = "/api/monitor/casts"
+    login = options["body"]
+    public = {"name": "Grizzle", "level": 127, "vocation": "Elite Knight"}
+    login["playdata"]["characters"] = [
+        {**public, "worldid": 0, "ismaincharacter": True, "outfitid": 128}
+    ]
+    await server.start()
+    try:
+        status, body = await request(server.port, route)
+        assert status == 200
+        assert json.loads(body) == {
+            "data": {"account": "@cast", "world": "Canary", "characters": [public]}
+        }
+
+        # MyAAC reports an unavailable WSL catalog in the JSON body of HTTP 200.
+        options["body"] = {
+            "errorCode": 3,
+            "errorMessage": "The broadcast list is temporarily unavailable. Please try again later.",
+        }
+        status, body = await request(server.port, route)
+        assert status == 503
+        assert json.loads(body) == {"error": "Catálogo de cast indisponível."}
+
+        login["playdata"]["characters"] = []
+        options["body"] = login
+        status, body = await request(server.port, route)
+        assert status == 200
+        assert json.loads(body) == {
+            "data": {"account": "@cast", "world": "Canary", "characters": []}
+        }
+        viewer = {"type": "login", "accountname": "@cast", "password": ""}
+        assert requests == [("/login.php", viewer)] * 3
+    finally:
+        await server.close()
