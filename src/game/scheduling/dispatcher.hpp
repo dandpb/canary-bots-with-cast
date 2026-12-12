@@ -248,7 +248,9 @@ private:
 	}
 
 	void notifyThreadTaskPublished() {
-		hasUnmergedEvents.store(true, std::memory_order_release);
+		// Keep one release sequence across producers, including the publication
+		// of new slots preceding the consumer's acquire exchange.
+		hasUnmergedEvents.exchange(true, std::memory_order_release);
 		notify();
 	}
 
