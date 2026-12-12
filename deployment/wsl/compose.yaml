@@ -152,6 +152,9 @@ services:
       args:
         SOURCE_REVISION: ${SOURCE_REVISION:-unknown}
     restart: unless-stopped
+    environment:
+      # Browser-facing monitor port. Set to the isolated monitor's published port in QA.
+      CANARY_OPERATOR_REPLAY_PORT: "${CANARY_OPERATOR_REPLAY_PORT-8092}"
     ports:
       - 127.0.0.1:8091:8091
     depends_on:

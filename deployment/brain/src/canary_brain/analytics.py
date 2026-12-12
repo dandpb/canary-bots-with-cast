@@ -9,9 +9,10 @@ import sqlite3
 import threading
 import time
 import xml.etree.ElementTree as ET
-from collections import Counter, OrderedDict, deque
+from collections import Counter, OrderedDict, defaultdict, deque
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from http.client import HTTPConnection, HTTPException, HTTPSConnection
 from itertools import islice, pairwise
@@ -171,6 +172,25 @@ def _usage_totals(counts: Counter[str]) -> dict[str, int | None]:
     return metrics
 
 
+def _unavailable_usage() -> dict[str, Any]:
+    # Preserve the shape for older dashboards. A missing ledger is not zero spend.
+    return {
+        "available": False,
+        "totals": dict.fromkeys(_usage_totals(Counter())),
+        "endpoints": [],
+        "buckets": [],
+        "budget": {
+            "month": None,
+            "cap": None,
+            "spent": None,
+            "reserved": None,
+            "reserved_prior_nanousd": None,
+            "available": None,
+        },
+        "errors": {"timeouts": None, "other_recorded": None},
+    }
+
+
 def _usage(
     db: sqlite3.Connection, start: float, now: float, width: int, cap: int
 ) -> dict[str, Any]:
@@ -226,13 +246,16 @@ def _usage(
         buckets[min(row["bucket"], len(buckets) - 1)].setdefault(
             row["endpoint"], Counter()
         ).update(counts)
-    spent, reserved = db.execute(
-        """SELECT coalesce(sum(CASE WHEN month=? THEN spent ELSE 0 END),0),
-            coalesce(sum(CASE WHEN spent IS NULL THEN reserved ELSE 0 END),0)
+    # Prior liabilities are a subset of all open reservations, as in Store.budget.
+    spent, reserved, prior = db.execute(
+        """SELECT coalesce(sum(CASE WHEN month=:last THEN spent ELSE 0 END),0),
+            coalesce(sum(CASE WHEN spent IS NULL THEN reserved ELSE 0 END),0),
+            coalesce(sum(CASE WHEN spent IS NULL AND month<:last THEN reserved ELSE 0 END),0)
             FROM requests""",
-        (params["last"],),
+        params,
     ).fetchone()
     return {
+        "available": True,
         "totals": _usage_totals(total),
         "endpoints": [
             {"endpoint": endpoint, **_usage_totals(counts)}
@@ -254,6 +277,7 @@ def _usage(
             "cap": cap,
             "spent": spent,
             "reserved": reserved,
+            "reserved_prior_nanousd": prior,
             "available": max(0, cap - spent - reserved),
         },
         "errors": {
@@ -261,6 +285,28 @@ def _usage(
             "other_recorded": total["recorded_errors"] - total["timeouts"],
         },
     }
+
+
+@dataclass
+class _ActionResults:
+    outcomes: Counter[str] = field(default_factory=Counter)
+    scored: int = 0
+    reward_sum: float = 0.0
+
+    def report(self, action: str) -> dict[str, Any]:
+        completed = self.outcomes["completed"]
+        failed = self.outcomes["failed"]
+        resolved = completed + failed
+        return {
+            "action": action,
+            "count": self.outcomes.total(),
+            "completed": completed,
+            "failed": failed,
+            "completion_rate": completed / resolved if resolved else None,
+            "scored": self.scored,
+            "mean_reward": self.reward_sum / self.scored if self.scored else None,
+            "outcomes": dict(self.outcomes),
+        }
 
 
 def _episodes(
@@ -275,22 +321,27 @@ def _episodes(
             json_extract(data,'$.started') AS started,
             json_extract(data,'$.metrics.xp_delta') AS xp_delta,
             json_extract(data,'$.metrics.defeats_delta') AS defeats_delta,
-            json_extract(data,'$.reward') AS reward
+            CASE WHEN json_type(data,'$.reward') IN ('integer','real')
+                AND json_extract(data,'$.status') IN ('completed','failed')
+                AND coalesce(json_extract(data,'$.terminal'),1)=1
+                THEN json_extract(data,'$.reward') END AS reward
         FROM records WHERE kind='episode'
+           AND json_valid(data)
            AND json_extract(data,'$.started') BETWEEN :start AND :now
            AND (:bot IS NULL OR json_extract(data,'$.bot')=:bot)
-        ORDER BY started DESC,key DESC LIMIT :limit
+        ORDER BY started DESC,key DESC
         """,
-        {"start": start, "now": now, "bot": bot, "limit": MAX_EPISODES + 1},
-    ).fetchall()
-    truncated = len(rows) > MAX_EPISODES
-    actions: Counter[str] = Counter()
-    completed: Counter[str] = Counter()
+        {"start": start, "now": now, "bot": bot},
+    )
+    actions: defaultdict[str, _ActionResults] = defaultdict(_ActionResults)
     outcomes: Counter[str] = Counter()
     reasons: Counter[str] = Counter()
     recent: list[dict[str, Any]] = []
-    rewarded = 0
-    for row in rows[:MAX_EPISODES]:
+    oldest_at = None
+    # Store.prune retains open tasks even beyond the normal history limit.
+    # Stream every retained row, keeping only the most recent 40 details.
+    for row in rows:
+        oldest_at = row["started"]
         candidate = _code(row["candidate"])
         kind = (candidate or "other").split(":", 1)[0]
         action = kind if kind in EPISODE_TYPES else "other"
@@ -298,14 +349,14 @@ def _episodes(
         reason = _code(row["reason"])
         reward = row["reward"]
         reward = reward if type(reward) in (int, float) and 0 <= reward <= 1 else None
-        actions[action] += 1
+        result = actions[action]
+        result.outcomes[status] += 1
         outcomes[status] += 1
-        if status == "completed":
-            completed[action] += 1
         if reason is not None:
             reasons[reason] += 1
         if reward is not None:
-            rewarded += 1
+            result.scored += 1
+            result.reward_sum += reward
         if len(recent) < 40:
             recent.append(
                 {
@@ -324,19 +375,18 @@ def _episodes(
                     else None,
                 }
             )
+    reports = [result.report(action) for action, result in actions.items()]
+    reports.sort(key=lambda item: item["count"], reverse=True)
     return {
-        "total": min(len(rows), MAX_EPISODES),
-        "retreats": actions["retreat"],
-        "completed_hunts": completed["hunt"],
-        "rewarded": rewarded,
-        "oldest_at": rows[min(len(rows), MAX_EPISODES) - 1]["started"]
-        if rows
-        else None,
-        "truncated": truncated,
-        "actions": [
-            {"action": key, "count": count, "completed": completed[key]}
-            for key, count in actions.most_common()
-        ],
+        "total": outcomes.total(),
+        "retreats": actions["retreat"].outcomes.total() if "retreat" in actions else 0,
+        "completed_hunts": actions["hunt"].outcomes["completed"]
+        if "hunt" in actions
+        else 0,
+        "rewarded": sum(result.scored for result in actions.values()),
+        "oldest_at": oldest_at,
+        "truncated": outcomes.total() > MAX_EPISODES,
+        "actions": reports,
         "outcomes": [
             {"status": key, "count": count} for key, count in outcomes.most_common()
         ],
@@ -865,6 +915,25 @@ class Analytics:
             ],
         }
 
+    def _read_usage(
+        self, state_db: sqlite3.Connection, start: float, now: float, width: int
+    ) -> dict[str, Any]:
+        try:
+            if self.snapshot_max_age is not None and not _is_current(
+                now,
+                _timestamp(self.ledger_path.stat().st_mtime),
+                self.snapshot_max_age,
+                True,
+            ):
+                return _unavailable_usage()
+            if self.state_path == self.ledger_path:
+                return _usage(state_db, start, now, width, self.cap)
+            with _read_db(self.ledger_path) as ledger_db:
+                return _usage(ledger_db, start, now, width, self.cap)
+        except (OSError, ValueError, sqlite3.Error):
+            # A separate ledger is authoritative even if the state has requests.
+            return _unavailable_usage()
+
     def overview(self, window_seconds: int = 3600) -> dict[str, Any]:
         _check_window(window_seconds)
         world, frame = self._feeds()
@@ -878,11 +947,7 @@ class Analytics:
         with _read_db(self.state_path) as state_db:
             bots, observed = _brain_bots(state_db, now)
             episodes = _episodes(state_db, start, now)
-            if self.state_path == self.ledger_path:
-                usage = _usage(state_db, start, now, width, self.cap)
-            else:
-                with _read_db(self.ledger_path) as ledger_db:
-                    usage = _usage(ledger_db, start, now, width, self.cap)
+            usage = self._read_usage(state_db, start, now, width)
         self._capture(bots, frame, now)
         with self._lock:
             brain_tracks = sum(len(track) > 1 for track in self._brain_tracks.values())

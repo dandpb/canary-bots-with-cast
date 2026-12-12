@@ -451,6 +451,7 @@ async def run(configuration: Configuration, stop: asyncio.Event | None = None) -
                 controller.supervisor,
                 configuration.operator_port,
                 ReplayReader(replay_path) if replay_path is not None else None,
+                replay_port=os.getenv("CANARY_OPERATOR_REPLAY_PORT"),
                 monitor=monitor,
                 cast_endpoint=sources.cast_endpoint if sources else None,
                 monitor_configuration=monitor_details(configuration.model_dump()),

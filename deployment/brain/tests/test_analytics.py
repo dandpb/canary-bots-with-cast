@@ -103,6 +103,214 @@ def test_analytics_reads_separate_ledger_and_separates_accounting_outcomes(
     assert "SECRET_INTERNAL_PAYLOAD" not in json.dumps(view)
 
 
+def test_action_results_and_scores_use_the_full_window_and_individual_bot(
+    tmp_path, monkeypatch
+):
+    now = 1795600000.0
+    monkeypatch.setattr(analytics.time, "time", lambda: now)
+    state = Store(tmp_path / "state.sqlite3")
+    with state.atomic():
+        for index, (candidate, status, reward) in enumerate(
+            [
+                ("hunt:18", "completed", 0.7),
+                ("hunt:20", "failed", 0.1),
+                ("hunt:18", "rejected", None),
+                ("hunt:18", "running", None),
+                ("resupply", "proposed", None),
+                ("resupply", "accepted", None),
+                ("resupply", "cancelled", None),
+                ("resupply", "expired", None),
+            ]
+        ):
+            state.put(
+                "episode",
+                str(index),
+                {
+                    "bot": 65001,
+                    "candidate": candidate,
+                    "status": status,
+                    "started": now - 3600 + index,
+                    "terminal": status not in ("accepted", "running"),
+                    "reward": reward,
+                },
+            )
+        for index in range(40):
+            state.put(
+                "episode",
+                f"recent-{index}",
+                {
+                    "bot": 65002,
+                    "candidate": "follow",
+                    "status": "accepted",
+                    "started": now,
+                },
+            )
+        state.put(
+            "episode",
+            "outside",
+            {
+                "bot": 65002,
+                "candidate": "hunt:18",
+                "status": "failed",
+                "started": now - 3601,
+            },
+        )
+
+    monitor = Analytics(state)
+    episodes = monitor.overview(3600)["episodes"]
+    assert [row["action"] for row in episodes["recent"]] == ["follow"] * 40
+    actions = {row["action"]: row for row in episodes["actions"]}
+    hunt, supply = actions["hunt"], actions["resupply"]
+    assert hunt["count"] == supply["count"] == 4
+    assert hunt["outcomes"] == {
+        "completed": 1,
+        "failed": 1,
+        "rejected": 1,
+        "running": 1,
+    }
+    assert (hunt["completed"], hunt["failed"], hunt["completion_rate"]) == (1, 1, 0.5)
+    assert hunt["scored"] == 2
+    assert hunt["mean_reward"] == pytest.approx(0.4)
+    assert supply["outcomes"] == {
+        "proposed": 1,
+        "accepted": 1,
+        "cancelled": 1,
+        "expired": 1,
+    }
+    assert (supply["completed"], supply["failed"], supply["completion_rate"]) == (
+        0,
+        0,
+        None,
+    )
+    assert (supply["scored"], supply["mean_reward"]) == (0, None)
+    assert monitor.overview(60)["episodes"]["actions"] == [actions["follow"]]
+    track = monitor.trajectory("brain:65001")["episodes"]
+    assert track["actions"] == [supply, hunt]
+
+    # Pruning can retain open work beyond the usual history limit.
+    monkeypatch.setattr(analytics, "MAX_EPISODES", 45)
+    retained = monitor.overview(3600)["episodes"]
+    assert retained["truncated"] is True
+    assert retained["total"] == 48
+    assert retained["actions"] == episodes["actions"]
+
+
+def test_zero_score_and_absent_or_invalid_scores_are_distinct(tmp_path, monkeypatch):
+    now = 1795600000.0
+    monkeypatch.setattr(analytics.time, "time", lambda: now)
+    state = Store(tmp_path / "state.sqlite3")
+    for index, (action, status, reward) in enumerate(
+        [
+            ("hunt:18", "failed", 0),
+            ("hunt:18", "failed", True),
+            ("hunt:18", "expired", 1.0),
+            ("resupply", "completed", None),
+            ("resupply", "completed", 1.1),
+            ("resupply", "completed", "0.5"),
+        ]
+    ):
+        state.put(
+            "episode",
+            str(index),
+            {
+                "bot": 65001,
+                "candidate": action,
+                "status": status,
+                "started": now,
+                "reward": reward,
+            },
+        )
+    episodes = Analytics(state).overview()["episodes"]
+    actions = {row["action"]: row for row in episodes["actions"]}
+    hunt, supply = actions["hunt"], actions["resupply"]
+    assert (hunt["completion_rate"], hunt["scored"], hunt["mean_reward"]) == (0, 1, 0)
+    assert (supply["completion_rate"], supply["scored"], supply["mean_reward"]) == (
+        1,
+        0,
+        None,
+    )
+    assert episodes["rewarded"] == 1
+
+
+def test_prior_reservations_overlap_window_without_double_counting(
+    tmp_path, monkeypatch
+):
+    # The São Paulo month changes at 03:00 UTC.
+    now = datetime(2026, 12, 1, 3, 1, tzinfo=UTC).timestamp()
+    monkeypatch.setattr(analytics.time, "time", lambda: now)
+    state = Store(tmp_path / "state.sqlite3")
+    state.reserve("unrelated", 999, "2026-12")
+    ledger = Store(tmp_path / "ledger.sqlite3", cap=10 * USD)
+    for key, month, age, amount, spent in (
+        ("old", "2026-11", 7200, 200, None),
+        ("previous", "2026-11", 90, 120, None),
+        ("previous-paid", "2026-11", 90, 400, 320),
+        ("pending", "2026-12", 30, 80, None),
+        ("paid", "2026-12", 10, 120, 100),
+    ):
+        ledger.reserve(key, amount, month)
+        if spent is not None:
+            ledger.settle(key, spent)
+        with ledger.connection() as db:
+            db.execute("UPDATE requests SET created=? WHERE id=?", (now - age, key))
+
+    monitor = Analytics(state, ledger)
+    usage = monitor.overview(3600)["usage"]
+    assert usage["available"] is True
+    assert usage["totals"]["spent_nanousd"] == 420
+    assert usage["totals"]["reserved_nanousd"] == 200
+    budget = usage["budget"]
+    assert budget["month"] == "2026-12"
+    assert budget["spent"] == 100
+    assert budget["reserved"] == 400
+    assert budget["reserved_prior_nanousd"] == 320
+    assert budget["available"] == 10 * USD - 500
+    short = monitor.overview(60)["usage"]
+    assert short["totals"]["reserved_nanousd"] == 80
+    assert short["totals"]["spent_nanousd"] == 100
+    assert short["budget"] == budget
+
+
+@pytest.mark.parametrize("failure", ["missing", "damaged", "stale", "stale-integrated"])
+def test_unavailable_ledger_keeps_gameplay_without_substituting_other_costs(
+    tmp_path, monkeypatch, failure
+):
+    now = 1795600000.0
+    monkeypatch.setattr(analytics.time, "time", lambda: now)
+    state = Store(tmp_path / "state.sqlite3")
+    state.reserve("unrelated", 999, "2026-11")
+    state.put(
+        "episode",
+        "one",
+        {"bot": 65001, "candidate": "hunt:18", "status": "failed", "started": now},
+    )
+    ledger = tmp_path / "ledger.sqlite3"
+    if failure == "damaged":
+        ledger.write_bytes(b"broken SQLite snapshot")
+        os.utime(ledger, (now, now))
+    elif failure == "stale":
+        Store(ledger)
+        os.utime(ledger, (now - 31, now - 31))
+    elif failure == "stale-integrated":
+        ledger = None
+        os.utime(state.path, (now - 31, now - 31))
+    monitor = Analytics(state, ledger, snapshot_max_age=30)
+    view = monitor.overview()
+    assert view["episodes"]["actions"][0]["failed"] == 1
+    assert view["usage"]["available"] is False
+    assert view["usage"]["totals"]["spent_nanousd"] is None
+    assert view["usage"]["totals"]["reserved_nanousd"] is None
+    assert view["usage"]["budget"]["available"] is None
+    assert view["usage"]["budget"]["reserved_prior_nanousd"] is None
+    if failure == "missing":
+        assert not ledger.exists()
+        Store(ledger)
+        os.utime(ledger, (now, now))
+        refreshed = monitor.overview()["usage"]
+        assert refreshed["available"] is True
+        assert refreshed["budget"]["reserved"] == 0
+
+
 def test_large_monitor_queries_keep_temporary_tables_in_memory(tmp_path):
     store = Store(tmp_path / "state.sqlite3")
     with analytics._read_db(store.path) as db:

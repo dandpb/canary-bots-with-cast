@@ -15,6 +15,8 @@ services:
       - "8092"
       - --state
       - /var/lib/canary-monitor/snapshot/state.sqlite3
+      - --ledger
+      - /var/lib/canary-monitor/snapshot/ledger.sqlite3
       - --snapshot-max-age
       - "30"
       - --history
@@ -44,7 +46,7 @@ services:
       - monitor-snapshots:/var/lib/canary-monitor/snapshot:ro
       - monitor-history:/var/lib/canary-monitor/history
       - authored-data:/var/lib/canary-authored:ro
-      - /home/daniel/canary-bots-wsl/deployment/wsl/runtime/monitor:/var/log/canary-monitor:ro
+      - ${CANARY_MONITOR_RUNTIME:-/home/daniel/canary-bots-wsl/deployment/wsl/runtime/monitor}:/var/log/canary-monitor:ro
     depends_on:
       monitor-snapshot:
         condition: service_healthy
@@ -55,7 +57,7 @@ services:
     cpus: 1
     restart: unless-stopped
     healthcheck:
-      test: [CMD, python, -c, "from urllib.request import urlopen; urlopen('http://127.0.0.1:8092/api/monitor?window=3600', timeout=6).close()"]
+      test: [CMD, python, -c, "import json; from urllib.request import urlopen; view = json.load(urlopen('http://127.0.0.1:8092/api/monitor?window=3600', timeout=6)); raise SystemExit(view['data']['usage']['available'] is not True)"]
       interval: 30s
       timeout: 8s
       start_period: 20s
@@ -66,10 +68,15 @@ services:
     command:
       - /var/lib/canary-brain/state.sqlite3
       - /var/lib/canary-monitor/snapshot/state.sqlite3
+      - --sources
+      - /var/log/canary-monitor/snapshot-sources.json
+      - --ledger
+      - /var/lib/canary-monitor/snapshot/ledger.sqlite3
     volumes:
       # SQLite mode=ro still needs access to manage the writer's WAL index.
       - brain-state:/var/lib/canary-brain
       - monitor-snapshots:/var/lib/canary-monitor/snapshot
+      - ${CANARY_MONITOR_RUNTIME:-/home/daniel/canary-bots-wsl/deployment/wsl/runtime/monitor}:/var/log/canary-monitor:ro
     network_mode: none
     read_only: true
     cap_drop: [ALL]
