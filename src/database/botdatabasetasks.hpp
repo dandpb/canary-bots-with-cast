@@ -11,6 +11,7 @@
 
 #include "database/database.hpp"
 
+#include <chrono>
 #include <condition_variable>
 #include <deque>
 #include <functional>
@@ -46,12 +47,18 @@ public:
 
 	void execute(const std::string &query, const std::function<void(DBResult_ptr, bool)> &callback = nullptr);
 	void store(const std::string &query, const std::function<void(DBResult_ptr, bool)> &callback = nullptr);
+	// A failed or rejected tracked write must remain visible to the shutdown
+	// checkpoint. No callbacks into a possibly unloaded plugin are retained.
+	void executeTracked(const std::string &query);
+	enum class DrainResult { Complete, TimedOut, WriteFailed };
+	[[nodiscard]] DrainResult drain(std::chrono::milliseconds timeout);
 
 private:
 	struct Job {
 		std::string query;
 		std::function<void(DBResult_ptr, bool)> callback;
 		bool isStore = false;
+		bool tracked = false;
 	};
 	void submit(Job job);
 	static void complete(Job job, DBResult_ptr result, bool success);
@@ -64,7 +71,10 @@ private:
 	Database db_; // dedicated connection — touched ONLY by worker_
 	std::mutex mutex_;
 	std::condition_variable cv_;
+	std::condition_variable idle_;
 	std::deque<Job> queue_;
+	bool executing_ = false;
+	bool writeFailed_ = false;
 	bool started_ = false;
 	std::jthread worker_;
 };

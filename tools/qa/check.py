@@ -182,6 +182,8 @@ def main() -> None:
                 runner,
                 {
                     "BankTransfer.FailedCreditRollsBackDebitAndReceipt",
+                    "BotDanger.PreparedStartupLoadsOnlyUnexpiredRowsFromMigration25",
+                    "BotDanger.ExpiryAllowsSoloHuntsWithoutListingZonesAndDoesNotReviveOldCounts",
                     "BotHibernation.AllVetoesPreserveActivityTwice",
                     "BotHibernation.LuaBindingReportsRefusalSuccessAndRepeat",
                     "CameraCatalogTest.ActiveCamerasSurviveHibernationAndWakeButNotDeactivation",

@@ -42,6 +42,18 @@ void BotDatabaseTasks::store(const std::string &query, const std::function<void(
 	submit({ query, callback, true });
 }
 
+void BotDatabaseTasks::executeTracked(const std::string &query) {
+	submit({ query, nullptr, false, true });
+}
+
+BotDatabaseTasks::DrainResult BotDatabaseTasks::drain(std::chrono::milliseconds timeout) {
+	std::unique_lock lock(mutex_);
+	if (!idle_.wait_for(lock, timeout, [this] { return !executing_ && queue_.empty(); })) {
+		return DrainResult::TimedOut;
+	}
+	return writeFailed_ ? DrainResult::WriteFailed : DrainResult::Complete;
+}
+
 void BotDatabaseTasks::submit(Job job) {
 	constexpr size_t maxQueuedJobs = 1024;
 	{
@@ -52,6 +64,7 @@ void BotDatabaseTasks::submit(Job job) {
 			cv_.notify_one();
 			return;
 		}
+		if (job.tracked) writeFailed_ = true;
 	}
 	g_logger().warn("[BotDatabaseTasks] SQL queue is full; rejecting job");
 	complete(std::move(job), nullptr, false);
@@ -80,6 +93,7 @@ void BotDatabaseTasks::run(const std::stop_token &token) {
 			}
 			job = std::move(queue_.front());
 			queue_.pop_front();
+			executing_ = true;
 		}
 
 		if (!connected && Clock::now() >= nextConnect) {
@@ -99,6 +113,12 @@ void BotDatabaseTasks::run(const std::stop_token &token) {
 				success = db_.executeQuery(job.query);
 			}
 			connected = db_.isConnected();
+		}
+		{
+			std::scoped_lock lock(mutex_);
+			if (job.tracked && !success) writeFailed_ = true;
+			executing_ = false;
+			if (queue_.empty()) idle_.notify_all();
 		}
 		complete(std::move(job), std::move(result), success);
 	}

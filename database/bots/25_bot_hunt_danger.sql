@@ -3,12 +3,12 @@
 -- One row per zone: a bot death (radius 14, +45) or near-death (radius 12, +20) while working a
 -- hunt script. The centre never moves after the first event, so (script, centre) is the key and
 -- every later event upserts the row. Scores cap at 100; a zone expires 7 days after its last
--- event (`expires_at`, unix seconds). The engine loads unexpired rows on every engine load and
--- deletes expired ones; all writes are asynchronous (g_botDatabaseTasks).
+-- event (`expires_at`, unix seconds). Startup reads active zones. Hot reload transfers
+-- the current state. The active engine cleans expired rows asynchronously.
 --
 -- Upgrade path for an existing database. A fresh install gets the same table from
 -- 00_bot_schema.sql. Idempotent; safe to run with canary up (only the bot engine touches it).
--- Without the table the engine still runs: zones live in memory and the load logs zones=0.
+-- Without the table the engine still runs in memory and logs a failed load.
 CREATE TABLE IF NOT EXISTS `bot_hunt_danger` (
   `script_id` INT UNSIGNED NOT NULL,
   `pos_x` SMALLINT UNSIGNED NOT NULL,

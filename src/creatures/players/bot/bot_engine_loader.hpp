@@ -23,7 +23,7 @@ public:
 	//          src/creatures/CMakeLists.txt), so soPath is ignored and the extern "C"
 	//          factory is called directly. Never fails for a missing file.
 	bool load(const std::string& soPath = "./libbot_engine.so");
-	bool initialize();
+	bool initialize(bool inheritDanger = false);
 
 	// True only where the engine can be swapped without restarting the server, i.e.
 	// where it is a real shared library. Callers must consult this BEFORE treating a

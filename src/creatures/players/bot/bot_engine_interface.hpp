@@ -515,9 +515,26 @@ struct BotReloadEntry {
 	Position travelBoat, travelSource;
 };
 
+// Copy the active engine's values at handoff. Its last asynchronous SQL write
+// may still be queued when a replacement is prepared.
+struct BotDangerZone {
+	uint32_t scriptId = 0;
+	Position center;
+	int32_t radius = 12;
+	uint32_t minParty = 2;
+	int32_t score = 0;
+	uint32_t deaths = 0;
+	uint32_t nearDeaths = 0;
+	int64_t lastSeenS = 0;
+	int64_t expiresAtS = 0;
+};
+
 struct BotReloadSnapshot {
 	std::vector<BotReloadEntry> entries;
 	bool schedulerEnabled = true;
+	std::vector<BotDangerZone> dangerZones;
+	std::unordered_set<uint32_t> dangerNearDisarmed;
+	bool dangerCleanupPending = false;
 };
 
 // Implemented by the executable; SQL workers retain only the captured values.
@@ -553,7 +570,7 @@ public:
 	virtual std::string getStatusText(uint32_t guid) = 0;
 
 	// Hunt data loading (called at startup)
-	virtual void loadHuntData() = 0;
+	virtual void loadHuntData(bool inheritDanger = false) = 0;
 
 	// Command interface
 	virtual std::string executeCommand(const std::string& botName, const std::string& command) = 0;

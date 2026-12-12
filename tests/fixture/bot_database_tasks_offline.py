@@ -31,7 +31,7 @@ struct Database {
         }
         return available;
     }
-    bool executeQuery(const std::string &) { ++queries; return true; }
+    bool executeQuery(const std::string &sql) { ++queries; return sql != "fail"; }
     DBResult_ptr storeQuery(const std::string &, bool &success) {
         ++queries;
         success = true;
@@ -52,6 +52,8 @@ SCENARIO = r"""
 int main() {
     using namespace std::chrono_literals;
     BotDatabaseTasks worker;
+    using Drain = BotDatabaseTasks::DrainResult;
+    assert(worker.drain(0ms) == Drain::Complete);
     constexpr int burst = 1200;
     std::atomic<int> failures = 0;
     std::promise<void> allFailed;
@@ -61,9 +63,13 @@ int main() {
     };
     worker.execute("first", failure);
     connecting.wait();
+    assert(worker.drain(10ms) == Drain::TimedOut); // Popped from the queue, still in flight.
     for (int i = 0; i < burst; ++i) worker.store("read", failure);
     assert(failures > 0); // Rejected jobs complete while the connection is still blocked.
+    worker.executeTracked("queue full");
+    assert(worker.drain(10ms) == Drain::TimedOut);
     releaseConnection.count_down();
+    assert(worker.drain(1500ms) == Drain::WriteFailed);
     assert(allFailed.get_future().wait_for(1500ms) == std::future_status::ready);
     assert(connections == 1 && queries == 0 && failures == burst + 1);
 
@@ -73,7 +79,13 @@ int main() {
     auto recovery = recovered.get_future();
     worker.execute("after reconnect", [&](const auto &, bool ok) { recovered.set_value(ok); });
     assert(recovery.wait_for(1s) == std::future_status::ready && recovery.get());
+    assert(worker.drain(1s) == Drain::WriteFailed); // Reconnect cannot erase a rejected write.
     assert(connections == 2 && queries == 1);
+    BotDatabaseTasks healthy;
+    healthy.executeTracked("write");
+    assert(healthy.drain(1s) == Drain::Complete && queries == 2);
+    healthy.executeTracked("fail");
+    assert(healthy.drain(1s) == Drain::WriteFailed && queries == 3);
 }
 """
 

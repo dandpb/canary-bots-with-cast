@@ -41,6 +41,9 @@ def test_database(root: Path):
             "schema.sql",
         ):
             (directory / entry).symlink_to(root / entry)
+        migration = Path("database/bots/25_bot_hunt_danger.sql")
+        (directory / migration).parent.mkdir(parents=True)
+        shutil.copyfile(root / migration, directory / migration)
         # Event scheduler tests temporarily rewrite their fixture.
         for entry in ("config", "core", "security"):
             fixture = Path("tests/fixture") / entry
