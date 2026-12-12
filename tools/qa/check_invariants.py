@@ -1,8 +1,7 @@
-"""Run Canary invariants and verify the one documented GoogleTest counterexample."""
+"""Require every discovered Canary invariant to run and pass."""
 
 import argparse
 import os
-import re
 import subprocess
 import sys
 import tempfile
@@ -21,6 +20,10 @@ REQUIRED = {
     "DecayDelayTest.Holds_I_arith_decay_narrow_int32",
     "InvariantMarketReconcileTest.Holds_I_life_reconcile_retry_until_answered",
     "InvariantMarketReconcileTest.LostReplyReleasesOnlyItsOwnFenceOnEitherDecision",
+    "InvariantDispatcherSlotsTest.Holds_I_life_dispatcher_threadslots",
+    "InvariantDispatcherSlotsTest.ReusesSlotsAfterProducerExit",
+    "InvariantDispatcherSlotsTest.SameAddressReplacementBindsFreshQueue",
+    "InvariantDispatcherSlotsTest.ConcurrentEventIdsRemainUnique",
     "InvariantShutdownDrainTest.Holds_I_life_zones_static_registry",
     "InvariantShutdownDrainTest.Holds_I_life_decay_static_retention",
     "InvariantLuaMoneyGateTest.Holds_I_lua_money_gate_production",
@@ -30,16 +33,9 @@ REQUIRED = {
     "InvariantSkipBytesTest.Holds_I_bounds_nm_skipbytes",
     "InvariantSkipBytesTest.Holds_I_lua_skipbytes_binding",
 }
-KNOWN = "InvariantDispatcherSlotsTest.KnownBroken_I_life_dispatcher_threadslots"
-ASSERTION = re.compile(
-    r"(?:[^\n]*/)?counterexamples_test\.cpp:\d+\n"
-    r"Expected: \(maxId\) < \(capacity\), actual: (\d+) vs (\d+)\n"
-    r"ThreadPool::getThreadId\(\) handed out id \1 but Dispatcher::threads only has \2 "
-    r"slots \(pool\+4\); the first enqueue from such a thread indexes threads\[\1\] unchecked\n?"
-)
 
 
-def run(binary: Path, output: Path, flag: str, *, known: bool = False) -> set[str]:
+def run(binary: Path, output: Path, flag: str) -> set[str]:
     # Keep independent reports and ignore inherited GoogleTest sharding,
     # filtering and repeat settings. All other environment stays intact.
     status = subprocess.run(
@@ -48,11 +44,7 @@ def run(binary: Path, output: Path, flag: str, *, known: bool = False) -> set[st
         env={k: v for k, v in os.environ.items() if not k.startswith("GTEST_")},
         timeout=120,
     ).returncode
-    if known and status == 0:
-        raise ValueError(
-            f"{KNOWN} stopped failing. Promote the fixed test into the gate."
-        )
-    if status != int(known):
+    if status != 0:
         raise ValueError(f"{flag} exited with status {status}")
 
     listing = flag == "--gtest_list_tests"
@@ -68,7 +60,7 @@ def run(binary: Path, output: Path, flag: str, *, known: bool = False) -> set[st
             group.get("errors") != "0"
             or group.get("disabled") != "0"
             or group.get("skipped", "0") != "0"
-            or group.get("failures") != str(int(known))
+            or group.get("failures") != "0"
         ):
             raise ValueError(f"{flag} unexpected GoogleTest summary {group.attrib}")
 
@@ -93,15 +85,8 @@ def run(binary: Path, output: Path, flag: str, *, known: bool = False) -> set[st
         raise ValueError(f"{flag} incomplete test execution")
 
     failures = root.findall(".//failure")
-    if len(failures) != int(known):
+    if failures:
         raise ValueError(f"{flag} unexpected failure count {len(failures)}")
-    if known:
-        failure = root.find("testsuite/testcase/failure")
-        if actual != {KNOWN} or failure is None:
-            raise ValueError(f"Expected only {KNOWN}, got {sorted(actual)}")
-        match = ASSERTION.fullmatch(failure.get("message", ""))
-        if not match or int(match[1]) < int(match[2]):
-            raise ValueError(f"{KNOWN} failed for an unexpected reason")
     return actual
 
 
@@ -109,21 +94,16 @@ def check(binary: Path) -> None:
     with tempfile.TemporaryDirectory(prefix="canary-invariants-") as tmp:
         out = Path(tmp)
         catalog = run(binary, out / "list.xml", "--gtest_list_tests")
-        if missing := (REQUIRED | {KNOWN}) - catalog:
+        if missing := REQUIRED - catalog:
             raise ValueError(f"Missing required invariants {sorted(missing)}")
-        if unexpected := [
-            name for name in catalog if "KnownBroken" in name and name != KNOWN
-        ]:
-            raise ValueError(f"Unrecognized counterexamples {unexpected}")
-        passed = run(binary, out / "gate.xml", "--gtest_filter=-*KnownBroken*")
-        if passed != catalog - {KNOWN}:
+        if unexpected := sorted(name for name in catalog if "KnownBroken" in name):
+            raise ValueError(f"Unexpected counterexamples {unexpected}")
+        passed = run(binary, out / "gate.xml", "--gtest_filter=*")
+        if passed != catalog:
             raise ValueError(
-                f"Executed invariant set differs from discovery {sorted(passed ^ (catalog - {KNOWN}))}"
+                f"Executed invariant set differs from discovery {sorted(passed ^ catalog)}"
             )
-        run(binary, out / "known.xml", "--gtest_filter=*KnownBroken*", known=True)
-        print(
-            f"{len(passed)} invariants passed. Confirmed expected counterexample {KNOWN}."
-        )
+        print(f"{len(passed)} invariants passed.")
 
 
 if __name__ == "__main__":

@@ -1,11 +1,8 @@
 /**
  * Invariant tests from the spike "find all implicit invariants, prove them or
  * find counterexamples" (see docs/spikes/delusional-prompts/invariants.md).
- * A KnownBroken test asserts what SHOULD hold and fails because the invariant
- * does not hold yet; it stays out of the CI gate. A Holds_I_ test is an
- * invariant that was broken and is fixed: its test was red before the fix and
- * is part of the gate. Every other Invariant test holds and was shown red by
- * mutating the guard it guards in a private mirror.
+ * Holds_I_ cases keep fixed invariants in the CI gate. Additional regression
+ * cases exercise the production paths behind those invariants.
  *
  * Tests are ordered: everything that schedules dispatcher work must run before
  * the shutdown tests at the bottom, because Game::shutdown() permanently flips
@@ -15,11 +12,15 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <array>
+#include <latch>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <thread>
 #include <unordered_map>
 #include <unordered_set>
+#include <vector>
 
 // White-box observation only: these classes keep their task registries and
 // maps private or protected, and no public accessor exposes the state the
@@ -579,34 +580,145 @@ TEST(InvariantMarketReconcileTest, LostReplyReleasesOnlyItsOwnFenceOnEitherDecis
 // C6: dispatcher ThreadTask slots (I-life-dispatcher-threadslots)
 // ---------------------------------------------------------------------------
 
-// Invariant: every thread that could first-call the dispatcher has a
-// ThreadTask slot: threads[ThreadPool::getThreadId()] must stay in bounds.
-// The vector is sized pool_count + 4 once, while getThreadId() hands out a
-// fresh sequential id to ANY new thread. Nothing checks the index. This test
-// only observes the id counter (it never performs the out-of-bounds
-// threads[id] access itself).
-TEST(InvariantDispatcherSlotsTest, KnownBroken_I_life_dispatcher_threadslots) {
-	auto &dispatcher = g_dispatcher();
-	const int capacity = static_cast<int>(dispatcher.threads.size());
+TEST(InvariantDispatcherSlotsTest, Holds_I_life_dispatcher_threadslots) {
+	// More simultaneous producers than the old pool size + 4. Keep them alive
+	// across registration and a real dispatcher sweep so no slot can be reused.
+	ThreadPool pool(g_logger(), 2);
+	const auto dispatcher = std::make_shared<Dispatcher>(pool);
+	auto* initial = dispatcher->getThreadTask();
+	ASSERT_TRUE(dispatcher->addEvent([] {}, "slots:initial"));
+	dispatcher->mergeEvents();
 
-	std::mutex idsMutex;
-	std::vector<int> ids;
-	std::vector<std::jthread> threads;
-	for (int i = 0; i < capacity + 2; ++i) {
-		threads.emplace_back([&ids, &idsMutex] {
-			const int id = ThreadPool::getThreadId();
-			std::scoped_lock lock(idsMutex);
-			ids.push_back(id);
+	constexpr size_t count = 10;
+	const auto slots = std::make_shared<std::array<Dispatcher::ThreadTask*, count>>();
+	const auto start = std::make_shared<std::latch>(1);
+	const auto ready = std::make_shared<std::latch>(count);
+	const auto finish = std::make_shared<std::latch>(1);
+	std::vector<std::jthread> producers;
+	for (size_t i = 0; i < count; ++i) {
+		producers.emplace_back([dispatcher, slots, start, ready, finish, i] {
+			start->wait();
+			(*slots)[i] = dispatcher->getThreadTask();
+			EXPECT_TRUE(dispatcher->addEvent([] {}, "slots:event", 0, DispatcherLane::WorldCommit, i + 1));
+			EXPECT_TRUE(dispatcher->addWalkEvent([] {}, 0, i + 1));
+			EXPECT_NE(dispatcher->scheduleEvent(50, [] {}, "slots:timer"), 0);
+			ready->count_down();
+			finish->wait();
+			EXPECT_EQ(dispatcher->getThreadTask(), (*slots)[i]);
 		});
 	}
-	for (auto &thread : threads) {
-		thread.join();
+	start->count_down();
+	while (!ready->try_wait()) {
+		dispatcher->mergeEvents();
+		std::this_thread::yield();
 	}
+	dispatcher->mergeEvents();
+	finish->count_down();
+	producers.clear();
 
-	const auto maxId = *std::max_element(ids.begin(), ids.end());
-	EXPECT_LT(maxId, capacity)
-		<< "ThreadPool::getThreadId() handed out id " << maxId << " but Dispatcher::threads only has " << capacity
-		<< " slots (pool+4); the first enqueue from such a thread indexes threads[" << maxId << "] unchecked";
+	std::unordered_set<Dispatcher::ThreadTask*> unique(slots->begin(), slots->end());
+	EXPECT_EQ(unique.size(), count);
+	EXPECT_FALSE(unique.contains(initial));
+	EXPECT_EQ(dispatcher->getThreadTask(), initial);
+	EXPECT_EQ(dispatcher->threads.size(), count + 1);
+	EXPECT_EQ(dispatcher->m_tasks[static_cast<size_t>(DispatcherLane::WorldCommit)].size(), count + 1);
+	EXPECT_EQ(dispatcher->m_tasks[static_cast<size_t>(DispatcherLane::PlayerWalk)].size(), count);
+	EXPECT_EQ(dispatcher->scheduledTasks.size(), count);
+	EXPECT_EQ(dispatcher->scheduledTasksRef.size(), count);
+}
+
+TEST(InvariantDispatcherSlotsTest, ReusesSlotsAfterProducerExit) {
+	const auto dispatcher = std::make_shared<Dispatcher>(g_threadPool());
+	// Recycle before the first sweep. Retired producers' work must still be
+	// pending and each callback must survive exactly once, in insertion order.
+	const auto executed = std::make_shared<std::vector<size_t>>();
+	constexpr size_t rounds = 32;
+	for (size_t i = 0; i < rounds; ++i) {
+		std::jthread producer([dispatcher, executed, i] {
+			EXPECT_TRUE(dispatcher->addEvent([executed, i] { executed->push_back(i); }, "slots:retired"));
+		});
+	}
+	EXPECT_EQ(dispatcher->threads.size(), 1);
+	dispatcher->checkPendingTasks();
+	EXPECT_TRUE(dispatcher->hasPendingTasks.load());
+	dispatcher->mergeEvents();
+	auto &tasks = dispatcher->m_tasks[static_cast<size_t>(DispatcherLane::WorldCommit)];
+	for (auto &task : tasks) {
+		dispatcher->releaseDispatcherSlot(task);
+		EXPECT_TRUE(task.execute());
+	}
+	tasks.clear();
+	dispatcher->mergeEvents();
+	EXPECT_TRUE(tasks.empty());
+	ASSERT_EQ(executed->size(), rounds);
+	for (size_t i = 0; i < rounds; ++i) {
+		EXPECT_EQ((*executed)[i], i);
+	}
+}
+
+TEST(InvariantDispatcherSlotsTest, SameAddressReplacementBindsFreshQueue) {
+	// The TLS cache outlives these dispatchers. Alternate between two live
+	// instances and reconstruct one of them in exactly the same storage.
+	auto storage = std::make_unique<std::optional<Dispatcher>>();
+	auto &first = storage->emplace(g_threadPool());
+	auto* slot = first.getThreadTask();
+	auto peer = std::make_unique<Dispatcher>(g_threadPool());
+	EXPECT_NE(peer->getThreadTask(), slot);
+	EXPECT_EQ(first.getThreadTask(), slot);
+	EXPECT_EQ(first.threads.size(), 1);
+	auto &replacement = storage->emplace(g_threadPool());
+	ASSERT_TRUE(replacement.addEvent([] {}, "slots:replacement"));
+	replacement.mergeEvents();
+	ASSERT_EQ(replacement.threads.size(), 1);
+	EXPECT_EQ(replacement.getThreadTask(), replacement.threads.front().get());
+	EXPECT_EQ(replacement.m_tasks[static_cast<size_t>(DispatcherLane::WorldCommit)].size(), 1);
+}
+
+TEST(InvariantDispatcherSlotsTest, ConcurrentEventIdsRemainUnique) {
+	constexpr size_t count = 8;
+	constexpr size_t rounds = 1024;
+	constexpr size_t cancelPerRow = rounds / 4;
+	const auto dispatcher = std::make_shared<Dispatcher>(g_threadPool());
+	const auto ids = std::make_shared<std::array<std::array<uint64_t, rounds>, count>>();
+	const auto ready = std::make_shared<std::latch>(count);
+	const auto published = std::make_shared<std::latch>(count);
+	std::vector<std::jthread> producers;
+	for (size_t i = 0; i < count; ++i) {
+		producers.emplace_back([dispatcher, ids, ready, published, i] {
+			ready->arrive_and_wait();
+			for (size_t j = 0; j < rounds; ++j) {
+				if (j == cancelPerRow) {
+					published->arrive_and_wait();
+				}
+				auto task = std::make_shared<Task>([] {}, "slots:id", 50);
+				const auto id = dispatcher->scheduleEvent(task);
+				(*ids)[i][j] = id;
+				EXPECT_EQ(task->getId(), id);
+				// The first quarter is fully published. Two producers cancel each
+				// timer in it while others keep growing the index past reserve(2000).
+				if (j >= cancelPerRow && j < 2 * cancelPerRow) {
+					dispatcher->stopEvent((*ids)[i][j - cancelPerRow]);
+					dispatcher->stopEvent((*ids)[(i + 1) % count][j - cancelPerRow]);
+				}
+			}
+		});
+	}
+	producers.clear();
+	std::unordered_set<uint64_t> unique;
+	for (const auto &row : *ids) {
+		unique.insert(row.begin(), row.end());
+		for (size_t j = 0; j < rounds; ++j) {
+			EXPECT_EQ(dispatcher->scheduledTasksRef.contains(row[j]), j >= cancelPerRow);
+		}
+	}
+	EXPECT_FALSE(unique.contains(0));
+	EXPECT_EQ(unique.size(), count * rounds);
+	constexpr size_t remaining = count * (rounds - cancelPerRow);
+	EXPECT_EQ(dispatcher->scheduledTasksRef.size(), remaining);
+	EXPECT_EQ(dispatcher->reservedLaneSlots[static_cast<size_t>(DispatcherLane::WorldCommit)].size(), remaining);
+	dispatcher->mergeEvents();
+	EXPECT_EQ(dispatcher->scheduledTasks.size(), count * rounds);
+	EXPECT_EQ(std::count_if(dispatcher->scheduledTasks.begin(), dispatcher->scheduledTasks.end(), [](const auto &task) { return task->isCanceled(); }), static_cast<ptrdiff_t>(count * cancelPerRow));
 }
 
 // ---------------------------------------------------------------------------

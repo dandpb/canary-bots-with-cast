@@ -19,6 +19,9 @@
 #ifndef USE_PRECOMPILED_HEADERS
 	#include <atomic>
 	#include <deque>
+	#include <memory>
+	#include <mutex>
+	#include <vector>
 #endif
 
 static constexpr uint16_t DISPATCHER_TASK_EXPIRATION = 2000;
@@ -117,20 +120,7 @@ class Dispatcher {
 public:
 	explicit Dispatcher(ThreadPool &threadPool) :
 		threadPool(threadPool) {
-		// FORK(bot) INVARIANT: one ThreadTask slot for EVERY thread that ever enqueues
-		// (addEvent/addWalkEvent/scheduleEvent/...). ThreadPool::getThreadId() hands out
-		// global sequential ids to ANY first-calling thread and getThreadTask() indexes this
-		// vector with it unchecked. Upstream's "+1" covers the pool threads + the main/asio
-		// thread; our dedicated BotDatabaseTasks worker needs one more (HOTFIX 2026-06-11:
-		// it claimed pool_count+1 -> threads[OOB] -> SIGSEGV ~2 min into every boot). "+4" =
-		// main/asio + BotDatabaseTasks + 2 headroom. NOTE (15.25): MonsterComputeService's
-		// "canary-ai" workers are dedicated threads too; with monsterComputeThreads > 0 any of
-		// them that enqueued directly would need a slot as well.
-		threads.reserve(threadPool.get_thread_count() + 4);
-		for (uint_fast16_t i = 0; i < threads.capacity(); ++i) {
-			threads.emplace_back(std::make_unique<ThreadTask>());
-		}
-
+		threads.reserve(threadPool.get_thread_count());
 		scheduledTasksRef.reserve(2000);
 	}
 
@@ -209,9 +199,9 @@ private:
 		std::chrono::microseconds runtime { 0 };
 	};
 
-	const auto &getThreadTask() const {
-		return threads[ThreadPool::getThreadId()];
-	}
+	struct ThreadTask;
+	ThreadTask* getThreadTask();
+	const std::vector<ThreadTask*> &slotsForSweep();
 
 	uint64_t scheduleEvent(uint32_t delay, std::function<void(void)> &&f, std::string_view context, bool cycle, bool log, DispatcherLane lane, uint64_t producerToken);
 
@@ -224,7 +214,7 @@ private:
 
 	void setQueueLatencyLoggingEnabled(bool enabled);
 
-	inline void mergeEvents();
+	void mergeEvents();
 	inline void promoteScheduledEvents();
 	inline void executeReadyEvents();
 	inline LaneExecutionResult executeSerialLane(DispatcherLane lane, size_t maxTasks, uint32_t maxCost, std::chrono::microseconds maxRuntime);
@@ -239,7 +229,7 @@ private:
 	inline void refreshAdaptiveBudgets();
 	inline DispatcherQueueSnapshot playerVisibleBacklogSnapshot(Task::Clock::time_point now) const;
 	inline std::chrono::milliseconds timeUntilNextScheduledTask() const;
-	inline void checkPendingTasks();
+	void checkPendingTasks();
 	[[nodiscard]] size_t laneTaskBudget(DispatcherLane lane) const;
 	[[nodiscard]] uint32_t laneQuantum(DispatcherLane lane) const;
 	bool addBarrierEvent(std::function<void(void)> &&f, DispatcherLane lane, size_t capacity);
@@ -294,18 +284,25 @@ private:
 	std::atomic_uint64_t backgroundCreatureAsyncSliceLimits = (uint64_t { 16 } << 32) | 2000;
 	std::mutex dummyMutex; // This is only used for signaling the condition variable and not as an actual lock.
 
-	// Thread Events
+	// Slots belong to this dispatcher, not to the lifetime of a producer.
+	struct Producer {};
+	struct Registry {};
 	struct ThreadTask {
 		ThreadTask() {
 			scheduledTasks.reserve(2000);
 		}
 
+		std::weak_ptr<Producer> producer; // Only accessed under registrationMutex.
 		std::array<std::deque<Task>, static_cast<size_t>(DispatcherLane::Last)> tasks;
 		std::vector<std::shared_ptr<Task>> scheduledTasks;
 		std::mutex mutex;
 	};
 
+	const std::shared_ptr<Registry> registry = std::make_shared<Registry>();
+	std::mutex registrationMutex;
 	std::vector<std::unique_ptr<ThreadTask>> threads;
+	std::atomic_size_t publishedSlots { 0 };
+	std::vector<ThreadTask*> sweepSlots; // Only the dispatcher loop reads or updates this view.
 
 	// Main Events
 	std::array<std::deque<Task>, static_cast<size_t>(DispatcherLane::Last)> m_tasks;

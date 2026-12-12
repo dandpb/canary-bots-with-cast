@@ -39,11 +39,10 @@ public:
 	~Task() = default;
 
 	uint64_t getId() {
-		if (id == 0) {
-			if (++LAST_EVENT_ID == 0) {
-				LAST_EVENT_ID = 1;
-			}
-			id = LAST_EVENT_ID;
+		// Use the value claimed by this producer. A second load could observe
+		// another producer's ID. Zero remains the sentinel even at wraparound.
+		while (id == 0) {
+			id = LAST_EVENT_ID.fetch_add(1, std::memory_order_relaxed) + 1;
 		}
 		return id;
 	}
