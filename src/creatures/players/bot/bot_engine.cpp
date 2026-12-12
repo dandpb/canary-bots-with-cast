@@ -137,6 +137,9 @@ std::vector<BotPlayerSnapshot> BotEngine::capturePersistentPlayers() const {
 BotReloadSnapshot BotEngine::captureReloadState() const {
 	BotReloadSnapshot snapshot;
 	snapshot.schedulerEnabled = schedulerEnabled_;
+	snapshot.dangerZones = dangerZones_;
+	snapshot.dangerNearDisarmed = dangerNearDisarmed_;
+	snapshot.dangerCleanupPending = dangerCleanupPending_;
 	std::unordered_map<uint32_t, BotPlayerSnapshot> characters;
 	for (const auto& character : capturePersistentPlayers()) characters[character.player->getGUID()] = character;
 	for (const auto& bot : bots_) {
@@ -182,6 +185,10 @@ void BotEngine::quiesceForReload() {
 }
 
 void BotEngine::restoreReloadState(const BotReloadSnapshot& snapshot) {
+	dangerZones_ = snapshot.dangerZones;
+	dangerNearDisarmed_ = snapshot.dangerNearDisarmed;
+	dangerCleanupPending_ = snapshot.dangerCleanupPending;
+	rebuildDangerSummary();
 	for (const auto& entry : snapshot.entries) {
 		if (entry.player) registerBot(entry.player);
 		else {
@@ -2905,6 +2912,14 @@ void BotEngine::restoreSingleBotState(BotState& bot, std::shared_ptr<DBResult> r
 }
 
 void BotEngine::saveAllStates() {
+	// A planned shutdown may otherwise drop the most recent danger upsert when
+	// the SQL worker stops. Wait before taking a lock on the main connection.
+	const auto drain = g_botDatabaseTasks().drain(std::chrono::seconds(5));
+	if (drain == BotDatabaseTasks::DrainResult::TimedOut) {
+		g_logger().error("[DANGER] shutdown SQL queue did not drain; verify the last danger records");
+	} else if (drain == BotDatabaseTasks::DrainResult::WriteFailed) {
+		g_logger().error("[DANGER] shutdown detected a failed or rejected danger write; verify persisted zones");
+	}
 	auto& db = Database::getInstance();
 
 	// Build a multi-row upsert (one query, fast on shutdown).

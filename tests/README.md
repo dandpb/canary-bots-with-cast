@@ -23,10 +23,10 @@ loaded/planned/failed count, stratified selection and end-of-load scheduling.
   Each states an invariant that must hold for every input and drives it with a
   seeded generator that reaches the boundaries.
 - `unit/invariants/` holds the machine-checked invariant catalog (executable
-  `canary_invariants`). Its tests named `...Holds_I...` are invariants that
-  were broken and are fixed: each one was red before its fix and is part of
-  the gate. The one named `...KnownBroken...` asserts what should hold and
-  is checked separately for the exact expected failure.
+  `canary_invariants`). Every discovered case must pass. The four required
+  dispatcher cases cover concurrent producers, slot reuse after a producer
+  exits, queue ownership when a dispatcher address is reused, and unique
+  event IDs across threads.
 - `bench/` holds rerunnable benchmarks for hot paths (executable `canary_bench`).
   They print their numbers and never assert on time.
 - [C++ integration tests](integration/README.md) cover the database and game
@@ -93,7 +93,7 @@ You can also run test executables directly if needed:
 ./build/linux-debug/tests/unit/canary_ut
 ./build/linux-debug/tests/integration/canary_it
 ./build/linux-debug/tests/unit/properties/canary_props
-./build/linux-debug/tests/unit/invariants/canary_invariants --gtest_filter=-*KnownBroken*
+./build/linux-debug/tests/unit/invariants/canary_invariants
 CANARY_BENCH_BATCH=1024 ./build/linux-debug/tests/bench/canary_bench
 ```
 
@@ -178,9 +178,10 @@ for GitHub. Checking in this file does not enable branch protection.
   `canary_invariants`, `canary_it` and `canary_bench` with the
   `linux-release-enabled-tests` preset on Ubuntu 22.04/GCC 13 (vcpkg binary
   cache + ccache). It runs the native and integration commands. The
-  [invariant runner](../tools/qa/check_invariants.py) checks the discovered
-  cases, results and exact dispatcher counterexample. An unexpected pass
-  needs review and removal of the exception. Benchmark times are informational.
+  [invariant runner](../tools/qa/check_invariants.py) checks discovery against
+  its required catalog, then verifies that the full discovered set ran once
+  and passed. Missing, disabled, skipped, duplicate or failing cases block
+  the job. Benchmark times are informational.
 
 The [release mutation workflow](../.github/workflows/mutations.yml) runs separately
 on Mondays at 06:23 UTC or by manual dispatch. The in-server Lua lifecycle

@@ -30,7 +30,10 @@ static uint8_t botForgeTierForLevel(uint32_t lv);
 // Hunting system (Phase 4)
 // ============================================================================
 
-void BotEngine::loadHuntData() {
+void BotEngine::loadHuntData(bool inheritDanger) {
+	// Prepared CSVs are also used at cold boot. Only a live reload inherits
+	// danger state from the previous engine instead of reading the database.
+	if (!inheritDanger) loadDangerZones();
 	if (authoredDataPrepared_) {
 		authoredDataPrepared_ = false;
 		rebuildDerivedTables();
@@ -54,7 +57,6 @@ void BotEngine::loadHuntData() {
 	// running the population on nothing.
 	g_logger().info("[BotEngine] Loading authored bot data from {} ...", BOT_AUTHORED_DIR);
 	reloadBotData();
-	loadDangerZones();   // #96 learned danger zones (bot_hunt_danger)
 }
 
 bool BotEngine::prepareAuthoredData(std::string& error) {

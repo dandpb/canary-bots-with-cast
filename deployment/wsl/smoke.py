@@ -91,7 +91,16 @@ def check_viewers(opener, base, pilot_port=None):
 
 
 def main(argv=None):
-    web, login, game, status_port = ports(argv)
+    selected = ports(argv)
+    if selected == PRODUCTION:
+        return check_contract(*selected)
+    import qa_tsqp
+
+    with qa_tsqp.exclusive():
+        return check_contract(*selected, pilot_probe=qa_tsqp.probe)
+
+
+def check_contract(web, login, game, status_port, *, pilot_probe=None):
     base = f"http://127.0.0.1:{web}"
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
     with opener.open(base, timeout=15) as response:
@@ -103,6 +112,15 @@ def main(argv=None):
     check_viewers(opener, base, game if game != PRODUCTION[2] else None)
     for port in (login, game, status_port):
         time.sleep(1)
+        if port == status_port and pilot_probe is not None:
+            sample = pilot_probe(status_port)
+            if sample["error"]:
+                raise RuntimeError("Pilot status failed " + json.dumps(sample))
+            print(f"PASS TCP {port}")
+            print(
+                "PASS native status:", sample["protocol"], "players:", sample["online"]
+            )
+            return
         with socket.create_connection(("127.0.0.1", port), timeout=10) as connection:
             if port == game and not connection.recv(1024):
                 raise RuntimeError("Game protocol did not send its challenge")

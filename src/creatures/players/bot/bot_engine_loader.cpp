@@ -364,7 +364,7 @@ bool BotEngineLoader::reload() {
 	return prepareReload() && commitReload(preparedTicket());
 }
 
-bool BotEngineLoader::initialize() {
+bool BotEngineLoader::initialize(bool inheritDanger) {
 	if (!isLoaded()) {
 		lastError_ = "bot engine unavailable";
 		g_logger().error("[BotEngineLoader] initialize failed: {}", lastError_);
@@ -378,7 +378,7 @@ bool BotEngineLoader::initialize() {
 		return true;
 	}
 	try {
-		engine_->loadHuntData();
+		engine_->loadHuntData(inheritDanger);
 	} catch (const std::exception& exception) {
 		lastError_ = exception.what();
 		g_logger().error("[BotEngineLoader] initialize failed: {}", lastError_);
@@ -415,7 +415,9 @@ bool BotEngineLoader::prepareReload() {
 	dropPreflightCopy();
 
 	try {
-		if (!candidate->openVerified(candidate->loadedCopyPath_) || !candidate->initialize()) {
+		// The active engine supplies its latest danger zones at commit, including
+		// events after preparation. A discarded candidate must not run SQL cleanup.
+		if (!candidate->openVerified(candidate->loadedCopyPath_) || !candidate->initialize(isLoaded())) {
 			lastError_ = candidate->lastError_;
 			return false;
 		}

@@ -4701,7 +4701,7 @@ public:
 	uint32_t countTotalBots() const override;
 	BotState* getBotState(uint32_t guid) override;
 	std::string getStatusText(uint32_t guid) override;
-	void loadHuntData() override;
+	void loadHuntData(bool inheritDanger = false) override;
 	bool prepareAuthoredData(std::string& error);
 	std::string executeCommand(const std::string& botName, const std::string& command) override;
 
@@ -6747,17 +6747,7 @@ private:
 	// patrol-waypoint choice skip zones (waypoints live + virtual), and a script with established
 	// danger (max score >= 60 or deaths >= 2) becomes party-only: solo picks skip it and party
 	// formation tries it first (live + virtual).
-	struct DangerZone {
-		uint32_t scriptId = 0;
-		Position center;
-		int32_t radius = 12;
-		uint32_t minParty = 2;      // a party at least this big ignores the zone
-		int32_t score = 0;
-		uint32_t deaths = 0;
-		uint32_t nearDeaths = 0;
-		int64_t lastSeenS = 0;      // unix seconds
-		int64_t expiresAtS = 0;     // unix seconds
-	};
+	using DangerZone = BotDangerZone;
 	struct DangerSummary {
 		int32_t maxScore = 0;
 		uint32_t deaths = 0;
@@ -6769,6 +6759,8 @@ private:
 	std::unordered_set<uint32_t> dangerNearDisarmed_;                // guid: near-death fired, waiting for HP to recover
 	mutable uint32_t dangerAvoidTarget_ = 0, dangerAvoidWp_ = 0, dangerAvoidPick_ = 0, dangerConvert_ = 0;
 	int64_t dangerLastReport_ = 0;
+	int64_t dangerNextExpiryS_ = 0;
+	bool dangerCleanupPending_ = false;
 	static constexpr int32_t DANGER_DEATH_RADIUS = 14;
 	static constexpr int32_t DANGER_NEAR_RADIUS = 12;
 	static constexpr int32_t DANGER_DEATH_SCORE = 45;
@@ -6780,10 +6772,12 @@ private:
 	static constexpr int32_t DANGER_NEAR_REARM_PCT = 50;
 	void loadDangerZones();
 	void rebuildDangerSummary();
+	DangerZone updateDangerZone(uint32_t scriptId, const Position& pos, bool death, uint32_t party, int64_t now);
 	void recordDanger(const BotState& bot, uint32_t scriptId, const Position& pos, bool death, const char* why);
 	uint32_t dangerPartySize(const BotState& bot) const;
 	bool dangerAvoids(const BotState& bot, uint32_t scriptId, const Position& pos) const;
-	bool dangerWantsParty(uint32_t scriptId) const;
+	bool dangerWantsParty(uint32_t scriptId);
+	bool dangerPartyOnly(uint32_t scriptId) const;
 	void dangerNoteHealth(BotState& bot, const std::shared_ptr<Player>& player);
 	void dangerNoteDeath(BotState& bot, const std::shared_ptr<Player>& player);
 	size_t dangerSkipPatrolIdx(const BotState& bot, const HuntScript& s, size_t idx, bool isVirtual);

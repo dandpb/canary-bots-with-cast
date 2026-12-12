@@ -1,5 +1,20 @@
 # Implicit invariants — prove them or find counterexamples (spike report)
 
+## Current dispatcher checks
+
+The [invariant runner](../../../tools/qa/check_invariants.py) requires all
+four `InvariantDispatcherSlotsTest` cases. The original thread-slot
+counterexample is now `Holds_I_life_dispatcher_threadslots`. It registers
+more concurrent producers than the old fixed capacity and checks their
+queues across dispatcher sweeps. The other cases exercise slot reuse,
+replacement of a dispatcher at the same address and concurrent event IDs.
+Every discovered invariant must pass.
+
+The [catalog](invariants.tsv) now classifies 98 rows as enforced, 48 as
+argued, 11 as checked and one as broken. The remaining open row concerns
+SQL on dispatcher lanes. The original spike results below describe the
+earlier implementation.
+
 ## Method
 
 The enumeration is the first-phase recon inventory (`invariants.tsv` with 154
@@ -22,7 +37,7 @@ What this run did with the carried rows:
   two rows, `I_arith_lua_getnumber_truncate` and `I_lua_getnumber_upper`), 1
   `Holds_I_` contract test for the market reconcile loop (two rows:
   `I_life_reconcile_retry_until_answered` and `I_own_unresolved_offers`), 1
-  remaining counterexample (`I_life_dispatcher_threadslots`) and 4 `Holds`
+  original dispatcher counterexample and 4 `Holds`
   tests (the charm-helper test covers part of
   `I_arith_charm_chance_direct_index`).
 - **3 rows were decided by reading the code** without a machine check of
@@ -45,14 +60,12 @@ Excluded: the OTClient repository, datapack content conventions (data shape
 is cited as evidence where it is the only thing holding an invariant), and
 anything under `deployment/wsl`.
 
-Bucket counts (158 rows): **enforced 97, argued 48, broken 2, checked 11**.
-`broken` = a checked counterexample exists (2 rows, neither fixed:
-`I_life_dispatcher_threadslots` needs a maintainer redesign and
-`I_sw_sql_not_on_dispatcher` is a threading-architecture change);
-`enforced` = a check/type/construction makes violation impossible here,
-which is where the 12 rows fixed on this branch now sit; `checked` = a
-passing test elsewhere asserts it; `argued` = reasoning only (the evidence
-column says what reasoning).
+The original 158 rows included **97 enforced, 48 argued, 2 broken and 11 checked**.
+The two broken rows at the time were `I_life_dispatcher_threadslots`
+and `I_sw_sql_not_on_dispatcher`.
+An `enforced` row has a guard in code or in the type system. A `checked` row
+has a passing test elsewhere. An `argued` row records the reasoning in the
+evidence column.
 
 ## Counterexamples (13 tested) and how each was resolved
 
@@ -66,7 +79,7 @@ column says what reasoning).
 | I_arith_decay_narrow_int32 | decay event delay is clamped, not narrowed | DURATION 2592000000 ms (30 days) → event scheduled at 50 ms | self re-arming 20 Hz wake loop for weeks (CPU churn, log spam) | fixed, 55962c91b |
 | I_life_reconcile_unbounded_retry | market reconciliation terminates (bounded retries) | reconcileMarketOffer(id, always-false resolve): 1 Hz task forever | dispatcher churn and a leaked unresolvedMarketOffers_ entry forever | **rejected as a defect**: see below |
 | I_own_unresolved_offers | unresolved offers end resolved or erased | same input as above (entry only erased on success) | same leak, one row because the ownership gate is the same defect | re-decided with the row above; contract test 8c6c10d4e |
-| I_life_dispatcher_threadslots | threads[getThreadId()] stays in bounds | capacity+2 fresh threads: ids reach pool_count+5 >= threads.size() | SIGSEGV minutes into boot when a new thread family first enqueues (documented 2026-06-11 incident) | **no** — clamping the index would make two threads silently share a slot; growing the registry needs synchronization on the dispatcher-loop sweep that iterates the slots (dispatcher.cpp:1143,1171) and would dangle the refs getThreadTask() returns; needs a maintainer redesign |
+| I_life_dispatcher_threadslots | each live producer has a stable queue | more producers than the former pool size plus four | the first enqueue from a new thread could access an invalid slot | fixed by registering producers against stable queue addresses and reusing slots after producer exit |
 | I_life_zones_static_registry | zone registry drained at shutdown | 1 zone with 1 position; g_game().shutdown() → zonesByPosition non-empty | zone objects freed during static destruction, after logger/dispatcher teardown | fixed, 149d73ca5 (script-created zones; map zones stay owned by the map) |
 | I_life_decay_static_retention | decay registry drained at shutdown | 1 enrolled item; shutdown → decayMap non-empty | shared_ptr<Item> owners released during static destruction; a dtor touching services is UB | fixed, 8df3a43d4 |
 | I_arith_lua_getnumber_truncate | getNumber clamps to T's range | Lua::getNumber<uint16_t>(70000) → 4464 | bindings silently accept garbage (amount 70000 becomes 4464) | fixed, c13f537e4 |
@@ -106,9 +119,9 @@ three of them build a `Player`, and building one reads `Item::items` for an
 id the bare test process does not hold, which is defined only because an
 earlier fixture had grown the list. Each fix commit was then applied on top
 of the previous one in the mirror, rebuilt, and its test run on its own:
-all twelve pass. With all of them applied, `canary_invariants` passes 16 of
-its 17 tests (the one left is
-`KnownBroken_I_life_dispatcher_threadslots`) and `canary_ut` passes 410.
+all twelve passed. The original run recorded 16 of 17 invariant tests
+passing and 410 unit tests passing. The dispatcher failure from that run
+is covered by the current required checks above.
 
 The patch files the spike left under `patches/` are removed with the fixes
 they carried; the one that remains is the performance experiment that was
@@ -153,9 +166,8 @@ did not change, so it has no red demo of its own.
   a charged item turns into its decay target. No item of the shipped catalog
   (`data/items/items.xml`: 126 items with charges, 48 with a decay target,
   none with both) reaches it.
-- `I_life_dispatcher_threadslots` is only observed indirectly (the id
-  counter), by design: the test never performs the out-of-bounds
-  `threads[id]` access itself.
+- The original dispatcher probe observed only the thread ID counter.
+  Its replacement exercises real enqueue and sweep operations.
 - The 133 carried rows are as they were in the recon phase; their `argued`/
   `enforced`/`checked` statuses were not re-verified line-by-line in this
   run. In particular `I_sw_sql_not_on_dispatcher` stays a recon-phase

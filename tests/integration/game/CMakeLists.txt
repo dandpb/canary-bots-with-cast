@@ -14,7 +14,7 @@ target_sources(
 # The Linux bot plugin resolves game symbols against its host process. These
 # integration tests exercise the real plugin without loading a second copy.
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND TARGET bot_engine)
-    target_sources(canary_it PRIVATE bot_hibernation_it.cpp)
+    target_sources(canary_it PRIVATE bot_danger_it.cpp bot_hibernation_it.cpp)
     target_link_libraries(canary_it PRIVATE bot_engine)
     target_link_options(canary_it PRIVATE -rdynamic)
 endif()

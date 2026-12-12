@@ -121,7 +121,10 @@ def test_pilot_rejects_production_duplicate_and_invalid_ports_before_network(por
     assert error.value.code == 2
 
 
-def test_pilot_uses_only_the_declared_ports_and_spaces_native_probes(monkeypatch):
+def test_pilot_uses_only_the_declared_ports_and_spaces_native_probes(
+    monkeypatch, tmp_path
+):
+    monkeypatch.setenv("HOME", str(tmp_path))
     web = BytesIO()
     web.status = 200
     opener = Mock()

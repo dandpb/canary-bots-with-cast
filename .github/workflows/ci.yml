@@ -157,6 +157,9 @@ jobs:
       - name: Integration with disposable MariaDB
         run: python3 tools/qa/check.py integration
 
+      - name: Verify WSL migrations and recovery on a fresh MariaDB
+        run: python3 tests/wsl_bootstrap_test.py
+
       - name: Benchmarks (numbers only)
         # Timing cases print their numbers and never assert on time, and a
         # shared runner is too noisy for them to be compared across runs. The

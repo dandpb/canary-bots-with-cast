@@ -692,7 +692,7 @@ DispatcherQueueSnapshot Dispatcher::playerVisibleBacklogSnapshot(Task::Clock::ti
 		mergeSnapshot(DispatcherPolicy::inspectPlayerVisibleQueueAt(tasks, now, loggingStartedAt));
 	}
 	for (const auto &task : scheduledTasks) {
-		if (!task || task->isCanceled() || task->getEnqueuedAt() < loggingStartedAt || !isPlayerVisible(task->getMeta().lane) || task->getReadyAt() > now) {
+		if (!task || task->getEnqueuedAt() < loggingStartedAt || !isPlayerVisible(task->getMeta().lane) || task->getReadyAt() > now || !scheduledTasksRef.contains(task->getId())) {
 			continue;
 		}
 
@@ -1091,13 +1091,25 @@ void Dispatcher::executeScheduledTask(const std::shared_ptr<Task> &task) {
 		scheduledLatenessTelemetry.observe(lateness, 1, task->getContext());
 	}
 
+	const auto eventId = task->getId();
 	const bool cycle = task->isCycle();
+	std::function<void()> runningCycle;
 	if (!cycle) {
 		// A one-shot event no longer occupies admission while its callback queues
 		// a successor. This lets bounded recurring chains replace themselves even
 		// when their lane is exactly at capacity.
-		scheduledTasksRef.erase(task->getId());
+		// Cancellation and execution compete for ownership. Only the winner
+		// touches the callback or releases its admission.
+		if (!scheduledTasksRef.erase(eventId)) {
+			return;
+		}
 		releaseDispatcherSlot(*task);
+	} else if (!scheduledTasksRef.modify_if(eventId, [&](auto &entry) {
+				   // Keep a running cycle cancellable without destroying its
+				   // callable mid-invocation. Never run user code under the lock.
+				   runningCycle.swap(entry.second->func);
+			   })) {
+		return;
 	}
 
 	dispacherContext.type = cycle ? DispatcherType::CycleEvent : DispatcherType::ScheduledEvent;
@@ -1109,30 +1121,81 @@ void Dispatcher::executeScheduledTask(const std::shared_ptr<Task> &task) {
 	// closes the crash this guard was written for; the guard keeps the "nothing scheduled runs
 	// after shutdown" rule for every other [this] capture.)
 	if (shuttingDown.load(std::memory_order_acquire)) {
-		if (cycle) {
-			scheduledTasksRef.erase(task->getId());
+		if (cycle && scheduledTasksRef.erase(eventId)) {
 			releaseDispatcherSlot(*task);
 		}
 		return;
 	}
 
 	bool executed = false;
-	if (!task->isCanceled()) {
+	auto &callback = cycle ? runningCycle : task->func;
+	if (callback) {
 		if (task->hasExpired()) {
 			g_logger().info("The task '{}' has expired, it has not been executed in {}.", task->getContext(), task->expiration - task->utime);
 		} else {
-			task->func();
+			callback();
 			executed = true;
 		}
 	}
 
-	if (executed && cycle && !task->isCanceled()) {
-		task->updateTime();
-		scheduledTasks.insert(task);
-	} else if (cycle) {
-		scheduledTasksRef.erase(task->getId());
+	if (executed && cycle) {
+		if (scheduledTasksRef.modify_if(eventId, [&](auto &entry) { entry.second->func.swap(runningCycle); })) {
+			task->updateTime();
+			scheduledTasks.insert(task);
+		}
+	} else if (cycle && scheduledTasksRef.erase(eventId)) {
 		releaseDispatcherSlot(*task);
 	}
+}
+
+Dispatcher::ThreadTask* Dispatcher::getThreadTask() {
+	struct Binding {
+		std::shared_ptr<Producer> producer = std::make_shared<Producer>();
+		std::weak_ptr<Registry> registry;
+		ThreadTask* slot = nullptr;
+	};
+	thread_local Binding binding;
+	// Ownership identity changes even if another Dispatcher reuses this address.
+	// Comparing control blocks takes neither a lock nor a strong reference.
+	if (!binding.registry.owner_before(registry) && !registry.owner_before(binding.registry)) {
+		return binding.slot;
+	}
+
+	std::scoped_lock lock(registrationMutex);
+	ThreadTask* slot = nullptr;
+	for (const auto &entry : threads) {
+		const auto owner = entry->producer.lock();
+		if (owner == binding.producer) {
+			// This producer switched dispatchers and is returning to its own queue.
+			slot = entry.get();
+			break;
+		}
+		if (!owner && !slot) {
+			slot = entry.get();
+		}
+	}
+	if (!slot) {
+		slot = threads.emplace_back(std::make_unique<ThreadTask>()).get();
+		publishedSlots.store(threads.size(), std::memory_order_release);
+	}
+	// Rebinding leaves all previously admitted work in place for the consumer.
+	slot->producer = binding.producer;
+	binding.slot = slot;
+	binding.registry = registry;
+	return slot;
+}
+
+const std::vector<Dispatcher::ThreadTask*> &Dispatcher::slotsForSweep() {
+	if (sweepSlots.size() != publishedSlots.load(std::memory_order_acquire)) {
+		// Copy only newly published addresses. Drop the registration lock before
+		// taking any queue lock. A later arrival sets hasUnmergedEvents again.
+		std::scoped_lock lock(registrationMutex);
+		sweepSlots.reserve(threads.size());
+		while (sweepSlots.size() < threads.size()) {
+			sweepSlots.push_back(threads[sweepSlots.size()].get());
+		}
+	}
+	return sweepSlots;
 }
 
 void Dispatcher::mergeEvents() {
@@ -1140,7 +1203,7 @@ void Dispatcher::mergeEvents() {
 		return;
 	}
 
-	for (const auto &thread : threads) {
+	for (auto* thread : slotsForSweep()) {
 		std::scoped_lock lock(thread->mutex);
 		for (size_t laneId = 0; laneId < m_tasks.size(); ++laneId) {
 			auto &threadTasks = thread->tasks[laneId];
@@ -1168,7 +1231,7 @@ void Dispatcher::checkPendingTasks() {
 		}
 	}
 	if (!pending) {
-		for (const auto &thread : threads) {
+		for (auto* thread : slotsForSweep()) {
 			std::scoped_lock lock(thread->mutex);
 			const bool hasThreadTasks = std::ranges::any_of(thread->tasks, [](const auto &tasks) { return !tasks.empty(); });
 			if (hasThreadTasks || !thread->scheduledTasks.empty()) {
@@ -1204,10 +1267,10 @@ bool Dispatcher::addEvent(std::function<void(void)> &&f, std::string_view contex
 		lane = DispatcherLane::WorldCommit;
 	}
 
+	auto* thread = getThreadTask();
 	if (!tryReserveLaneSlot(lane)) {
 		return false;
 	}
-	const auto &thread = getThreadTask();
 	std::scoped_lock lock(thread->mutex);
 	try {
 		auto &task = thread->tasks[static_cast<size_t>(lane)].emplace_back(expiresAfterMs, std::move(f), context);
@@ -1233,10 +1296,10 @@ bool Dispatcher::addWalkEvent(std::function<void(void)> &&f, uint32_t expiresAft
 	s_addWalkEventCount.fetch_add(1, std::memory_order_relaxed); // FORK(bot) O5t [DISP_RATES] walk=
 
 	constexpr auto lane = DispatcherLane::PlayerWalk;
+	auto* thread = getThreadTask();
 	if (!tryReserveLaneSlot(lane)) {
 		return false;
 	}
-	const auto &thread = getThreadTask();
 	std::scoped_lock lock(thread->mutex);
 	try {
 		auto &task = thread->tasks[static_cast<size_t>(lane)].emplace_back(expiresAfterMs, std::move(f), this->context().taskName);
@@ -1260,10 +1323,10 @@ bool Dispatcher::addCreatureWalkEvent(std::function<void(void)> &&f, DispatcherL
 		lane = DispatcherLane::VisibleMonster;
 	}
 
+	auto* thread = getThreadTask();
 	if (!tryReserveLaneSlot(lane)) {
 		return false;
 	}
-	const auto &thread = getThreadTask();
 	std::scoped_lock lock(thread->mutex);
 	try {
 		auto &task = thread->tasks[static_cast<size_t>(lane)].emplace_back(expiresAfterMs, std::move(f), this->context().taskName);
@@ -1284,10 +1347,10 @@ bool Dispatcher::addDeferredGameplayEvent(std::function<void(void)> &&f, std::st
 	s_addEventCount.fetch_add(1, std::memory_order_relaxed); // FORK(bot) O5t [DISP_RATES] add=
 
 	constexpr auto lane = DispatcherLane::Deferred;
+	auto* thread = getThreadTask();
 	if (!tryReserveLaneSlot(lane)) {
 		return false;
 	}
-	const auto &thread = getThreadTask();
 	std::scoped_lock lock(thread->mutex);
 	try {
 		auto &task = thread->tasks[static_cast<size_t>(lane)].emplace_back(expiresAfterMs, std::move(f), context);
@@ -1321,10 +1384,10 @@ bool Dispatcher::addBarrierEvent(std::function<void(void)> &&f, DispatcherLane l
 		lane = DispatcherLane::GenericParallel;
 	}
 
+	auto* thread = getThreadTask();
 	if (!tryReserveLaneSlot(lane, capacity)) {
 		return false;
 	}
-	const auto &thread = getThreadTask();
 	std::scoped_lock lock(thread->mutex);
 	try {
 		auto &task = thread->tasks[static_cast<size_t>(lane)].emplace_back(0, std::move(f), dispacherContext.taskName);
@@ -1358,27 +1421,30 @@ uint64_t Dispatcher::scheduleEvent(const std::shared_ptr<Task> &task) {
 	if (lane == DispatcherLane::Last || lane == DispatcherLane::WorkerCompletion || task->getMeta().executionMode != ExecutionMode::Serial) {
 		task->setLane(DispatcherLane::WorldCommit);
 	}
+	auto* thread = getThreadTask();
 	if (!reserveDispatcherSlot(*task)) {
 		return 0;
 	}
 
-	const auto &thread = getThreadTask();
 	std::scoped_lock lock(thread->mutex);
 
-	auto eventId = scheduledTasksRef
-					   .emplace(task->getId(), thread->scheduledTasks.emplace_back(task))
-					   .first->first;
+	// A concurrent insertion can rehash the shard as soon as emplace returns.
+	const auto eventId = task->getId();
+	scheduledTasksRef.emplace(eventId, thread->scheduledTasks.emplace_back(task));
 
 	notifyThreadTaskPublished();
 	return eventId;
 }
 void Dispatcher::stopEvent(uint64_t eventId) {
 	s_stopEventCount.fetch_add(1, std::memory_order_relaxed); // FORK(bot) O5t [DISP_RATES] stop=
-	auto it = scheduledTasksRef.find(eventId);
-	if (it != scheduledTasksRef.end()) {
-		it->second->cancel();
-		releaseDispatcherSlot(*it->second);
-		scheduledTasksRef.erase(it);
+	std::shared_ptr<Task> stopped;
+	if (scheduledTasksRef.erase_if(eventId, [&stopped](const auto &entry) {
+			stopped = entry.second;
+			return true;
+		})) {
+		// Releasing the callback's captures can itself trigger another stop.
+		stopped->cancel();
+		releaseDispatcherSlot(*stopped);
 	}
 }
 

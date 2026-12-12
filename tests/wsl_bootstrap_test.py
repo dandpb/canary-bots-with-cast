@@ -1,4 +1,4 @@
-"""Exercise the WSL installer and legacy task migration in a private MariaDB 11.4."""
+"""Exercise the WSL installer and legacy task and danger migrations in a private MariaDB 11.4."""
 
 import hashlib
 import shutil
@@ -11,7 +11,9 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[1]
-IMAGE = "mariadb:11.4"
+sys.path.insert(0, str(ROOT))
+from tools.qa.integration import IMAGE
+from deployment.wsl.danger_recovery import TTL, render
 
 
 def prepare(workspace):
@@ -86,13 +88,40 @@ def verify_database(container):
     assert sql("SELECT guid,ai_state FROM bot_state_persistence") == "65002\t2"
     print("PASS: legacy state preserved, migration 24 repeatable, upsert refreshes age, 25-hour state expires")
 
+    # Fresh and upgraded databases must expose identical keys, types and indexes.
+    ddl = sql("SHOW CREATE TABLE bot_hunt_danger")
+    sql("DROP TABLE bot_hunt_danger")
+    migrate = (ROOT / "database/bots/25_bot_hunt_danger.sql").read_text()
+    sql(migrate)
+    assert sql("SHOW CREATE TABLE bot_hunt_danger") == ddl
+    now = int(sql("SELECT UNIX_TIMESTAMP()"))
+    row = dict(script_id=13, pos_x=55, pos_y=60, pos_z=3, radius=14, min_party=3,
+               score=45, deaths=1, near_deaths=0, last_seen=now - 180)
+    restore = render({"latest": [
+        row, dict(row, pos_z=5), dict(row, pos_z=6, last_seen=now - TTL),
+        dict(row, pos_z=7, last_seen=now + 600),
+    ]})
+    assert sql(restore) == "2"
+    zones = "SELECT pos_z, score, last_seen, expires_at FROM bot_hunt_danger ORDER BY pos_z"
+    assert sql(zones).splitlines() == [f"{z}\t45\t{now-180}\t{now-180+TTL}" for z in (3, 5)]
+    sql(f"UPDATE bot_hunt_danger SET score=90, deaths=2, last_seen={now}, expires_at={now+TTL} WHERE pos_z=3")
+    before = sql(zones)
+    sql(migrate)
+    assert sql(restore) == "0"
+    assert sql(render({"latest": [dict(row, pos_x=56)]})) == "0"
+    assert sql(zones) == before
+    print("PASS: migration 25 matches fresh install, replay preserves TTL, centres and later events")
+
 
 def main():
     with tempfile.TemporaryDirectory(prefix="canary-wsl-bootstrap-") as directory:
         initdb = prepare(Path(directory))
         name = "canary-wsl-bootstrap-qa-" + uuid.uuid4().hex[:12]
         container = subprocess.check_output(
-            ["docker", "run", "--detach", "--pull=never", "--name", name, "--network", "none",
+            ["docker", "run", "--detach", "--rm", "--pull=missing", "--name", name, "--network", "none",
+             "--label", "com.docker.compose.project=canary-bots-wsl",
+             "--label", "com.docker.compose.oneoff=True",
+             "--label", "com.docker.compose.service=quality-bootstrap",
              "--tmpfs", "/var/lib/mysql",
              "--mount", f"type=bind,src={initdb},dst=/docker-entrypoint-initdb.d,readonly",
              "-e", "MARIADB_DATABASE=canary", "-e", "MARIADB_ROOT_PASSWORD=bootstrap-qa-only", IMAGE],
@@ -127,7 +156,7 @@ def main():
             raise
         finally:
             subprocess.run(
-                ["docker", "rm", "--force", "--volumes", container], check=True, stdout=subprocess.DEVNULL,
+                ["docker", "rm", "--force", container], check=True, stdout=subprocess.DEVNULL,
             )
             remaining = subprocess.check_output(
                 ["docker", "ps", "-aq", "--filter", f"id={container}"], text=True,
