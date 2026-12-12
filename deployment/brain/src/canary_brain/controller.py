@@ -50,6 +50,41 @@ class ApplicationResult:
     action_id: str | None = None
 
 
+@dataclass(frozen=True)
+class _OutcomeClassification:
+    terminal: bool
+    confirms_recency: bool
+    interrupted: bool
+
+
+def _classify_outcome(
+    outcome: Outcome, episode: dict[str, Any]
+) -> _OutcomeClassification | None:
+    """Match the native receipt against the durable episode, including after restart."""
+    if (
+        episode.get("world") != outcome.world
+        or episode.get("bot") != outcome.bot_id
+        or episode.get("terminal")
+    ):
+        return None
+    return _OutcomeClassification(
+        terminal=outcome.status not in {"accepted", "running"},
+        confirms_recency=outcome.status in {"accepted", "running", "completed"},
+        interrupted=outcome.status in {"cancelled", "expired", "rejected"},
+    )
+
+
+def _training_reward(
+    outcome: Outcome, candidate: str, *, terminal: bool, memory_mode: str
+) -> float | None:
+    """A terminal game result can lack evidence for a policy update."""
+    if not terminal or memory_mode == "frozen":
+        return None
+    if not (candidate.startswith("hunt:") or candidate == "resupply"):
+        return None
+    return episode_reward(outcome.status, outcome.metrics, candidate)
+
+
 class Controller:
     def __init__(
         self,
@@ -1236,47 +1271,37 @@ class Controller:
 
     def _record_outcome(self, outcome: Outcome) -> None:
         episode = self.store.get("episode", outcome.action_id)
-        if (
-            episode is None
-            or episode.get("world") != outcome.world
-            or episode.get("bot") != outcome.bot_id
-            or episode.get("terminal")
-        ):
+        if episode is None:
             return
-        terminal = outcome.status not in {"accepted", "running"}
+        result = _classify_outcome(outcome, episode)
+        if result is None:
+            return
         tracing.action_receipt(outcome.model_dump())
         episode.update(
             status=outcome.status,
-            terminal=terminal,
+            terminal=result.terminal,
             reason=outcome.reason,
             metrics=outcome.metrics,
         )
-        if episode.get("policy_recency_pending") and outcome.status in {
-            "accepted",
-            "running",
-            "completed",
-        }:
+        if episode.get("policy_recency_pending") and result.confirms_recency:
             if self.memory_mode != "frozen":
                 self.policy.confirm(outcome.bot_id, episode["candidate"])
             episode["policy_recency_pending"] = False
-        reward = episode_reward(outcome.status, outcome.metrics, episode["candidate"])
-        if (
-            terminal
-            and reward is not None
-            and self.memory_mode != "frozen"
-            and (
-                str(episode["candidate"]).startswith("hunt:")
-                or episode["candidate"] == "resupply"
-            )
-        ):
+        reward = _training_reward(
+            outcome,
+            episode["candidate"],
+            terminal=result.terminal,
+            memory_mode=self.memory_mode,
+        )
+        if reward is not None:
             self.policy.learn(
                 outcome.bot_id, episode["context"], episode["candidate"], reward
             )
             episode["reward"] = reward
         self.store.put("episode", outcome.action_id, episode)
         self.supervisor.outcome(outcome)
-        if terminal:
-            if outcome.status in {"cancelled", "expired", "rejected"}:
+        if result.terminal:
+            if result.interrupted:
                 recent = self.store.get("activity_recent", str(outcome.bot_id)) or {}
                 if recent.get("action_id") == outcome.action_id:
                     self.store.delete("activity_recent", str(outcome.bot_id))
@@ -1286,7 +1311,7 @@ class Controller:
                 plan["outcomes"].append(outcome.model_dump())
                 if outcome.status == "completed":
                     plan["last_confirmed_step"] = outcome.model_dump()
-                if outcome.status in {"cancelled", "expired", "rejected"}:
+                if result.interrupted:
                     self.archive_plan(outcome.bot_id, plan, "paused", outcome.reason)
                 elif plan["remaining"] <= 0:
                     self.archive_plan(outcome.bot_id, plan, "step_limit", "step_limit")

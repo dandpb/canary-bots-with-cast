@@ -47,6 +47,7 @@
 #include "game/scheduling/dispatcher.hpp"
 #include "io/functions/iologindata_save_player.hpp"
 #include "io/iologindata.hpp"
+#include "game/bank/pending_settlements.hpp"
 #include "io/iomarket.hpp"
 #include "items/containers/depot/depotchest.hpp"
 #include "items/containers/inbox/inbox.hpp"
@@ -174,17 +175,23 @@ bool Game::botAcceptMarketOffer(uint32_t botGuid, uint32_t offerId, uint16_t amo
 
 	const auto bot = getPlayerByGUID(botGuid, true);
 	const auto counterparty = getPlayerByGUID(offer.playerId, true);
-	if (!bot || !counterparty || counterparty->isBotPlayer() || IOMarket::playerHasPendingFill(offer.playerId)) return false;
+	if (!bot || !counterparty || counterparty->isBotPlayer() || PendingSettlements::has(botGuid)
+		|| PendingSettlements::has(offer.playerId) || g_saveManager().hasPendingPlayerSave(offer.playerId)) return false;
 
 	const bool humanBuying = offer.type == MARKETACTION_BUY;
-	if (!humanBuying && offer.price * amount > bot->getMoney() + bot->getBankBalance()) return false;
+	if (offer.price > std::numeric_limits<uint64_t>::max() / amount) return false;
+	const uint64_t cost = offer.price * amount;
+	const auto &seller = humanBuying ? bot : counterparty;
+	if (seller->getBankBalance() > std::numeric_limits<uint64_t>::max() - cost) return false;
+	if (!humanBuying && cost > bot->getBankBalance() && cost - bot->getBankBalance() > bot->getMoney()) return false;
 	const auto &recipient = humanBuying ? counterparty : bot;
 	const auto inbox = recipient->getInbox();
 	if (!inbox) return false;
 
-	std::vector<std::shared_ptr<Item>> staged;
+	Player::StagedDelivery staged;
 	uint32_t delivered = 0;
 	uint64_t total = 0;
+	const auto operation = PendingSettlements::newOperation();
 	uint64_t historyId = 0;
 	DBTransaction::Outcome outcome;
 	{
@@ -192,8 +199,9 @@ bool Game::botAcceptMarketOffer(uint32_t botGuid, uint32_t offerId, uint16_t amo
 		outcome = DBTransaction::executeWithOutcome([&] {
 			if (!IOMarket::lockFillOffer(offer)) return false;
 			recipient->addItemBatchToPaginedContainer(inbox, itemType.id, amount, delivered, FLAG_NOLIMIT, offer.tier, &staged);
-			if (delivered == 0) return false;
-			total = offer.price * delivered;
+			if (delivered != amount) return false;
+			total = cost;
+			if (!humanBuying && counterparty->isOnline() && !IOLoginDataSave::saveSettlementInventory(counterparty)) return false;
 			const bool checkpoint = humanBuying ? IOLoginDataSave::savePlayerInbox(counterparty)
 				: g_database().executeQuery(fmt::format("UPDATE players SET balance={} WHERE id={}",
 					counterparty->getBankBalance() + total, offer.playerId));
@@ -205,10 +213,10 @@ bool Game::botAcceptMarketOffer(uint32_t botGuid, uint32_t offerId, uint16_t amo
 			counterparty->setBankBalance(counterparty->getBankBalance() + total);
 		}
 		if (outcome != DBTransaction::Outcome::Committed) {
-			for (const auto &item : staged) inbox->removeThingSilently(item, item->getItemCount());
+			staged.undo(inbox);
 		}
 		if (outcome == DBTransaction::Outcome::Uncertain) {
-			IOMarket::setPlayerFillPending(offer.playerId, true);
+			PendingSettlements::hold(offer.playerId, operation);
 		}
 	}
 
@@ -221,21 +229,19 @@ bool Game::botAcceptMarketOffer(uint32_t botGuid, uint32_t offerId, uint16_t amo
 			bot->setBankBalance(bot->getBankBalance() - debit);
 			removeMoney(bot, total - debit);
 		}
-		for (const auto &item : staged) {
-			if (restoreInbox) inbox->internalAddThing(item);
-			inbox->notifyStagedAddition(item);
-		}
+		if (restoreInbox) staged.restore(inbox);
+		staged.notify(inbox);
 		if (recipient->isOnline()) recipient->onReceiveMail();
 	};
 	if (outcome == DBTransaction::Outcome::Uncertain) {
 		unresolvedMarketOffers_.insert(offerId);
 		g_logger().error("MARKET_COMMIT_UNCERTAIN offer_id={} history_id={}", offerId, historyId);
 		if (counterparty->isOnline()) counterparty->removePlayer(true);
-		reconcileMarketOffer(offerId, [counterparty, historyId, publish = std::move(publish)] {
+		reconcileMarketOffer(offerId, [counterparty, historyId, operation, publish = std::move(publish)] {
 			const auto committed = IOMarket::fillCommitted(historyId);
 			if (!committed.has_value()) return false;
 			if (*committed) publish(true);
-			IOMarket::setPlayerFillPending(counterparty->getGUID(), false);
+			PendingSettlements::release(counterparty->getGUID(), operation);
 			g_saveManager().savePlayer(counterparty);
 			return true;
 		});
@@ -247,9 +253,12 @@ bool Game::botAcceptMarketOffer(uint32_t botGuid, uint32_t offerId, uint16_t amo
 }
 
 void Game::reconcileMarketOffer(uint32_t offerId, std::function<bool()> resolve) {
-	g_dispatcher().scheduleEvent(1000, [this, offerId, resolve = std::move(resolve)]() {
-		if (resolve()) unresolvedMarketOffers_.erase(offerId);
-		else reconcileMarketOffer(offerId, resolve);
+	g_dispatcher().scheduleEvent(1000, [offerId, resolve = std::move(resolve)]() {
+		if (resolve()) {
+			if (offerId != 0) g_game().unresolvedMarketOffers_.erase(offerId);
+		} else {
+			g_game().reconcileMarketOffer(offerId, resolve);
+		}
 	}, "Game::reconcileMarketOffer");
 }
 
@@ -268,12 +277,12 @@ bool Game::checkpointMarketPlayers(const std::vector<std::shared_ptr<Player>> &p
 	});
 }
 
-void Game::reloadMarketPlayers(const std::vector<std::shared_ptr<Player>> &players, uint32_t offerId, std::function<std::optional<bool>()> receipt) {
+void Game::reloadSettlementPlayers(uint64_t operation, const std::vector<std::shared_ptr<Player>> &players, uint32_t offerId, std::function<std::optional<bool>()> receipt) {
 	std::vector<uint32_t> identifiers;
 	for (const auto &player : players) {
 		const auto guid = player->getGUID();
 		identifiers.push_back(guid);
-		IOMarket::setPlayerFillPending(guid, true);
+		PendingSettlements::hold(guid, operation);
 		if (player->isOnline()) {
 			player->discardPersistence();
 			player->removePlayer(true);
@@ -281,14 +290,14 @@ void Game::reloadMarketPlayers(const std::vector<std::shared_ptr<Player>> &playe
 	}
 
 	if (!receipt) {
-		for (const auto guid : identifiers) IOMarket::setPlayerFillPending(guid, false);
+		for (const auto guid : identifiers) PendingSettlements::release(guid, operation);
 		return;
 	}
 
-	unresolvedMarketOffers_.insert(offerId);
-	reconcileMarketOffer(offerId, [identifiers = std::move(identifiers), receipt = std::move(receipt)] {
+	if (offerId != 0) unresolvedMarketOffers_.insert(offerId);
+	reconcileMarketOffer(offerId, [operation, identifiers = std::move(identifiers), receipt = std::move(receipt)] {
 		if (!receipt().has_value()) return false;
-		for (const auto guid : identifiers) IOMarket::setPlayerFillPending(guid, false);
+		for (const auto guid : identifiers) PendingSettlements::release(guid, operation);
 		return true;
 	});
 }
@@ -301,13 +310,14 @@ std::optional<uint32_t> Game::redeemStoreCoin(const std::shared_ptr<Player> &pla
 	const std::vector participants { player };
 	DBTransaction::Outcome outcome;
 	uint32_t amount = 0;
+	const auto operation = PendingSettlements::newOperation();
 	bool fenced = false;
 	bool removed = false;
 	{
 		const Player::PlayerLock lock(player);
 		const auto account = player->getAccount();
 		if (!account || !player->isOnline() || player->isBotPlayer() || player->isPersistenceDiscarded()
-			|| IOMarket::playerHasPendingFill(guid) || g_saveManager().hasPendingLogout(guid)) {
+			|| PendingSettlements::has(guid) || g_saveManager().hasPendingPlayerSave(guid)) {
 			return std::nullopt;
 		}
 
@@ -349,7 +359,7 @@ std::optional<uint32_t> Game::redeemStoreCoin(const std::shared_ptr<Player> &pla
 			const auto balance = wallet->getNumber<uint32_t>("coins_transferable");
 			if (amount > std::numeric_limits<uint32_t>::max() - balance) return false;
 
-			IOMarket::setPlayerFillPending(guid, true);
+			PendingSettlements::hold(guid, operation);
 			fenced = true;
 			removed = true;
 			if (internalRemoveItem(token, count) != RETURNVALUE_NOERROR) {
@@ -363,14 +373,14 @@ std::optional<uint32_t> Game::redeemStoreCoin(const std::shared_ptr<Player> &pla
 				&& accounts.registerCoinsTransaction(accountId, CoinTransactionType::Add, amount, CoinType::Transferable, "Redeemed Store Coin item");
 		});
 		if (fenced && (!removed || outcome == DBTransaction::Outcome::Committed)) {
-			IOMarket::setPlayerFillPending(guid, false);
+			PendingSettlements::release(guid, operation);
 		}
 	}
 	if (outcome == DBTransaction::Outcome::Committed && removed) {
 		return amount;
 	}
 	if (outcome == DBTransaction::Outcome::Uncertain && removed) {
-		reloadMarketPlayers(participants, 0, [guid]() -> std::optional<bool> {
+		reloadSettlementPlayers(operation, participants, 0, [guid]() -> std::optional<bool> {
 			// Wait for the original writer's player-row lock before allowing a fresh load.
 			const bool settled = DBTransaction::executeWithinTransaction([&] {
 				bool read = false;
@@ -380,7 +390,7 @@ std::optional<uint32_t> Game::redeemStoreCoin(const std::shared_ptr<Player> &pla
 			return settled ? std::optional { true } : std::nullopt;
 		});
 	} else if (removed) {
-		reloadMarketPlayers(participants);
+		reloadSettlementPlayers(operation, participants);
 	}
 	return std::nullopt;
 }
@@ -389,8 +399,8 @@ bool Game::refundMarketOffer(const MarketOfferEx &offer, const std::shared_ptr<P
 	const bool buy = offer.type == MARKETACTION_BUY;
 	if (!offer.id || !offer.amount || (owner && offer.playerId != owner->getGUID())
 		|| (!owner && (!buy || syntheticBot || state != OFFERSTATE_EXPIRED))
-		|| unresolvedMarketOffers_.contains(offer.id) || IOMarket::playerHasPendingFill(offer.playerId)
-		|| g_saveManager().hasPendingLogout(offer.playerId)
+		|| unresolvedMarketOffers_.contains(offer.id) || PendingSettlements::has(offer.playerId)
+		|| g_saveManager().hasPendingPlayerSave(offer.playerId)
 		|| (!buy && offer.type != MARKETACTION_SELL)) {
 		return false;
 	}
@@ -402,7 +412,8 @@ bool Game::refundMarketOffer(const MarketOfferEx &offer, const std::shared_ptr<P
 	const auto inbox = returnItems ? owner->getInbox() : nullptr;
 	if (returnItems && !inbox) return false;
 
-	std::vector<std::shared_ptr<Item>> staged;
+	Player::StagedDelivery staged;
+	const auto operation = PendingSettlements::newOperation();
 	uint64_t historyId = 0;
 	DBTransaction::Outcome outcome;
 	{
@@ -412,6 +423,7 @@ bool Game::refundMarketOffer(const MarketOfferEx &offer, const std::shared_ptr<P
 		outcome = DBTransaction::executeWithOutcome([&] {
 			if (!IOMarket::lockFillOffer(offer)) return false;
 			if (buy && !syntheticBot) {
+				if (owner && owner->isOnline() && !IOLoginDataSave::saveSettlementInventory(owner)) return false;
 				uint64_t balance = owner ? owner->getBankBalance() : 0;
 				if (!owner) {
 					const auto row = g_database().storeQuery(fmt::format(
@@ -440,10 +452,10 @@ bool Game::refundMarketOffer(const MarketOfferEx &offer, const std::shared_ptr<P
 		if (outcome == DBTransaction::Outcome::Committed) {
 			if (owner && gold) owner->setBankBalance(owner->getBankBalance() + gold);
 		} else {
-			for (const auto &item : staged) inbox->removeThingSilently(item, item->getItemCount());
+			staged.undo(inbox);
 		}
 		if (outcome == DBTransaction::Outcome::Uncertain && !syntheticBot) {
-			IOMarket::setPlayerFillPending(offer.playerId, true);
+			PendingSettlements::hold(offer.playerId, operation);
 		}
 	}
 
@@ -452,9 +464,9 @@ bool Game::refundMarketOffer(const MarketOfferEx &offer, const std::shared_ptr<P
 		if (restore) {
 			Player::PlayerLock lock(owner);
 			if (gold) owner->setBankBalance(owner->getBankBalance() + gold);
-			for (const auto &item : staged) inbox->internalAddThing(item);
+			staged.restore(inbox);
 		}
-		for (const auto &item : staged) inbox->notifyStagedAddition(item);
+		staged.notify(inbox);
 		if (gold) {
 			g_metrics().addCounter("balance_increase", gold, { { "player", owner->getName() },
 				{ "context", syntheticBot ? "market_purchase_refund_bot" : "market_purchase_refund" } });
@@ -465,11 +477,11 @@ bool Game::refundMarketOffer(const MarketOfferEx &offer, const std::shared_ptr<P
 		unresolvedMarketOffers_.insert(offer.id);
 		g_logger().error("MARKET_REFUND_COMMIT_UNCERTAIN offer_id={} history_id={}", offer.id, historyId);
 		if (!syntheticBot && owner && owner->isOnline()) owner->removePlayer(true);
-		reconcileMarketOffer(offer.id, [playerId = offer.playerId, syntheticBot, historyId, publish = std::move(publish)] {
+		reconcileMarketOffer(offer.id, [playerId = offer.playerId, syntheticBot, historyId, operation, publish = std::move(publish)] {
 			const auto committed = IOMarket::fillCommitted(historyId);
 			if (!committed.has_value()) return false;
 			if (*committed) publish(true);
-			if (!syntheticBot) IOMarket::setPlayerFillPending(playerId, false);
+			if (!syntheticBot) PendingSettlements::release(playerId, operation);
 			return true;
 		});
 		return false;

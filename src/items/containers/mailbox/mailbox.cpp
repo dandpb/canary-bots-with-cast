@@ -10,10 +10,119 @@
 #include "items/containers/mailbox/mailbox.hpp"
 
 #include "creatures/players/player.hpp"
+#include "database/database.hpp"
+#include "game/bank/pending_settlements.hpp"
 #include "game/game.hpp"
 #include "game/scheduling/save_manager.hpp"
+#include "io/functions/iologindata_save_player.hpp"
 #include "items/containers/inbox/inbox.hpp"
+#include "items/tile.hpp"
 #include "map/spectators.hpp"
+
+#ifndef USE_PRECOMPILED_HEADERS
+	#include <fmt/format.h>
+#endif
+
+namespace {
+bool mailBlocked(uint32_t guid) {
+	return guid == 0 || PendingSettlements::has(guid) || g_saveManager().hasPendingPlayerSave(guid);
+}
+
+void closeMailContainer(const std::shared_ptr<Item> &item) {
+	if (const auto tile = item->getTile(); tile && item->getContainer()) {
+		for (const auto &spectator : Spectators().find<Player>(tile->getPosition())) {
+			spectator->getPlayer()->autoCloseContainers(item->getContainer());
+		}
+	}
+}
+}
+
+std::optional<ReturnValue> Mailbox::deliverBeforeMove(const std::shared_ptr<Cylinder> &from, const std::shared_ptr<Cylinder> &to, const std::shared_ptr<Item> &item, std::shared_ptr<Item>* movedItem) {
+	std::shared_ptr<Mailbox> mailbox;
+	if (const auto tile = to->getTile(); tile && tile.get() == to.get()) {
+		// Preserve the tile's priority and ignore containers resting on a mailbox.
+		if (tile->hasFlag(TILESTATE_TELEPORT) || tile->hasFlag(TILESTATE_TRASHHOLDER)) return std::nullopt;
+		mailbox = tile->getMailbox();
+	} else if (const auto target = to->getItem()) {
+		mailbox = target->getMailbox();
+	}
+	if (!mailbox || !canSend(item)) return std::nullopt;
+
+	std::string name;
+	if (!mailbox->getReceiver(item, name) || name.empty()) return RETURNVALUE_NOTPOSSIBLE;
+	if (const auto player = g_game().getPlayerByName(name)) {
+		if (!player->isOnline() || mailBlocked(player->getGUID())) return RETURNVALUE_NOTPOSSIBLE;
+		return std::nullopt;
+	}
+	return deliverOffline(from, item, name, movedItem);
+}
+
+ReturnValue Mailbox::deliverOffline(const std::shared_ptr<Cylinder> &from, std::shared_ptr<Item> item, const std::string &name, std::shared_ptr<Item>* movedItem) {
+	const auto sender = item->getHoldingPlayer();
+	if (!sender) return RETURNVALUE_PUTTHISOBJECTINYOURHAND;
+	const auto index = from->getThingIndex(item);
+	if (index < 0 || item->getParent() != from || g_saveManager().hasPendingLogout(name)) return RETURNVALUE_NOTPOSSIBLE;
+
+	auto &db = g_database();
+	const auto lookup = fmt::format("SELECT `id` FROM `players` WHERE `name` = {} AND `deletion` = 0 AND `save` <> 0", db.escapeString(name));
+	const auto row = db.storeQuery(lookup);
+	if (!row) return RETURNVALUE_NOTPOSSIBLE;
+	const auto guid = row->getNumber<uint32_t>("id");
+	const auto senderId = sender->getGUID();
+	if (guid == senderId || mailBlocked(guid) || mailBlocked(senderId) || g_game().getPlayerByGUID(guid)) return RETURNVALUE_NOTPOSSIBLE;
+
+	// Stage only this delivery. Never write a partially loaded offline character.
+	const auto receiver = std::make_shared<Player>(nullptr);
+	receiver->setGUID(guid);
+	receiver->setOnline(false);
+	const auto inbox = receiver->getInbox();
+	const auto allowed = inbox->queryAdd(INDEX_WHEREEVER, item, 1, FLAG_NOLIMIT);
+	if (allowed != RETURNVALUE_NOERROR) return allowed;
+	const auto staged = item->clone();
+	if (!staged) return RETURNVALUE_NOTPOSSIBLE;
+	staged->setID(item->getID() + 1);
+	inbox->internalAddThing(staged);
+
+	const auto operation = PendingSettlements::newOperation();
+	DBTransaction::Outcome outcome;
+	{
+		const Player::PlayerLock lock(sender);
+		// Checkpoint the whole sender, including the bank, depot and inbox that
+		// may have supplied this parcel. Only the inventory changes from here.
+		if (!sender->isOnline() || sender->isPersistenceDiscarded() || mailBlocked(senderId) || !IOLoginData::savePlayer(sender)) return RETURNVALUE_NOTPOSSIBLE;
+		outcome = DBTransaction::executeWithOutcome([&] {
+			const auto current = db.storeQuery(lookup + " FOR UPDATE");
+			if (!current || current->getNumber<uint32_t>("id") != guid || mailBlocked(guid) || mailBlocked(senderId)) return false;
+			if (!db.storeQuery(fmt::format("SELECT `id` FROM `players` WHERE `id` = {} AND `save` <> 0 FOR UPDATE", senderId))) return false;
+			return IOLoginDataSave::savePlayerItemExcept(sender, item.get()) && IOLoginDataSave::appendPlayerInbox(receiver);
+		});
+		// A waiting autosave must see either the post-delivery inventory or
+		// a fence that stops it from overwriting a potentially successful COMMIT.
+		if (outcome == DBTransaction::Outcome::Committed) {
+			closeMailContainer(item);
+			from->removeThing(item, item->getItemCount());
+		} else if (outcome == DBTransaction::Outcome::Uncertain) {
+			PendingSettlements::hold(senderId, operation);
+			PendingSettlements::hold(guid, operation);
+		}
+	}
+	if (outcome == DBTransaction::Outcome::Uncertain) {
+		// Waiting for the original row lock makes either outcome safe to reload.
+		// Never retry the append, even if the first COMMIT reply was lost.
+		g_game().reloadSettlementPlayers(operation, { sender, receiver }, 0, [guid]() -> std::optional<bool> {
+			const bool settled = DBTransaction::executeWithinTransaction([guid] {
+				return g_database().storeQuery(fmt::format("SELECT `id` FROM `players` WHERE `id` = {} FOR UPDATE", guid)) != nullptr;
+			});
+			return settled ? std::optional { true } : std::nullopt;
+		});
+	}
+	if (outcome != DBTransaction::Outcome::Committed) return RETURNVALUE_NOTPOSSIBLE;
+
+	from->postRemoveNotification(item, inbox, index);
+	item->setID(staged->getID());
+	if (movedItem) *movedItem = item;
+	return RETURNVALUE_NOERROR;
+}
 
 ReturnValue Mailbox::queryAdd(int32_t, const std::shared_ptr<Thing> &thing, uint32_t, uint32_t, const std::shared_ptr<Creature> &) {
 	const auto &item = thing->getItem();
@@ -82,13 +191,10 @@ bool Mailbox::sendItem(const std::shared_ptr<Item> &item) const {
 		return false;
 	}
 
-	if (item && item->getContainer() && item->getTile()) {
-		for (const auto &spectator : Spectators().find<Player>(item->getTile()->getPosition())) {
-			spectator->getPlayer()->autoCloseContainers(item->getContainer());
-		}
-	}
-
-	const auto &player = g_game().getPlayerByName(receiver, true);
+	// Only live recipients use the post-move notification path.
+	const auto &player = g_game().getPlayerByName(receiver);
+	if (!player || !player->isOnline() || mailBlocked(player->getGUID())) return false;
+	closeMailContainer(item);
 	std::string writer;
 	time_t date = getTimeNow();
 	std::string text;
@@ -107,11 +213,7 @@ bool Mailbox::sendItem(const std::shared_ptr<Item> &item) const {
 				newItem->setAttribute(ItemAttribute_t::DATE, date);
 				newItem->setAttribute(ItemAttribute_t::TEXT, text);
 			}
-			if (player->isOnline()) {
-				player->onReceiveMail();
-			} else {
-				g_saveManager().savePlayer(player);
-			}
+			player->onReceiveMail();
 			return true;
 		}
 	}

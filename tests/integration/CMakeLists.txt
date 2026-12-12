@@ -13,5 +13,6 @@ add_subdirectory(game)
 
 target_sources(canary_it PRIVATE database_transaction_it.cpp)
 target_sources(canary_it PRIVATE market_refund_it.cpp)
+target_sources(canary_it PRIVATE market_bot_fill_it.cpp)
 target_sources(canary_it PRIVATE store_order_it.cpp)
 add_subdirectory(security)

@@ -21,8 +21,7 @@ namespace {
 	};
 
 	void pushNetworkMessage(lua_State* L, const std::shared_ptr<NetworkMessage> &message) {
-		Lua::pushUserdata<NetworkMessage>(L, message);
-		Lua::setMetatable(L, -1, "NetworkMessage");
+		Lua::pushSharedUserdata<NetworkMessage>(L, message);
 	}
 
 	void pushGetUnreadBytesFunction(lua_State* L) {

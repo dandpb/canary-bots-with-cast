@@ -497,6 +497,38 @@ svg.brand-symbol { width: clamp(2.4rem, 3.3vw, 3.1rem); height: clamp(2.7rem, 3.
 .lesson-preview img { display: block; max-width: 100%; height: auto; border: 1px solid var(--bronze); border-radius: 0.43rem; }
 .app-footer { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 0.5rem; margin: 1.6rem 0.35rem 0; padding-top: 0.75rem; border-top: 1px solid #8c7048; color: var(--muted); font-family: var(--serif); font-size: 0.88rem; }
 
+/* Costs describe the whole ledger. Keep them apart from per-task scores. */
+#expense-values, .task-grid, .task-row, .task-row > div { display: grid; min-width: 0; }
+#expense-values { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0.85rem; margin: 0 0 0.8rem; }
+#expense-values dt, .task-row small { color: var(--muted); font-size: 0.82rem; }
+#expense-values dd { margin: 0.2rem 0 0; font: 600 1.08rem var(--mono); overflow-wrap: anywhere; }
+#expense-paid, .task-rate { color: var(--green); }
+#expense-held, .task-score { color: var(--amber); }
+#expense-status, #task-sample.partial { color: var(--danger); }
+.task-grid { grid-template-columns: minmax(0, 2.2fr) minmax(14rem, 1fr); align-items: start; gap: 1rem; }
+#brain-actions { margin: 0; padding: 0; list-style: none; }
+.task-row { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.6rem 1rem; padding-block: 1rem; border-top: 1px solid var(--line-soft); overflow-wrap: anywhere; }
+.task-row:first-child { margin-top: 0.8rem; }
+.task-row:last-child { padding-bottom: 0; }
+.task-row > div { align-content: start; gap: 0.12rem; }
+.task-row strong { font-size: 1.04rem; }
+.task-row .task-status { grid-column: 1 / -1; line-height: 1.55; }
+.task-rate, .task-score { font: 600 1.12rem var(--mono); }
+.task-row progress { width: 100%; height: 0.38rem; accent-color: var(--green); }
+.task-row .no-data { font-size: 0.9rem; color: var(--muted); }
+.task-chart-note { fill: var(--muted); font: 1.25rem var(--sans); }
+@media (max-width: 1080px) {
+  .task-grid { grid-template-columns: minmax(0, 1fr); }
+  #expense-values { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 560px) {
+  .task-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .task-row > div:first-child { grid-column: 1 / -1; display: flex; justify-content: space-between; align-items: baseline; }
+  .task-row strong { font-size: 1rem; }
+  .task-row > div:first-child small { text-align: end; }
+  #expense-values dd { font-size: 0.94rem; }
+}
+
 @media (max-width: 1080px) {
   .overview-grid { grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); }
   .panel { padding-inline: 0.9rem; }

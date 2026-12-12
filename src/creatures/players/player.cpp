@@ -9870,6 +9870,21 @@ std::shared_ptr<Container> Player::getBackpack() const {
 	return container;
 }
 
+void Player::StagedDelivery::undo(const std::shared_ptr<Container> &target) const {
+	for (const auto &item : added) target->removeThingSilently(item, item->getItemCount());
+	for (const auto &entry : merges) target->updateStackSilently(entry.item, entry.before);
+}
+
+void Player::StagedDelivery::restore(const std::shared_ptr<Container> &target) const {
+	for (const auto &entry : merges) target->updateStackSilently(entry.item, entry.after);
+	for (const auto &item : added) target->internalAddThing(item);
+}
+
+void Player::StagedDelivery::notify(const std::shared_ptr<Container> &target) const {
+	for (const auto &entry : merges) target->notifyStagedUpdate(entry.item);
+	for (const auto &item : added) target->notifyStagedAddition(item);
+}
+
 ReturnValue Player::addItemBatchToPaginedContainer(
 	const std::shared_ptr<Container> &container,
 	uint16_t itemId,
@@ -9877,7 +9892,7 @@ ReturnValue Player::addItemBatchToPaginedContainer(
 	uint32_t &actuallyAdded,
 	uint32_t flags /*= 0*/,
 	uint8_t tier /*= 0*/,
-	std::vector<std::shared_ptr<Item>> *staged,
+	StagedDelivery *staged,
 	bool testOnly /*= false*/
 ) {
 	actuallyAdded = 0;
@@ -9926,6 +9941,12 @@ ReturnValue Player::addItemBatchToPaginedContainer(
 	std::vector<std::shared_ptr<Item>> addedItems;
 
 	auto rollbackBatchChanges = [&]() {
+		if (staged) {
+			staged->undo(container);
+			*staged = {};
+			actuallyAdded = 0;
+			return;
+		}
 		for (auto it = addedItems.rbegin(); it != addedItems.rend(); ++it) {
 			const auto &addedItem = *it;
 			if (!addedItem || !addedItem->getParent()) {
@@ -9992,7 +10013,7 @@ ReturnValue Player::addItemBatchToPaginedContainer(
 	}
 
 	std::unique_ptr<BatchUpdate> batchUpdate;
-	if (!testOnly && client) {
+	if (!testOnly && !staged && client) {
 		batchUpdate = std::make_unique<BatchUpdate>(getPlayer());
 		batchUpdate->add(container);
 	}
@@ -10021,8 +10042,13 @@ ReturnValue Player::addItemBatchToPaginedContainer(
 				}
 
 				const uint32_t previousCount = existingItem->getItemCount();
-				stackMergeSnapshots.push_back({ existingItem, parent, previousCount });
-				parent->updateThing(existingItem, existingItem->getID(), existingItem->getItemCount() + toMerge);
+				if (staged) {
+					staged->merges.push_back({ existingItem, previousCount, previousCount + toMerge });
+					container->updateStackSilently(existingItem, previousCount + toMerge);
+				} else {
+					stackMergeSnapshots.push_back({ existingItem, parent, previousCount });
+					parent->updateThing(existingItem, existingItem->getID(), previousCount + toMerge);
+				}
 				if (existingItem->getItemCount() != previousCount + toMerge) {
 					return failAfterBatchMutation(RETURNVALUE_NOTPOSSIBLE);
 				}
@@ -10055,9 +10081,11 @@ ReturnValue Player::addItemBatchToPaginedContainer(
 			return failAfterBatchMutation(rv);
 		}
 
-		if (staged) {
-			staged->push_back(newItem);
+		if (staged && !testOnly) {
+			staged->added.push_back(newItem);
 			container->internalAddThing(newItem);
+			if (newItem->getParent() != container) return failAfterBatchMutation(RETURNVALUE_NOTPOSSIBLE);
+			actuallyAdded += toStack;
 		} else if (!testOnly) {
 			container->addThing(newItem);
 			if (newItem->getParent() != container) {

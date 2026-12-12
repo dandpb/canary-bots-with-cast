@@ -42,8 +42,6 @@ public:
 	static uint64_t writeClose(const MarketOfferEx &offer, MarketOfferState_t state);
 	static std::optional<bool> fillCommitted(uint64_t historyId);
 	static std::optional<bool> offerCreated(uint32_t offerId);
-	static bool playerHasPendingFill(uint32_t guid);
-	static void setPlayerFillPending(uint32_t guid, bool pending);
 	static void acceptOffer(uint32_t offerId, uint16_t amount);
 	static void deleteOffer(uint32_t offerId);
 

@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import re
 import secrets
 import sqlite3
 from collections.abc import Mapping
@@ -106,6 +107,7 @@ class OperatorServer:
         cast_endpoint: str | None = None,
         monitor_configuration: dict[str, Any] | None = None,
         supervision_url: str | None = None,
+        replay_port: str | None = None,
     ) -> None:
         self.supervisor, self.port = supervisor, port
         self.token = secrets.token_urlsafe(32)
@@ -113,6 +115,7 @@ class OperatorServer:
         self.busy: set[int] = set()
         self.connections = 0
         self.replay = replay
+        self.replay_port = replay_port
         self.monitor = monitor
         self.monitor_configuration = monitor_configuration or {}
         self.cast_endpoint = (
@@ -120,6 +123,22 @@ class OperatorServer:
         )
         self.supervision_url = supervision_url or ("/" if supervisor else None)
         self.sampler: asyncio.Task[None] | None = None
+
+    def replay_link(self) -> bytes:
+        """Link to a local reader without proxying requests or forwarding tokens."""
+        label = "Replays e comparação de modelos"
+        if self.replay is not None:
+            href = "/replay"
+        elif (
+            self.replay_port
+            and re.fullmatch(r"[1-9][0-9]{3,4}", self.replay_port)
+            and 1024 <= int(self.replay_port) <= 65535
+            and int(self.replay_port) != self.port
+        ):
+            href = f"http://127.0.0.1:{self.replay_port}/replay"
+        else:
+            return f'<span class="muted">{label} · Leitor indisponível</span>'.encode()
+        return f'<a href="{href}">{label} →</a>'.encode()
 
     async def start(self, host: str = "127.0.0.1") -> None:
         self.server = await asyncio.start_server(
@@ -242,9 +261,10 @@ class OperatorServer:
                 if route == "/" and self.supervisor is None:
                     route = "/monitor" if self.monitor is not None else "/replay"
                 filename, content_type = _ASSETS[route]
-                await self.respond(
-                    writer, 200, (_DASHBOARD / filename).read_bytes(), content_type
-                )
+                page = (_DASHBOARD / filename).read_bytes()
+                if route == "/":
+                    page = page.replace(b"<!-- replay-link -->", self.replay_link())
+                await self.respond(writer, 200, page, content_type)
             else:
                 await self.respond(writer, 404, {"error": "Página não encontrada."})
             return

@@ -13,7 +13,7 @@
 #include "creatures/players/player.hpp"
 #include "io/functions/iologindata_save_player.hpp"
 #include "io/iologindata.hpp"
-#include "io/iomarket.hpp"
+#include "game/bank/pending_settlements.hpp"
 #include "game/game.hpp"
 #include "game/scheduling/dispatcher.hpp"
 #include "game/scheduling/save_manager.hpp"
@@ -94,8 +94,8 @@ namespace {
 	}
 
 	void reconcileHouseAuction(const std::shared_ptr<House> &house, HouseAuctionState auction, std::array<HouseAuctionBalance, 2> balances,
-	                          std::string receiptKey, std::string receiptToken) {
-		g_dispatcher().scheduleEvent(1000, [house, auction = std::move(auction), balances = std::move(balances),
+	                          std::string receiptKey, std::string receiptToken, uint64_t operation) {
+		g_dispatcher().scheduleEvent(1000, [house, operation, auction = std::move(auction), balances = std::move(balances),
 		                                      key = std::move(receiptKey), token = std::move(receiptToken)]() mutable {
 			std::unique_lock auctionLock(houseAuctionMutex, std::try_to_lock);
 			bool committed = false;
@@ -107,7 +107,7 @@ namespace {
 				return read;
 			});
 			if (!inspected) {
-				reconcileHouseAuction(house, std::move(auction), std::move(balances), std::move(key), std::move(token));
+				reconcileHouseAuction(house, std::move(auction), std::move(balances), std::move(key), std::move(token), operation);
 				return;
 			}
 			if (committed) {
@@ -124,13 +124,13 @@ namespace {
 				}
 				if (!canPublish) {
 					g_logger().error("HOUSE_AUCTION_BALANCE_CONFLICT house={}", house->getId());
-					reconcileHouseAuction(house, std::move(auction), std::move(balances), std::move(key), std::move(token));
+					reconcileHouseAuction(house, std::move(auction), std::move(balances), std::move(key), std::move(token), operation);
 					return;
 				}
 				publishHouseAuction(house, std::move(auction), balances);
 			}
 			for (const auto &entry : balances) {
-				if (entry.change.guid) IOMarket::setPlayerFillPending(entry.change.guid, false);
+				if (entry.change.guid) PendingSettlements::release(entry.change.guid, operation);
 			}
 			house->setPendingAuctionSettlement(false);
 		}, "IOMapSerialize::reconcileHouseAuction");
@@ -153,7 +153,7 @@ bool IOMapSerialize::settleHouseAuction(const std::shared_ptr<House> &house, Hou
 		auto &entry = balances[i];
 		const auto guid = entry.change.guid;
 		if (!guid) continue;
-		if (IOMarket::playerHasPendingFill(guid) || g_saveManager().hasPendingLogout(guid)) return false;
+		if (PendingSettlements::has(guid) || g_saveManager().hasPendingPlayerSave(guid)) return false;
 		entry.player = g_game().getPlayerByGUID(guid);
 		if (entry.player) playerLocks[i].emplace(entry.player);
 	}
@@ -186,6 +186,9 @@ bool IOMapSerialize::settleHouseAuction(const std::shared_ptr<House> &house, Hou
 			if (!change.guid) continue;
 			const auto row = db.storeQuery(fmt::format("SELECT `balance` FROM `players` WHERE `id` = {} FOR UPDATE", change.guid));
 			if (!row) return false;
+			// A live deposit can already be included in the bid but still be in
+			// the last saved backpack. Commit both sides of that conversion.
+			if (entry.player && !IOLoginDataSave::saveSettlementInventory(entry.player)) return false;
 			const auto previous = entry.player ? entry.player->getBankBalance() : row->getNumber<uint64_t>("balance");
 			if (change.debit ? previous < change.amount : previous > std::numeric_limits<uint64_t>::max() - change.amount) return false;
 			entry.balance = change.debit ? previous - change.amount : previous + change.amount;
@@ -214,9 +217,10 @@ bool IOMapSerialize::settleHouseAuction(const std::shared_ptr<House> &house, Hou
 	g_logger().error("HOUSE_AUCTION_UNCERTAIN house={}", house->getId());
 	// Loading stops before logins or map writes; the next start reads the durable outcome.
 	if (startupOwner) return false;
+	const auto operation = PendingSettlements::newOperation();
 	house->setPendingAuctionSettlement(true);
 	for (const auto &entry : balances) {
-		if (entry.change.guid) IOMarket::setPlayerFillPending(entry.change.guid, true);
+		if (entry.change.guid) PendingSettlements::hold(entry.change.guid, operation);
 	}
 	for (auto &lock : playerLocks) lock.reset();
 	auctionLock.unlock();
@@ -226,7 +230,7 @@ bool IOMapSerialize::settleHouseAuction(const std::shared_ptr<House> &house, Hou
 			entry.player->removePlayer(true);
 		}
 	}
-	reconcileHouseAuction(house, std::move(auction), std::move(balances), receiptKey, receiptToken);
+	reconcileHouseAuction(house, std::move(auction), std::move(balances), receiptKey, receiptToken, operation);
 	return false;
 }
 

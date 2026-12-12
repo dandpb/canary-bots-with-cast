@@ -1,10 +1,14 @@
 target_sources(
     ${CORE_TARGET_NAME}
     PRIVATE bot_population.hpp
+            camera_catalog.cpp
+            camera_catalog.hpp
             functions/game_reload.cpp
             game.cpp
             game_bot_market.cpp
             bank/bank.cpp
+            bank/pending_settlements.cpp
+            bank/pending_settlements.hpp
             movement/position.cpp
             movement/teleport.cpp
             scheduling/events_scheduler.cpp

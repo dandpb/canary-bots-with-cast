@@ -85,9 +85,9 @@ def local_supervision_url(value: str | None) -> str | None:
 def configured_server(args: argparse.Namespace) -> OperatorServer:
     if not (1024 <= args.port <= 65535 and 1 <= args.game_status_port <= 65535):
         raise ValueError("port out of range")
-    if not args.state.is_file() or (
-        args.ledger is not None and not args.ledger.is_file()
-    ):
+    # A separate ledger can arrive later or be withdrawn by the collector.
+    # Keep its explicit path so Analytics can report a gap and recover in place.
+    if not args.state.is_file():
         raise FileNotFoundError("monitor database unavailable")
     worker = load_configuration(args.worker_config)
     game = load_configuration(args.game_config)

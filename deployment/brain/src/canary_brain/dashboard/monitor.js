@@ -193,10 +193,12 @@ function renderOverview() {
   const observed = world.legacy_tracked != null
     ? ` · Amostra legada de ${botCount(world.legacy_tracked, "bot")} (${botCount(world.legacy_awake, "acordado")}, ${botCount(world.legacy_hibernated, "hibernado")})` : "";
   write("population-source", `${source} · ${sourceStatus[world.population_state] ?? "Indisponível"}${timestamp}${observed}`);
-  write("metric-decisions", fmt(usage.endpoints.find((row) => row.endpoint === "decisions")?.attempts ?? 0));
-  write("metric-decisions-note", `${fmt(usage.totals.attempts)} chamadas no total`);
-  write("metric-cost", cents(usage.totals.spent_nanousd));
-  renderChart($("overview-chart"), usage.buckets);
+  const usageOK = usage.available !== false;
+  write("metric-decisions", usageOK ? fmt(usage.endpoints.find((row) => row.endpoint === "decisions")?.attempts ?? 0) : "—");
+  write("metric-decisions-note", usageOK ? `${fmt(usage.totals.attempts)} chamadas no total` : "Sem dados de uso");
+  write("metric-cost", usageOK ? cents(usage.totals.spent_nanousd) : "—");
+  write("metric-cost-note", usageOK ? "Uso liquidado no período" : "Gasto indisponível");
+  renderChart($("overview-chart"), usageOK ? usage.buckets : null);
   const bot = featured();
   if (bot) {
     write("hero-name", bot.name ?? `Bot ${bot.id}`);
@@ -266,15 +268,72 @@ function listRow(title, value, detail = "") {
   return row;
 }
 
+const taskRate = new Intl.NumberFormat("pt-BR", { style: "percent", maximumFractionDigits: 1 });
+const taskScore = new Intl.NumberFormat("pt-BR", { maximumFractionDigits: 3 });
+const plural = (n, singular, multiple) => `${fmt(n)} ${n === 1 ? singular : multiple}`;
+const periodNames = { 3600: "1 hora", 21600: "6 horas", 86400: "24 horas", 604800: "7 dias" };
+
+function taskRow(action) {
+  const row = element("li", null, "task-row");
+  const name = element("div");
+  name.append(element("strong", label(action.action)),
+    element("small", plural(action.count, "episódio", "episódios")));
+  const rate = element("div");
+  const score = element("div");
+  rate.append(element("small", "Conclusão"));
+  score.append(element("small", "Nota média"));
+  const absent = (value) => value === null ? "Sem base de cálculo" : "Indisponível";
+  if (Number.isFinite(action.completion_rate) && Number.isFinite(action.failed)) {
+    rate.append(element("strong", taskRate.format(action.completion_rate), "task-rate"),
+      element("small", `${fmt(action.completed)} de ${fmt(action.completed + action.failed)} concluídas`));
+    const bar = element("progress");
+    bar.value = action.completion_rate;
+    bar.setAttribute("aria-label", `Conclusão em ${label(action.action)}`);
+    rate.append(bar);
+  } else {
+    rate.append(element("strong", absent(action.completion_rate), "no-data"));
+  }
+  if (Number.isFinite(action.mean_reward) && Number.isFinite(action.scored)) {
+    score.append(element("strong", taskScore.format(action.mean_reward), "task-score"),
+      element("small", `em ${plural(action.scored, "episódio", "episódios")}`));
+  } else {
+    score.append(element("strong", absent(action.mean_reward), "no-data"));
+  }
+  row.append(name, rate, score);
+  const counts = action.outcomes ? Object.entries(action.outcomes)
+    .filter(([, count]) => count > 0)
+    .map(([key, count]) => `${label(key, outcomes)}\u00a0(${fmt(count)})`)
+    .join("  ·  ") : `${fmt(action.completed)} concluídas · Demais estados indisponíveis`;
+  if (counts) row.append(element("small", counts, "task-status"));
+  return row;
+}
+
+function renderExpenses(usage) {
+  const available = usage.available !== false;
+  const budget = usage.budget;
+  const totals = usage.totals;
+  $("expense-status").hidden = available;
+  $("expense-values").hidden = $("expense-hint").hidden = !available;
+  write("expense-window", `Janela de ${periodNames[state.data.window ?? state.window]}`);
+  write("expense-paid", available ? cents(totals.spent_nanousd) : "—");
+  write("expense-held", available ? cents(totals.reserved_nanousd) : "—");
+  write("expense-prior", available && Number.isFinite(budget.reserved_prior_nanousd)
+    ? cents(budget.reserved_prior_nanousd) : "Indisponível");
+  write("brain-budget", available ? cents(budget.available) : "—");
+  write("brain-budget-note", available
+    ? `${cents(budget.spent)} liquidados · ${cents(budget.reserved)} reservados`
+    : "Gasto indisponível");
+}
+
 function renderBrain() {
   const { usage, episodes, configuration = {} } = state.data;
   const totals = usage.totals;
-  write("brain-attempts", fmt(totals.attempts));
-  write("brain-settled", fmt(totals.settled));
-  write("brain-errors", fmt(totals.recorded_errors));
-  write("brain-errors-note", `${fmt(totals.timeouts)} por timeout`);
-  write("brain-budget", cents(usage.budget.available));
-  write("brain-budget-note", `${cents(usage.budget.spent)} liquidados · ${cents(usage.budget.reserved)} reservados`);
+  const available = usage.available !== false;
+  write("brain-attempts", available ? fmt(totals.attempts) : "—");
+  write("brain-settled", available ? fmt(totals.settled) : "—");
+  write("brain-errors", available ? fmt(totals.recorded_errors) : "—");
+  write("brain-errors-note", available ? `${fmt(totals.timeouts)} por timeout` : "Sem dados de uso");
+  renderExpenses(usage);
   const model = configuration.effective_model ?? configuration.model ?? configuration.gateway?.effective_model;
   const upstream = configuration.upstream_provider;
   const provider = [upstream === "openai" ? "OpenAI" : upstream, configuration.provider === "litellm" ? "LiteLLM" : null].filter(Boolean).join(" via ");
@@ -283,20 +342,22 @@ function renderBrain() {
   write("brain-rollout", configuration.awake_autonomy_percent != null
     ? `Rodízio de ${configuration.awake_autonomy_percent}% · ${fmt(configuration.max_awake_bots)} vagas simultâneas`
     : "");
-  renderChart($("brain-chart"), usage.buckets);
-  renderList("brain-endpoints", usage.endpoints.map((item) => listRow(
+  renderChart($("brain-chart"), available ? usage.buckets : null);
+  renderList("brain-endpoints", (available ? usage.endpoints : []).map((item) => listRow(
     label(item.endpoint, { decisions: "Decisions", responses: "Responses", other: "Outros" }),
     `${fmt(item.attempts)} · ${cents(item.spent_nanousd)}`,
     [
-      `${fmt(item.settled)} liquidadas`,
+      plural(item.settled, "liquidada", "liquidadas"),
       item.unsettled ? `${fmt(item.unsettled)} sem liquidação` : null,
       item.avg_latency_ms != null ? `${fmt(item.avg_latency_ms)} ms em média` : null,
       item.input_tokens || item.output_tokens ? `${fmt(item.input_tokens)} tokens de entrada · ${fmt(item.output_tokens)} de saída` : null,
     ].filter(Boolean).join(" · "),
-  )));
-  renderList("brain-actions", episodes.actions.map((item) => listRow(label(item.action), fmt(item.count), `${fmt(item.completed)} concluídas`)));
+  )), available ? "Sem registros no período." : "Gasto indisponível");
+  write("task-sample", `${plural(episodes.total, "episódio", "episódios")}${episodes.truncated ? " · histórico parcial" : ""}`);
+  $("task-sample").classList.toggle("partial", Boolean(episodes.truncated));
+  renderList("brain-actions", episodes.actions.map(taskRow), "Sem tarefas no período.");
   renderList("brain-outcomes", episodes.outcomes.map((item) => listRow(label(item.status, outcomes), fmt(item.count))));
-  write("brain-retreats", `${fmt(episodes.retreats)} retiradas · ${fmt(episodes.completed_hunts)} caçadas concluídas${episodes.truncated ? " · histórico parcial" : ""}`);
+  write("brain-retreats", `${plural(episodes.retreats, "retirada", "retiradas")} · ${plural(episodes.completed_hunts, "caçada concluída", "caçadas concluídas")}${episodes.truncated ? " · histórico parcial" : ""}`);
   const rows = episodes.recent.map((episode) => {
     const node = element("tr");
     const bot = findBot(`brain:${episode.bot}`);
@@ -322,6 +383,12 @@ function svg(tag, attrs = {}, text) {
 }
 
 function renderChart(chart, buckets) {
+  if (!buckets?.length) {
+    const message = buckets ? "Sem registros no período" : "Dados de uso indisponíveis";
+    chart.setAttribute("aria-label", message);
+    chart.replaceChildren(svg("text", { x: 320, y: 118, "text-anchor": "middle", class: "task-chart-note" }, message));
+    return;
+  }
   const left = 54, right = 625, top = 17, bottom = 195;
   const values = ["decisions", "responses"].map((endpoint) => buckets.map((bucket) => bucket.endpoints[endpoint]?.attempts ?? 0));
   const peak = Math.max(1, ...values.flat());
@@ -336,8 +403,9 @@ function renderChart(chart, buckets) {
     nodes.push(svg("line", { class: "chart-grid", x1: left, x2: right, y1: y(step), y2: y(step) }),
       svg("text", { class: "chart-axis", x: left - 9, y: y(step) + 4, "text-anchor": "end" }, fmt(step)));
   }
-  const tickFormat = state.window > 86400 ? shortDate : shortTime;
-  const ticks = [...new Set(Array.from({ length: 7 }, (_, index) => Math.round((buckets.length - 1) * index / 6)))];
+  const tickFormat = state.data.window > 86400 ? shortDate : shortTime;
+  const divisions = window.matchMedia("(max-width: 700px)").matches ? 3 : 6;
+  const ticks = [...new Set(Array.from({ length: divisions + 1 }, (_, index) => Math.round((buckets.length - 1) * index / divisions)))];
   for (const index of ticks) {
     if (!buckets[index]) continue;
     nodes.push(svg("line", { class: "chart-grid", x1: x(index), x2: x(index), y1: top, y2: bottom }),
@@ -870,15 +938,24 @@ async function loadBotProgress(key) {
 }
 
 async function loadCasts(force = false) {
-  if (state.castsBusy || !force && Date.now() - state.castsAt < 30000) return;
+  if (state.castsBusy || !force && Date.now() - state.castsAt < 5000) return;
   state.castsBusy = true;
+  $("cast-refresh").disabled = true;
   write("cast-feedback", "Consultando casts…");
   try {
     state.casts = await api("/api/monitor/casts");
     write("cast-feedback", "");
     renderCasts();
-  } catch (error) { write("cast-feedback", error.message); }
-  finally {
+  } catch (error) {
+    state.casts = null;
+    state.castPage = 0;
+    $("cast-list").replaceChildren();
+    write("cast-count", "");
+    write("cast-page", "");
+    $("cast-prev").disabled = $("cast-next").disabled = true;
+    write("cast-feedback", error.message);
+  } finally {
+    $("cast-refresh").disabled = false;
     state.castsAt = Date.now();
     state.castsBusy = false;
   }
@@ -900,7 +977,7 @@ function renderCasts() {
     copy.addEventListener("click", () => copyText(cast.name));
     item.lastChild.replaceWith(copy);
     return item;
-  }), "Nenhum cast corresponde à busca.");
+  }), query ? "Nenhum cast corresponde à busca." : "Nenhuma transmissão disponível agora.");
   write("cast-count", [`${fmt(rows.length)} ${rows.length === 1 ? "personagem" : "personagens"}`, state.casts.world].filter(Boolean).join(" · "));
   write("cast-page", `Página ${state.castPage + 1} de ${last + 1}`);
   $("cast-prev").disabled = !state.castPage;
@@ -988,7 +1065,10 @@ async function refreshOverview() {
   state.overviewRequest = controller;
   state.overviewPending = true;
   try {
-    state.data = await api(`/api/monitor?window=${state.window}`, controller.signal);
+    const selectedWindow = state.window;
+    const response = await api(`/api/monitor?window=${selectedWindow}`, controller.signal);
+    if (controller.signal.aborted) return;
+    state.data = { ...response, window: selectedWindow };
     state.overviewAvailable = true;
     showConnection();
     if (state.live && !$("live-panel").hidden) renderLiveSources();
@@ -1074,6 +1154,7 @@ $("track-run").addEventListener("change", () => {
   else loadTrack();
 });
 $("copy-cast").addEventListener("click", () => copyText("@cast"));
+$("cast-refresh").addEventListener("click", () => loadCasts(true));
 $("cast-search").addEventListener("input", () => { state.castPage = 0; renderCasts(); });
 $("cast-prev").addEventListener("click", () => { state.castPage--; renderCasts(); });
 $("cast-next").addEventListener("click", () => { state.castPage++; renderCasts(); });

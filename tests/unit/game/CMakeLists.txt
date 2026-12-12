@@ -2,6 +2,7 @@ target_sources(
     canary_ut
     PRIVATE auto_loot_rarity_test.cpp
             bot_population_test.cpp
+            camera_catalog_test.cpp
             condition_factory_test.cpp
             dispatcher_budget_test.cpp
             dispatcher_policy_test.cpp
@@ -16,6 +17,7 @@ target_sources(
             monster_targeting_test.cpp
             navigation_snapshot_test.cpp
             npc_shop_range_test.cpp
+            pending_settlements_test.cpp
             random_mount_test.cpp
             player_stats_test.cpp
             spawn_monster_test.cpp

@@ -426,6 +426,8 @@ compile_commands.json
 
 /tools/*
 !/tools/README.md
+!/tools/qa/
+/tools/qa/__pycache__/
 !/tools/bot_brain/
 /tools/bot_brain/*
 !/tools/bot_brain/test_engine_loader.py

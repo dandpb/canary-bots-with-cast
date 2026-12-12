@@ -12,6 +12,10 @@
 #include "items/item.hpp"
 #include "items/cylinder.hpp"
 
+#ifndef USE_PRECOMPILED_HEADERS
+	#include <optional>
+#endif
+
 class Mailbox final : public Item, public Cylinder {
 public:
 	explicit Mailbox(uint16_t itemId) :
@@ -24,6 +28,10 @@ public:
 	std::shared_ptr<Cylinder> getCylinder() override {
 		return getMailbox();
 	}
+
+	// Called after move validation but before the source is changed. No result
+	// means the ordinary movement and tile notifications should run.
+	static std::optional<ReturnValue> deliverBeforeMove(const std::shared_ptr<Cylinder> &from, const std::shared_ptr<Cylinder> &to, const std::shared_ptr<Item> &item, std::shared_ptr<Item>* movedItem);
 
 	// cylinder implementations
 	ReturnValue queryAdd(int32_t index, const std::shared_ptr<Thing> &thing, uint32_t count, uint32_t flags, const std::shared_ptr<Creature> &actor = nullptr) override;
@@ -43,6 +51,7 @@ public:
 	void postRemoveNotification(const std::shared_ptr<Thing> &thing, const std::shared_ptr<Cylinder> &newParent, int32_t index, CylinderLink_t link = LINK_OWNER) override;
 
 private:
+	static ReturnValue deliverOffline(const std::shared_ptr<Cylinder> &from, std::shared_ptr<Item> item, const std::string &name, std::shared_ptr<Item>* movedItem);
 	bool getReceiver(const std::shared_ptr<Item> &item, std::string &name) const;
 	bool sendItem(const std::shared_ptr<Item> &item) const;
 

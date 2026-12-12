@@ -23,7 +23,12 @@ public:
 	static bool savePlayerSpells(const std::shared_ptr<Player> &player);
 	static bool savePlayerKills(const std::shared_ptr<Player> &player);
 	static bool savePlayerBestiarySystem(const std::shared_ptr<Player> &player);
+	// Inside a financial transaction and under PlayerLock, flush every store
+	// that can have supplied or received coins since the last checkpoint.
+	static bool saveSettlementInventory(const std::shared_ptr<Player> &player);
 	static bool savePlayerItem(const std::shared_ptr<Player> &player);
+	// Caller owns the transaction. Fail unless the outgoing item is in this inventory.
+	static bool savePlayerItemExcept(const std::shared_ptr<Player> &player, const Item* outgoing);
 	static bool savePlayerDepotItems(const std::shared_ptr<Player> &player);
 	static bool saveRewardItems(const std::shared_ptr<Player> &player);
 	static bool savePlayerInbox(const std::shared_ptr<Player> &player);
@@ -48,5 +53,5 @@ protected:
 	using ItemRewardList = std::list<std::pair<int32_t, std::shared_ptr<Item>>>;
 	using ItemInboxList = std::list<std::pair<int32_t, std::shared_ptr<Item>>>;
 
-	static bool saveItems(const std::shared_ptr<Player> &player, const ItemBlockList &itemList, DBInsert &query_insert, PropWriteStream &stream, int32_t runningId = 100);
+	static bool saveItems(const std::shared_ptr<Player> &player, const ItemBlockList &itemList, DBInsert &query_insert, PropWriteStream &stream, int32_t runningId = 100, const Item* outgoing = nullptr);
 };

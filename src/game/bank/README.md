@@ -13,6 +13,9 @@ Implements the financial transaction abstraction (`Bank` and `Bankable`) for pla
 - `Bank::transferTo` forbids cross-tier town transfers where one player's town ID is below `MIN_TOWN_ID_TO_BANK_TRANSFER_FROM_MAIN` (e.g., Dawnport/Rookgaard) and the other's is at or above it (`[bank.cpp:Bank::transferTo]`).
 - A transfer commits both balances in one transaction before publishing either balance in memory. An uncertain commit fences both participants until the receipt can be checked. Lua retains its success boolean and returns a second pending boolean (`[bank.cpp:Bank::transferTo]`, `BankFunctions::luaBankTransfer` in `src/lua/functions/core/game/bank_functions.cpp`).
 
+- `PendingSettlements` tracks each in-process player fence by GUID and operation. A repeated hold for the same operation is idempotent. A late callback cannot release another transfer, auction, market settlement, Store Coin redemption or offline delivery. Receipt checks and recovery belong to the transaction owner. A restart reads durable balances and items, never replaying these in-memory fences.
+- A transfer involving a live player writes the player's carried, stashed, depot, reward and inbox items with the balance change. A pending checkpoint prevents the transfer from overtaking a save.
+
 ## Side Effects
 - Mutates `Bankable` balances via `setBankBalance` and adds/removes physical currency items on players via `g_game().addMoney` and `g_game().removeMoney` (`[bank.cpp:Bank::balance]`, `[bank.cpp:Bank::withdraw]`, `[bank.cpp:Bank::deposit]`).
 - Persists dirty offline handles through `SaveManager` on destruction. A committed transfer has already saved its balances (`[bank.cpp:Bank::~Bank]`).

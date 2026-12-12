@@ -42,6 +42,7 @@
 #include "io/io_bosstiary.hpp"
 #include "io/iobestiary.hpp"
 #include "io/iologindata.hpp"
+#include "game/bank/pending_settlements.hpp"
 #include "io/iomarket.hpp"
 #include "io/ioguild.hpp"
 #include "io/ioprey.hpp"
@@ -1034,6 +1035,22 @@ void ProtocolGame::AddItem(NetworkMessage &msg, const std::shared_ptr<Item> &ite
 	}
 }
 
+static void stopPlayerBroadcasts(const std::shared_ptr<Player> &caster) {
+	if (caster->isCastBroadcasting()) {
+		caster->setCastBroadcasting(false);
+	}
+	g_livestream().stopBroadcast(caster, false); // A fast reconnect reuses this Player without reloading its broadcast settings.
+}
+
+void ProtocolGame::replacePlayerClient() {
+	// A late release() can no longer clear the old cameras once ownership
+	// changes. End both sessions now, before installing the new connection.
+	if (player->client && player->client != getThis()) {
+		stopPlayerBroadcasts(player);
+	}
+	player->client = getThis();
+}
+
 void ProtocolGame::release() {
 	// dispatcher thread
 	clearReusableSessionHints();
@@ -1055,10 +1072,7 @@ void ProtocolGame::release() {
 		g_livestream().removeViewer(getThis());
 		player = nullptr;
 	} else if (player && player->client == shared_from_this()) {
-		if (player->isCastBroadcasting()) {
-			player->setCastBroadcasting(false); // Also disconnects all viewers
-		}
-		g_livestream().stopBroadcast(player, true);
+		stopPlayerBroadcasts(player);
 		player->client.reset();
 		player = nullptr;
 	}
@@ -1085,8 +1099,8 @@ void ProtocolGame::login(const std::string &name, uint32_t accountId, OperatingS
 			return;
 		}
 
-		if (IOMarket::playerHasPendingFill(player->getGUID())) {
-			disconnectClient("A market settlement is being reconciled. Please try again later.");
+		if (PendingSettlements::has(player->getGUID())) {
+			disconnectClient(PendingSettlements::loginMessage);
 			return;
 		}
 		if (g_saveManager().hasPendingLogout(player->getGUID())) {
@@ -1210,6 +1224,10 @@ void ProtocolGame::login(const std::string &name, uint32_t accountId, OperatingS
 		player->loginProtectionTime = OTSYS_TIME() + g_configManager().getNumber(LOGIN_PROTECTION_TIME);
 		acceptPackets = true;
 	} else {
+		if (PendingSettlements::has(foundPlayer->getGUID())) {
+			disconnectClient(PendingSettlements::loginMessage);
+			return;
+		}
 		if (eventConnect != 0 || !g_configManager().getBoolean(REPLACE_KICK_ON_LOGIN)) {
 			// Already trying to connect
 			disconnectClient("You are already logged in.");
@@ -1257,6 +1275,13 @@ void ProtocolGame::connect(const std::string &playerName, OperatingSystem_t oper
 		return;
 	}
 
+	// The operation may have started during the deferred reconnect.
+	if (PendingSettlements::has(foundPlayer->getGUID())) {
+		foundPlayer->isConnecting = false;
+		disconnectClient(PendingSettlements::loginMessage);
+		return;
+	}
+
 	player = foundPlayer;
 	if (ExpertPvp::isEnabled() && !hasProtocolFeature(protocolProfile, ProtocolFeature::ExpertPvpModeByte)) {
 		player->setPvpMode(PVP_MODE_DOVE);
@@ -1267,7 +1292,7 @@ void ProtocolGame::connect(const std::string &playerName, OperatingSystem_t oper
 	player->setOperatingSystem(operatingSystem);
 	player->isConnecting = false;
 
-	player->client = getThis();
+	replacePlayerClient();
 	const bool suppressPreLoginPacketsBeforeConnectBootstrap = isCipsoft860Profile(protocolProfile);
 	const bool previousSuppressPreLoginPackets = suppressPreLoginPackets;
 	if (suppressPreLoginPacketsBeforeConnectBootstrap) {

@@ -526,7 +526,9 @@ void BotEngine::dropAssemblyMember(uint32_t guid, const char* reason) {
 	std::erase_if(members, [guid](const RvMember& m) { return m.guid == guid; });
 	g_logger().info("[BotEngine] [PARTYRV] assembly #{} member guid={} dropped reason={}",
 		assemblyId, guid, reason);
-	if (members.empty()) {
+	// A bot leader is still waiting for the assembly barrier. Let the next
+	// supervisor pass start its reserved hunt even if the last support left.
+	if (members.empty() && aIt->second.kind == RvKind::HUMAN_LED) {
 		s_partyAssembly.erase(aIt);
 	}
 }
@@ -770,6 +772,25 @@ bool BotEngine::handleAssemblyStaging(BotState& bot) {
 	return true;
 }
 
+// Both physical arrival and a move into virtual simulation release the same
+// barrier. Start the reserved hunt before the first support can observe it.
+void BotEngine::startAssembledHunt(BotState& leader, uint32_t partyHuntId) {
+	if (const auto script = s_partyHuntScript.find(partyHuntId); script != s_partyHuntScript.end()) {
+		for (const auto& candidate : huntScripts_) {
+			if (candidate.id != script->second) continue;
+			if (candidate.townId != leader.townId) {
+				leader.pendingHuntAfterTravel = true;
+				startTravel(leader, candidate.townId);
+				return;
+			}
+			break;
+		}
+	}
+	// startTravel returns early in the same town and would leave the leader IDLE.
+	leader.pendingHuntAfterTravel = false;
+	beginHuntPhase(leader, HuntPhase::PREPARING);
+}
+
 void BotEngine::tickPartyAssembly(int64_t nowMs) {
 	if (s_partyAssembly.empty()) return;
 	static int64_t s_lastAsmTickMs = 0;
@@ -799,7 +820,10 @@ void BotEngine::tickPartyAssembly(int64_t nowMs) {
 				// The human left, died, or logged out. Members stop assembling and reroll where
 				// they stand; doPartyFollow/exitPartyMode owns any that already arrived.
 				for (const auto& m : asmb.members) {
-					s_rvMember.erase(m.guid);
+					const auto membership = s_rvMember.find(m.guid);
+					if (membership == s_rvMember.end() || membership->second != assemblyId) continue;
+					// Detach first so exitPartyMode cannot erase the vector we are iterating.
+					s_rvMember.erase(membership);
 					if (auto it = guidToIndex_.find(m.guid); it != guidToIndex_.end()) {
 						exitPartyMode(bots_[it->second]);
 					}
@@ -938,28 +962,14 @@ void BotEngine::tickPartyAssembly(int64_t nowMs) {
 			for (const auto& m : asmb.members) {
 				if (m.phase != RvPhase::ARRIVED && m.phase != RvPhase::FAILED) { allDone = false; break; }
 			}
-			if (allDone && !asmb.members.empty()) {
+			if (allDone) {
 				auto lIt = guidToIndex_.find(asmb.leaderGuid);
 				if (lIt != guidToIndex_.end()) {
 					auto& lb = bots_[lIt->second];
 					// (i) shared exp — only meaningful now that members have actually joined.
 					if (leaderParty) leaderParty->setSharedExperience(leaderPlayer, true);
-					// (ii) start the hunt, mirroring the formation tail EXACTLY. A same-town script
-					// must NOT go through startTravel: it early-returns without setting state,
-					// which would leave the leader IDLE with pendingHuntAfterTravel set forever —
-					// and the reroll that used to rescue such a strand is now guarded off.
-					const HuntScript* hs = nullptr;
-					if (auto sIt = s_partyHuntScript.find(asmb.partyHuntId); sIt != s_partyHuntScript.end()) {
-						for (const auto& cand : huntScripts_) {
-							if (cand.id == sIt->second) { hs = &cand; break; }
-						}
-					}
-					if (hs && hs->townId != lb.townId) {
-						lb.pendingHuntAfterTravel = true;
-						startTravel(lb, hs->townId);
-					} else {
-						beginHuntPhase(lb, HuntPhase::PREPARING);
-					}
+					// (ii) start the hunt with the same reservation as the virtual path.
+					startAssembledHunt(lb, asmb.partyHuntId);
 					g_logger().info("[BotEngine] [PARTYRV] assembly #{} kind=bot RESOLVED — leader '{}' "
 						"starts hunt with {} member(s) after {}ms",
 						assemblyId, lb.name, asmb.members.size(), nowMs - asmb.startedMs);
@@ -995,9 +1005,22 @@ void BotEngine::tickPartyAssembly(int64_t nowMs) {
 	}
 }
 
+// Remember the return to inactivity even if the party ends off-world.
+// A later party may have borrowed the same bot before its next hibernation.
+bool BotEngine::recordPartyExit(uint32_t guid) {
+	const auto origin = s_partyWasInactive.extract(guid);
+	if (origin.empty() || !origin.mapped()) return false;
+	s_reclaimToInactive.insert(guid);
+	return true;
+}
+
 void BotEngine::exitPartyMode(BotState& bot) {
 	auto player = bot.getPlayer();
 	uint32_t guid = bot.guid;
+
+	// A dismissal can arrive while the member is still walking in. The old
+	// assembly must stop driving this GUID before another group recruits it.
+	dropAssemblyMember(guid, "party_exit");
 
 	if (player) {
 		// Leave server party if still in one
@@ -1027,10 +1050,7 @@ void BotEngine::exitPartyMode(BotState& bot) {
 	// promotes them to active=true, so without tracking that, every party would ratchet the
 	// logged-in population upward. Those guids go into s_reclaimToInactive and hibernateBot
 	// routes them to deactivateBot when the ordinary reclaim rules eventually come for them.
-	const bool wasInactive = s_partyWasInactive.count(guid) ? s_partyWasInactive[guid] : false;
-	if (wasInactive) {
-		s_reclaimToInactive.insert(guid);
-	}
+	const bool wasInactive = recordPartyExit(guid);
 
 	// Hand back everything the bot was holding. Without this the reroll below never fires:
 	// doActivityReroll hard-returns while hasWalkTarget / followingCityRoute / pendingNavDest is
@@ -1064,7 +1084,6 @@ void BotEngine::exitPartyMode(BotState& bot) {
 	s_partyLeaderId.erase(guid);
 	s_lastLeaderPos.erase(guid);
 	s_lastPartyHealTime.erase(guid);
-	s_partyWasInactive.erase(guid);
 	s_partyPrevSecureMode.erase(guid);
 	s_partyOrder.erase(guid); // #91 verb orders never outlive the party
 	// P7: a human-party support routed through followPartyHuntLeader/role fns writes these guid-keyed

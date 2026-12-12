@@ -16,7 +16,7 @@
 #include "io/ioguild.hpp"
 #include "io/iologindata.hpp"
 #include "io/iomapserialize.hpp"
-#include "io/iomarket.hpp"
+#include "game/bank/pending_settlements.hpp"
 #include "kv/kv.hpp"
 #include "lib/di/container.hpp"
 #include "creatures/players/player.hpp"
@@ -49,6 +49,10 @@ std::shared_ptr<Player> SaveManager::getPendingBotPlayer(const std::string &name
 		if (pending.player && pending.player->isBotPlayer() && asLowerCaseString(pending.player->getName()) == normalized) return pending.player;
 	}
 	return nullptr;
+}
+
+bool SaveManager::hasPendingPlayerSave(uint32_t guid) const {
+	return finalSaving_ || playerSaves_.find(guid).has_value();
 }
 
 bool SaveManager::hasPendingLogout(uint32_t guid) const {
@@ -202,7 +206,7 @@ void SaveManager::scheduleAll() {
 
 void SaveManager::captureCheckpoint(PlayerSave &save) {
 	// This runs on the dispatcher before any reactivation can mutate the object.
-	if (save.player && !save.checkpoint && !IOMarket::playerHasPendingFill(save.guid)) {
+	if (save.player && !save.checkpoint && !PendingSettlements::has(save.guid)) {
 		try {
 			save.checkpoint = std::make_shared<const PlayerSaveSnapshot>(IOLoginData::capturePlayerSave(save.player, save.position));
 		} catch (const std::exception& error) {
@@ -233,15 +237,15 @@ void SaveManager::runPlayerSave(uint32_t guid) {
 		}
 		bool success = false;
 		try {
+			if (work->value.player && !work->value.checkpoint) throw std::runtime_error("player checkpoint unavailable");
 			if (!connection) {
 				auto candidate = std::make_unique<Database>();
 				if (!candidate->connect()) throw std::runtime_error("save DB connection unavailable");
 				connection = std::move(candidate);
 			}
 			Database::ScopedConnection route(*connection);
-			if (work->value.player && !work->value.checkpoint) throw std::runtime_error("player checkpoint unavailable");
 			if (work->value.checkpoint) {
-				if (IOMarket::playerHasPendingFill(guid)) throw std::runtime_error("market settlement is awaiting reconciliation");
+				if (PendingSettlements::has(guid)) throw std::runtime_error("financial transaction is awaiting reconciliation");
 				std::optional<DBTransaction::ScopedReceipt> receipt;
 				if (!work->value.receipt.empty()) receipt.emplace(fmt::format("save:player:{}", guid), work->value.receipt);
 				success = IOLoginData::persistPlayerSave(*work->value.checkpoint);
@@ -272,6 +276,11 @@ void SaveManager::runPlayerSave(uint32_t guid) {
 		} catch (const std::exception& error) {
 			logger.error("Player checkpoint failed for {}: {}", guid, error.what());
 		} catch (...) { logger.error("Player checkpoint failed for {} with an unknown exception", guid); }
+		// A server-save batch can retain the old human session beyond logout.
+		// Retire it before removing the queue's login fence. Bots reuse their avatar.
+		if (success && work->value.logout && work->value.player) {
+			work->value.player->discardPersistence();
+		}
 		if (playerSaves_.finish(guid, work->generation, success)) continue;
 		if (!success && work->value.logout && !finalSaving_) {
 			threadPool.detach_task([this, guid, receipt = work->value.receipt] {
@@ -350,7 +359,7 @@ bool SaveManager::doSavePlayer(std::shared_ptr<Player> player, std::optional<uin
 	Benchmark bm_savePlayer;
 	Player::PlayerLock lock(player);
 	if (ticket && !consumeSaveTicket(player->getGUID(), *ticket)) return false;
-	if (player->isPersistenceDiscarded() || finalSaving_ || hasPendingLogout(player->getGUID()) || IOMarket::playerHasPendingFill(player->getGUID())) return false;
+	if (finalSaving_ || hasPendingLogout(player->getGUID()) || player->isPersistenceDiscarded() || PendingSettlements::has(player->getGUID())) return false;
 	if (g_game().getGameState() == GAME_STATE_NORMAL) {
 		logger.debug("Saving player {}.", player->getName());
 	}
@@ -382,6 +391,12 @@ bool SaveManager::savePlayer(std::shared_ptr<Player> player, std::optional<Posit
 }
 
 void SaveManager::saveLogoutPlayer(const std::shared_ptr<Player> &player) {
+	// A detached autosave must never write an old session after a later login.
+	// A worker already holding the player lock finishes before the logout snapshot.
+	{
+		std::lock_guard lock(saveTicketsMutex_);
+		saveTickets_.erase(player->getGUID());
+	}
 	if (player->isPersistenceDiscarded()) return;
 	PlayerSave save {player->getGUID(), player, player->getLoginPosition()};
 	save.logout = !player->isBotPlayer();

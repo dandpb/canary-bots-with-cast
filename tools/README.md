@@ -13,6 +13,7 @@ Groups offline developer tools, data pipeline scripts, build-cache/recompilation
 - `test_shared_cache_identity.py`: Exercises `cmake/SharedBuildCache.cmake` and `vcproj/SharedVcpkgCache.targets` in read-only CMake script mode.
 
 ## Subdirectories & Boundaries
+- `qa`: [Local and CI checks](../tests/README.md#quality-checks) for Lua, WSL, native tests, isolated integration and release mutations.
 - `bot_brain`: [`./bot_brain/README.md`](./bot_brain/README.md) - Bot startup, navigation and lifecycle regression harnesses.
 - `bot_csv`: [`./bot_csv/README.md`](./bot_csv/README.md) - Canonical RFC-4180 CSV writer, cross-file offline schema validator, and MySQL scratch importer for authored bot datasets.
 - `bot_population_generator`: [`./bot_population_generator/README.md`](./bot_population_generator/README.md) - Population and seed-data generation.

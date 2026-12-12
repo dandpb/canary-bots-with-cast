@@ -13,23 +13,33 @@
 #include "creatures/players/grouping/guild.hpp"
 #include "creatures/players/player.hpp"
 #include "database/database.hpp"
+#include "game/bank/pending_settlements.hpp"
 #include "game/game.hpp"
 #include "game/scheduling/dispatcher.hpp"
 #include "game/scheduling/save_manager.hpp"
-#include "io/iomarket.hpp"
+#include "io/functions/iologindata_save_player.hpp"
 #include "kv/kv.hpp"
 #include "lib/metrics/metrics.hpp"
 
-#include <functional>
-#include <limits>
-#include <optional>
-#include <random>
-#include <string_view>
-#include <unordered_map>
+#ifndef USE_PRECOMPILED_HEADERS
+	#include <functional>
+	#include <limits>
+	#include <mutex>
+	#include <optional>
+	#include <random>
+	#include <string_view>
+	#include <unordered_map>
+#endif
 
 namespace {
+	struct PendingGuild {
+		// The reconciliation callback owns the participating accounts.
+		std::weak_ptr<Guild> guild;
+		PendingSettlements::Operation operation;
+	};
+
 	std::mutex pendingGuildsMutex;
-	std::unordered_map<uint32_t, std::shared_ptr<Guild>> pendingGuilds;
+	std::unordered_map<uint32_t, PendingGuild> pendingGuilds;
 
 	struct BankAccount {
 		explicit BankAccount(const std::shared_ptr<Bankable> &handle) :
@@ -39,6 +49,12 @@ namespace {
 		uint32_t id() const { return player ? player->getGUID() : guild->getId(); }
 		std::string_view table() const { return player ? "players" : "guilds"; }
 		bool online() const { return player ? player->isOnline() : g_game().getGuild(guild->getId()) == guild; }
+		bool savePending() const { return player && g_saveManager().hasPendingPlayerSave(id()); }
+
+		bool persistInventory() const {
+			// Never replace an offline character's durable items from a stale handle.
+			return !player || !player->isOnline() || IOLoginDataSave::saveSettlementInventory(player);
+		}
 
 		std::shared_ptr<Bankable> handle;
 		std::shared_ptr<Player> player;
@@ -57,15 +73,18 @@ namespace {
 		std::unique_lock<std::mutex> guild;
 	};
 
-	void setTransferPending(const BankAccount &account, bool pending) {
+	void setTransferPending(const BankAccount &account, PendingSettlements::Operation operation, bool pending) {
 		if (account.player) {
-			// Player saves and login already honor this settlement fence.
-			IOMarket::setPlayerFillPending(account.id(), pending);
+			if (pending) PendingSettlements::hold(account.id(), operation);
+			else PendingSettlements::release(account.id(), operation);
 			return;
 		}
 		std::lock_guard lock(pendingGuildsMutex);
-		if (pending) pendingGuilds.emplace(account.id(), account.guild);
-		else pendingGuilds.erase(account.id());
+		if (pending) {
+			pendingGuilds.emplace(account.id(), PendingGuild{account.guild, operation});
+		} else if (const auto it = pendingGuilds.find(account.id()); it != pendingGuilds.end() && it->second.operation == operation) {
+			pendingGuilds.erase(it);
+		}
 	}
 
 	void publishTransfer(const BankAccount &from, const BankAccount &to, uint64_t sourceBalance, uint64_t destinationBalance, uint64_t amount) {
@@ -121,7 +140,8 @@ Bank::~Bank() {
 }
 
 bool Bank::credit(uint64_t amount) {
-	return balance(balance() + amount);
+	const auto current = balance();
+	return current <= std::numeric_limits<uint64_t>::max() - amount && balance(current + amount);
 }
 
 bool Bank::debit(uint64_t amount) {
@@ -156,14 +176,14 @@ bool Bank::hasBalance(const uint64_t amount) {
 std::shared_ptr<Guild> Bank::getPendingGuildTransfer(uint32_t guildId) {
 	std::lock_guard lock(pendingGuildsMutex);
 	const auto it = pendingGuilds.find(guildId);
-	return it == pendingGuilds.end() ? nullptr : it->second;
+	return it == pendingGuilds.end() ? nullptr : it->second.guild.lock();
 }
 
 bool Bank::hasPendingTransfer() const {
 	const auto &bankable = getBankable();
 	if (!bankable) return false;
 	const BankAccount account(bankable);
-	if (account.player) return IOMarket::playerHasPendingFill(account.id());
+	if (account.player) return PendingSettlements::has(account.id());
 	return account.guild && getPendingGuildTransfer(account.id());
 }
 
@@ -204,6 +224,7 @@ bool Bank::transferTo(const std::shared_ptr<Bank> &destination, uint64_t amount,
 	const auto &bankablePlayer = from.player;
 
 	if (destinationPlayer && bankablePlayer) {
+		if (!destinationPlayer->getTown() || !bankablePlayer->getTown()) return false;
 		auto name = asLowerCaseString(destinationPlayer->getName());
 		replaceString(name, " ", "");
 
@@ -239,8 +260,9 @@ bool Bank::transferTo(const std::shared_ptr<Bank> &destination, uint64_t amount,
 	const bool fromFirst = fromIdentity < toIdentity;
 	const auto receiptKey = fmt::format("bank:transfer:{}:{}", from.table(), from.id());
 	const auto receiptToken = fmt::format("{}-{:08x}", KV::generateUUID(), std::random_device{}());
-	const bool sourceLive = from.online() || m_dirty;
-	const bool destinationLive = to.online() || destination->m_dirty;
+	const auto operation = PendingSettlements::newOperation();
+	bool sourceLive = false;
+	bool destinationLive = false;
 	uint64_t sourceBalance = 0;
 	uint64_t destinationBalance = 0;
 	bool written = false;
@@ -249,6 +271,16 @@ bool Bank::transferTo(const std::shared_ptr<Bank> &destination, uint64_t amount,
 		if (!first.acquired()) return false;
 		const AccountLock second(fromFirst ? to : from);
 		if (!second.acquired()) return false;
+
+		// Normal saves take the same player lock. Already captured snapshots
+		// run on a separate connection and could overwrite a later transfer.
+		if (hasPendingTransfer() || destination->hasPendingTransfer() || from.savePending() || to.savePending()) {
+			if (pending) *pending = true;
+			return false;
+		}
+		if ((from.player && from.player->isPersistenceDiscarded()) || (to.player && to.player->isPersistenceDiscarded())) return false;
+		sourceLive = from.online() || m_dirty;
+		destinationLive = to.online() || destination->m_dirty;
 
 		const DBTransaction::ScopedReceipt receipt(receiptKey, receiptToken);
 		const auto outcome = DBTransaction::executeWithOutcome([&] {
@@ -271,7 +303,10 @@ bool Bank::transferTo(const std::shared_ptr<Bank> &destination, uint64_t amount,
 			const auto writeBalance = [&](const BankAccount &account, uint64_t balance) {
 				return db.executeQuery(fmt::format("UPDATE `{}` SET `balance` = {} WHERE `id` = {}", account.table(), balance, account.id()));
 			};
-			written = writeBalance(from, sourceBalance) && writeBalance(to, destinationBalance);
+			// Balance, inventories and the receipt share a single COMMIT. A crash
+			// can only recover the previous state or all parts of the new state.
+			written = from.persistInventory() && to.persistInventory()
+				&& writeBalance(from, sourceBalance) && writeBalance(to, destinationBalance);
 			return written;
 		});
 		if (outcome == DBTransaction::Outcome::Committed) {
@@ -283,12 +318,12 @@ bool Bank::transferTo(const std::shared_ptr<Bank> &destination, uint64_t amount,
 		}
 		if (outcome != DBTransaction::Outcome::Uncertain) return false;
 
-		setTransferPending(from, true);
-		setTransferPending(to, true);
+		setTransferPending(from, operation, true);
+		setTransferPending(to, operation, true);
 	}
 
 	if (pending) *pending = true;
-	g_logger().error("BANK_TRANSFER_UNCERTAIN receipt={}", receiptKey);
+	g_logger().error("BANK_TRANSFER_UNCERTAIN");
 	const auto disconnectPending = [](const std::shared_ptr<Player> &player) {
 		if (!player || !player->isOnline()) return;
 		player->sendTextMessage(MESSAGE_EVENT_ADVANCE, "The bank is reconciling a transfer. Check your balance before retrying.");
@@ -296,7 +331,11 @@ bool Bank::transferTo(const std::shared_ptr<Bank> &destination, uint64_t amount,
 	};
 	disconnectPending(from.player);
 	disconnectPending(to.player);
-	resolveTransfer(receiptKey, receiptToken, [from, to, amount, sourceBalance, destinationBalance, sourceLive, destinationLive](bool committed) {
+	resolveTransfer(receiptKey, receiptToken, [from, to, amount, sourceBalance, destinationBalance, sourceLive, destinationLive, fromFirst, operation](bool committed) {
+		const AccountLock first(fromFirst ? from : to);
+		if (!first.acquired()) return false;
+		const AccountLock second(fromFirst ? to : from);
+		if (!second.acquired()) return false;
 		if (committed) {
 			// Preserve credits staged by logout after an unknown COMMIT.
 			const auto debitBalance = sourceLive && from.player ? from.handle->getBankBalance() : sourceBalance + amount;
@@ -304,15 +343,15 @@ bool Bank::transferTo(const std::shared_ptr<Bank> &destination, uint64_t amount,
 			if (debitBalance < amount || creditBalance > std::numeric_limits<uint64_t>::max() - amount) return false;
 			publishTransfer(from, to, debitBalance - amount, creditBalance + amount, amount);
 		}
-		setTransferPending(from, false);
-		setTransferPending(to, false);
+		setTransferPending(from, operation, false);
+		setTransferPending(to, operation, false);
 		return true;
 	});
 	return false;
 }
 
 bool Bank::withdraw(const std::shared_ptr<Player> &player, uint64_t amount) {
-	if (!player) {
+	if (!player || PendingSettlements::has(player->getGUID())) {
 		return false;
 	}
 	if (!debit(amount)) {
@@ -381,7 +420,8 @@ bool Bank::deposit(const std::shared_ptr<Bank> &destination) {
 }
 
 bool Bank::deposit(const std::shared_ptr<Bank> &destination, uint64_t amount) {
-	if (!destination || destination->hasPendingTransfer()) {
+	if (!destination || !destination->getBankable() || hasPendingTransfer() || destination->hasPendingTransfer()
+		|| destination->balance() > std::numeric_limits<uint64_t>::max() - amount) {
 		return false;
 	}
 	auto bankable = getBankable();

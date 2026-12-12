@@ -7,6 +7,8 @@
  * Website: https://docs.opentibiabr.com/
  */
 
+#include "creatures/players/components/wheel/player_wheel.hpp"
+#include "enums/player_wheel.hpp"
 #include "server/network/protocol/protocol.hpp"
 #include "server/network/protocol/protocol_profile.hpp"
 #include "server/network/protocol/protocol_session_hint.hpp"
@@ -19,6 +21,8 @@
 	#include <array>
 	#include <cstddef>
 	#include <cstring>
+	#include <fstream>
+	#include <string>
 #endif
 
 namespace {
@@ -41,6 +45,55 @@ namespace {
 	[[nodiscard]] uint32_t readU32(const std::byte* buffer) {
 		return static_cast<uint32_t>(std::to_integer<uint8_t>(buffer[0])) | (static_cast<uint32_t>(std::to_integer<uint8_t>(buffer[1])) << 8) | (static_cast<uint32_t>(std::to_integer<uint8_t>(buffer[2])) << 16) | (static_cast<uint32_t>(std::to_integer<uint8_t>(buffer[3])) << 24);
 	}
+}
+
+TEST(WheelPayloadTest, CurrentMonkMatchesOTClient1525) {
+	const auto* profile = ProtocolProfileRegistry::resolveByClientVersion(1525);
+	ASSERT_NE(nullptr, profile);
+
+	std::array<uint16_t, 37> slots {};
+	slots[static_cast<size_t>(WheelSlots_t::SLOT_GREEN_50)] = 50;
+	const std::array scrolls { PromotionScroll { 43946, "Abridged Promotion Scroll", 3 } };
+	const std::array<uint16_t, 1> active { 0 };
+	const std::array gems { PlayerWheelGem {
+		.uuid = "fixture",
+		.locked = true,
+		.affinity = WheelGemAffinity_t::Green,
+		.quality = WheelGemQuality_t::Greater,
+		.basicModifier1 = WheelGemBasicModifier_t::Vocation_Health,
+		.basicModifier2 = WheelGemBasicModifier_t::General_FireResistance,
+		.supremeModifier = WheelGemSupremeModifier_t::Monk_AvatarOfBalance_Cooldown,
+	} };
+	std::array<uint8_t, 49> basic {};
+	std::array<uint8_t, 95> supreme {};
+	basic[48] = 2;
+	supreme[93] = 3;
+	const WheelWindowPayload payload {
+		.options = 1,
+		.vocation = VOCATION_MONK_CIP,
+		.baseVocation = VOCATION_MONK,
+		.points = 200,
+		.extraPoints = 13,
+		.slots = slots,
+		.scrolls = scrolls,
+		.monkQuestBonus = 10,
+		.activeGemIndices = active,
+		.revealedGems = gems,
+		.basicGrades = basic,
+		.supremeGrades = supreme,
+	};
+	NetworkMessage msg;
+	payload.write(msg, 0x10000001, profile);
+
+	std::string actual;
+	for (size_t i = 0; i < msg.getLength(); ++i) {
+		actual += fmt::format("{:02x}", msg.getBuffer()[NetworkMessage::INITIAL_BUFFER_POSITION + i]);
+	}
+	std::ifstream golden(std::string(TESTS_SOURCE_DIR) + "/tests/contracts/wheel-1525.hex");
+	std::string expected;
+	ASSERT_TRUE(golden >> expected) << "Missing Wheel 15.25 contract. Actual payload: " << actual;
+	EXPECT_EQ(expected, actual);
+	EXPECT_TRUE((golden >> std::ws).eof());
 }
 
 TEST(ProtocolProfileRegistryTest, Version860ProfilesAreDifferentProfiles) {

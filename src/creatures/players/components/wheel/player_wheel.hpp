@@ -15,6 +15,11 @@
 #include "utils/hash.hpp"
 #include "items/items_definitions.hpp"
 
+#ifndef USE_PRECOMPILED_HEADERS
+	#include <array>
+	#include <span>
+#endif
+
 class Creature;
 class IOWheel;
 class KV;
@@ -25,6 +30,7 @@ class WheelModifierContext;
 class ValueWrapper;
 
 struct CombatDamage;
+struct ProtocolProfile;
 struct SlotInfo;
 
 enum class WheelFragmentType_t : uint8_t;
@@ -72,6 +78,24 @@ struct PromotionScroll {
 	uint16_t itemId;
 	std::string name;
 	uint8_t extraPoints;
+};
+
+// Read-only view for one synchronous serialization, independent of game state and storage.
+struct WheelWindowPayload {
+	uint8_t options;
+	uint16_t vocation;
+	uint8_t baseVocation;
+	uint16_t points;
+	uint16_t extraPoints;
+	std::span<const uint16_t, 37> slots;
+	std::span<const PromotionScroll> scrolls;
+	uint16_t monkQuestBonus;
+	std::span<const uint16_t> activeGemIndices;
+	std::span<const PlayerWheelGem> revealedGems;
+	std::span<const uint8_t, 49> basicGrades;
+	std::span<const uint8_t, 95> supremeGrades;
+
+	void write(NetworkMessage &msg, uint32_t ownerId, const ProtocolProfile* profile) const;
 };
 
 class PlayerWheel {
@@ -122,9 +146,6 @@ public:
 	 * @details If maximum number of points allowed for the slot, an error message is sent to the player and the function returns.
 	 */
 	void saveSlotPointsOnPressSaveButton(NetworkMessage &msg);
-	void addPromotionScrolls(NetworkMessage &msg) const;
-	void addGems(NetworkMessage &msg) const;
-	void addGradeModifiers(NetworkMessage &msg) const;
 	void improveGemGrade(WheelFragmentType_t fragmentType, uint8_t pos);
 	void sendOpenWheelWindow(NetworkMessage &msg, uint32_t ownerId);
 	void sendGiftOfLifeCooldown() const;

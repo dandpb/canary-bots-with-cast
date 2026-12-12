@@ -7,7 +7,7 @@ import subprocess
 import sys
 import time
 from datetime import UTC, datetime
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 # Installed next to this script in WSL, or available in the Brain source checkout.
 if not Path(__file__).with_name("population_census.py").is_file():
@@ -17,6 +17,7 @@ if not Path(__file__).with_name("population_census.py").is_file():
 from population_census import choose_census
 
 PROJECT = "canary-bots-wsl"
+BRAIN_ROOT = PurePosixPath("/var/lib/canary-brain")
 
 
 def container_call(*args: str) -> str:
@@ -57,9 +58,52 @@ def native_census(previous: str = "") -> str:
     return f"{stamp} {message}\n"
 
 
+def publish_json(directory: Path, name: str, data: dict) -> None:
+    temporary = directory / f".{name}.{os.getpid()}.tmp"
+    temporary.write_text(json.dumps(data) + "\n", encoding="utf-8")
+    temporary.chmod(0o644)
+    temporary.replace(directory / name)
+
+
+def volume_file(value: object) -> str | None:
+    if not isinstance(value, str) or not value or "\0" in value:
+        return None
+    path = PurePosixPath(value)
+    if not path.is_relative_to(BRAIN_ROOT) or ".." in path.parts or path == BRAIN_ROOT:
+        return None
+    return str(path.relative_to(BRAIN_ROOT))
+
+
+def publish_sources(directory: Path) -> dict:
+    """Only volume-relative database names cross into the snapshot container."""
+    target = directory / "snapshot-sources.json"
+    try:
+        worker = json.loads(
+            (directory.parent / "config/worker.json").read_text(encoding="utf-8")
+        )
+        if not isinstance(worker, dict):
+            raise TypeError("invalid worker configuration")
+        state = volume_file(worker.get("state_file"))
+        budget = worker.get("budget_file")
+        publish_json(
+            directory,
+            target.name,
+            {
+                "version": 1,
+                "state_file": state,
+                "budget_file": state if budget is None else volume_file(budget),
+            },
+        )
+        return worker
+    except (OSError, TypeError, ValueError):
+        # Never leave an older integrated-ledger configuration active.
+        target.unlink(missing_ok=True)
+        raise
+
+
 def publish_settings(directory: Path) -> None:
     settings = directory.parent / "config"
-    worker = json.loads((settings / "worker.json").read_text(encoding="utf-8"))
+    worker = publish_sources(directory)
     game = json.loads((settings / "server.json").read_text(encoding="utf-8"))
     fields = (
         "mode",
@@ -80,10 +124,7 @@ def publish_settings(directory: Path) -> None:
         ("worker", public),
         ("server", {"awake_autonomy_percent": game.get("awake_autonomy_percent")}),
     ):
-        temporary = directory / f".{name}-public.{os.getpid()}.tmp"
-        temporary.write_text(json.dumps(data) + "\n", encoding="utf-8")
-        temporary.chmod(0o644)
-        temporary.replace(directory / f"{name}-public.json")
+        publish_json(directory, f"{name}-public.json", data)
 
 
 def main() -> None:
@@ -115,6 +156,10 @@ def main() -> None:
             with output.open(encoding="utf-8", errors="replace") as prior:
                 previous = prior.readline(512)
         while True:
+            try:
+                publish_sources(args.directory)
+            except (OSError, TypeError, ValueError):
+                print("Fontes de gastos indisponíveis.", flush=True)
             running = container_call(
                 "inspect", "--format", "{{.State.Running}}", f"{PROJECT}-monitor-1"
             ).strip()

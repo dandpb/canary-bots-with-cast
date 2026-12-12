@@ -482,7 +482,7 @@ public:
 	void reconcileMarketOffer(uint32_t offerId, std::function<bool()> resolve);
 	bool payMarketGold(const std::shared_ptr<Player> &player, uint64_t gold, bool bankFirst);
 	bool checkpointMarketPlayers(const std::vector<std::shared_ptr<Player>> &players);
-	void reloadMarketPlayers(const std::vector<std::shared_ptr<Player>> &players, uint32_t offerId = 0, std::function<std::optional<bool>()> receipt = {});
+	void reloadSettlementPlayers(uint64_t operation, const std::vector<std::shared_ptr<Player>> &players, uint32_t offerId = 0, std::function<std::optional<bool>()> receipt = {});
 	bool removeMoney(const std::shared_ptr<Cylinder> &cylinder, uint64_t money, uint32_t flags, bool useBalance, bool checked);
 	void dieSafely(const std::string &errorMsg);
 	void addBestiaryList(uint16_t raceid, const std::string &name);

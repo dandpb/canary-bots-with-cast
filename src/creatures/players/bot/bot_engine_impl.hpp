@@ -4743,6 +4743,10 @@ public:
 	size_t getHibernatedBotCount() const override;
 
 private:
+	enum class HibernationAction { Refuse, Sleep, Deactivate };
+	HibernationAction hibernationAction(const BotState &bot, uint32_t cascadeParty) const;
+	void applyHibernation(BotState &bot, bool cascade);
+
 	void checkpointBotPersistentState(BotState &bot, const std::shared_ptr<Player> &player);
 
 	// Materialize Player from DB and place in world (shared by activateBot reload-from-offline
@@ -6290,6 +6294,7 @@ private:
 	uint32_t electPartyLeader(const PartyRoster& roster, uint32_t initiatorGuid);
 	bool activateBotForParty(uint32_t guid, uint32_t leaderCreatureId, const Position& summonPos);
 	void exitPartyMode(BotState& bot);
+	static bool recordPartyExit(uint32_t guid);
 
 	// ---- BOT_PARTY_INVITE_RENDEZVOUS ----
 	// Shared teardown: everything setupSupport does to free a bot from whatever it was doing
@@ -6326,6 +6331,7 @@ private:
 
 	// Assembly supervisor + enrolment (bot_party.cpp).
 	void tickPartyAssembly(int64_t nowMs);
+	void startAssembledHunt(BotState& leader, uint32_t partyHuntId);
 	// Drives an assembling member's walk from INSIDE its own per-tick pass, mirroring
 	// handleGangStaging. Returns true = consumed the tick, so no other IDLE behaviour runs.
 	bool handleAssemblyStaging(BotState& bot);

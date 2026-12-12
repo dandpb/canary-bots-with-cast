@@ -7,6 +7,7 @@
  * Website: https://docs.opentibiabr.com/
  */
 
+#include "game/camera_catalog.hpp"
 #include "game/game.hpp"
 
 #include "config/configmanager.hpp"
@@ -37,10 +38,12 @@
 #include "io/ioguild.hpp"
 #include "io/iologindata.hpp"
 #include "io/iomapserialize.hpp"
+#include "game/bank/pending_settlements.hpp"
 #include "io/iomarket.hpp"
 #include "io/ioprey.hpp"
 #include "items/bed.hpp"
 #include "items/containers/inbox/inbox.hpp"
+#include "items/containers/mailbox/mailbox.hpp"
 #include "items/containers/rewards/reward.hpp"
 #include "items/containers/rewards/rewardchest.hpp"
 #include "items/decay/decay.hpp"
@@ -931,6 +934,7 @@ void Game::start(ServiceManager* manager) {
 	} else {
 		g_logger().error("[Game] Failed to load bot engine — bots disabled");
 	}
+	CameraCatalog::start();
 }
 
 // JITTER FIX 2026-06-10: single owner for the BotEngine::tick cycleEvent.
@@ -2605,6 +2609,12 @@ ReturnValue Game::internalMoveItem(std::shared_ptr<Cylinder> fromCylinder, std::
 			}
 
 			tmpCylinder = tmpCylinder->getParent();
+		}
+	}
+
+	if (item->getID() == ITEM_PARCEL || item->getID() == ITEM_LETTER) {
+		if (const auto delivery = Mailbox::deliverBeforeMove(fromCylinder, toCylinder, item, movedItem)) {
+			return *delivery;
 		}
 	}
 
@@ -10989,7 +10999,7 @@ void Game::playerCreateMarketOffer(uint32_t playerId, uint8_t type, uint16_t ite
 	const bool sell = type == MARKETACTION_SELL;
 	const bool depotItems = sell && item.id != ITEM_STORE_COIN;
 	const auto depot = sell ? player->getDepotLocker(player->getLastDepotId()) : nullptr;
-	if ((sell && !depot) || IOMarket::playerHasPendingFill(guid)) return;
+	if ((sell && !depot) || PendingSettlements::has(guid) || g_saveManager().hasPendingPlayerSave(guid)) return;
 
 	const auto maxTier = static_cast<uint8_t>(g_configManager().getNumber(FORGE_MAX_ITEM_TIER));
 	tier = item.upgradeClassification ? std::min(tier, maxTier) : 0;
@@ -11001,6 +11011,7 @@ void Game::playerCreateMarketOffer(uint32_t playerId, uint8_t type, uint16_t ite
 
 	const std::vector<std::shared_ptr<Player>> participants{player};
 	uint32_t offerId = 0;
+	const auto operation = PendingSettlements::newOperation();
 	bool changed = false;
 	DBTransaction::Outcome outcome;
 	{
@@ -11027,15 +11038,15 @@ void Game::playerCreateMarketOffer(uint32_t playerId, uint8_t type, uint16_t ite
 			offerId = IOMarket::createOffer(guid, static_cast<MarketAction_t>(type), item.id, amount, price, tier, anonymous);
 			return offerId != 0;
 		});
-		if (changed && outcome != DBTransaction::Outcome::Committed) IOMarket::setPlayerFillPending(guid, true);
+		if (changed && outcome != DBTransaction::Outcome::Committed) PendingSettlements::hold(guid, operation);
 	}
 
 	if (outcome != DBTransaction::Outcome::Committed) {
 		player->sendTextMessage(MESSAGE_MARKET, offerStatus.str().empty() ? "Market could not confirm the offer." : offerStatus.str());
 		if (outcome == DBTransaction::Outcome::Uncertain) {
-			reloadMarketPlayers(participants, offerId, [offerId] { return IOMarket::offerCreated(offerId); });
+			reloadSettlementPlayers(operation, participants, offerId, [offerId] { return IOMarket::offerCreated(offerId); });
 		} else if (changed) {
-			reloadMarketPlayers(participants);
+			reloadSettlementPlayers(operation, participants);
 		}
 		return;
 	}
@@ -11119,8 +11130,8 @@ void Game::playerAcceptMarketOffer(uint32_t playerId, uint32_t timestamp, uint16
 		player->sendTextMessage(MESSAGE_MARKET, "You cannot accept your own offer.");
 		return;
 	}
-	if (IOMarket::playerHasPendingFill(player->getGUID()) || IOMarket::playerHasPendingFill(offer.playerId)
-		|| g_saveManager().hasPendingLogout(player->getGUID()) || g_saveManager().hasPendingLogout(offer.playerId)) return;
+	if (PendingSettlements::has(player->getGUID()) || PendingSettlements::has(offer.playerId)
+		|| g_saveManager().hasPendingPlayerSave(player->getGUID()) || g_saveManager().hasPendingPlayerSave(offer.playerId)) return;
 
 	const auto &buyer = buyOffer ? counterparty : player;
 	const auto &seller = buyOffer ? player : counterparty;
@@ -11140,10 +11151,11 @@ void Game::playerAcceptMarketOffer(uint32_t playerId, uint32_t timestamp, uint16
 	};
 
 	std::ostringstream offerStatus;
-	std::vector<std::shared_ptr<Item>> staged;
+	Player::StagedDelivery staged;
 	uint32_t delivered = amount;
 	uint64_t totalPrice = offer.price * amount;
 	uint64_t historyId = 0;
+	const auto operation = PendingSettlements::newOperation();
 	bool mutated = false;
 	DBTransaction::Outcome outcome;
 	{
@@ -11201,23 +11213,23 @@ void Game::playerAcceptMarketOffer(uint32_t playerId, uint32_t timestamp, uint16
 		if (outcome == DBTransaction::Outcome::Committed) {
 			seller->setBankBalance(seller->getBankBalance() + totalPrice);
 		} else {
-			for (const auto &item : staged) inbox->removeThingSilently(item, item->getItemCount());
+			staged.undo(inbox);
 			if (outcome == DBTransaction::Outcome::Uncertain) {
-				for (const auto &actor : realPlayers) IOMarket::setPlayerFillPending(actor->getGUID(), true);
+				for (const auto &actor : realPlayers) PendingSettlements::hold(actor->getGUID(), operation);
 			} else if (mutated) {
-				IOMarket::setPlayerFillPending(player->getGUID(), true);
+				PendingSettlements::hold(player->getGUID(), operation);
 			}
 		}
 	}
 
 	if (outcome == DBTransaction::Outcome::Uncertain) {
 		g_logger().error("MARKET_ACCEPT_COMMIT_UNCERTAIN offer_id={} history_id={}", offer.id, historyId);
-		reloadMarketPlayers(realPlayers, offer.id, [historyId, synthetic, buyOffer, counterparty, inbox, staged = std::move(staged), totalPrice] {
+		reloadSettlementPlayers(operation, realPlayers, offer.id, [historyId, synthetic, buyOffer, counterparty, inbox, staged = std::move(staged), totalPrice] {
 			const auto committed = IOMarket::fillCommitted(historyId);
 			if (committed.value_or(false) && synthetic) {
 				Player::PlayerLock lock(counterparty);
 				if (buyOffer) {
-					for (const auto &item : staged) inbox->internalAddThing(item);
+					staged.restore(inbox);
 				} else if (counterparty->getBankBalance() <= std::numeric_limits<uint64_t>::max() - totalPrice) {
 					counterparty->setBankBalance(counterparty->getBankBalance() + totalPrice);
 				}
@@ -11227,12 +11239,12 @@ void Game::playerAcceptMarketOffer(uint32_t playerId, uint32_t timestamp, uint16
 		return;
 	}
 	if (outcome != DBTransaction::Outcome::Committed) {
-		if (mutated) reloadMarketPlayers({ player });
+		if (mutated) reloadSettlementPlayers(operation, { player });
 		else if (!offerStatus.str().empty()) player->sendTextMessage(MESSAGE_MARKET, offerStatus.str());
 		return;
 	}
 
-	for (const auto &item : staged) inbox->notifyStagedAddition(item);
+	staged.notify(inbox);
 	if (!buyOffer) {
 		g_metrics().addCounter("balance_decrease", totalPrice, { { "player", buyer->getName() }, { "context", "market_purchase" } });
 		if (!storeCoin) buyer->onReceiveMail();

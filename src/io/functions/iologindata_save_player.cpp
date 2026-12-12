@@ -33,7 +33,7 @@
 	#include <utility>
 #endif
 
-bool IOLoginDataSave::saveItems(const std::shared_ptr<Player> &player, const ItemBlockList &itemList, DBInsert &query_insert, PropWriteStream &propWriteStream, int32_t runningId) {
+bool IOLoginDataSave::saveItems(const std::shared_ptr<Player> &player, const ItemBlockList &itemList, DBInsert &query_insert, PropWriteStream &propWriteStream, int32_t runningId, const Item* outgoing) {
 	if (!player) {
 		g_logger().warn("[IOLoginData::savePlayer] - Player nullptr: {}", __FUNCTION__);
 		return false;
@@ -48,12 +48,18 @@ bool IOLoginDataSave::saveItems(const std::shared_ptr<Player> &player, const Ite
 	// Initialize variables
 	using ContainerBlock = std::pair<std::shared_ptr<Container>, int32_t>;
 	std::list<ContainerBlock> queue;
+	bool excluded = false;
 
 	// Loop through each item in itemList
 	const auto &openContainers = player->getOpenContainers();
 	for (const auto &it : itemList) {
 		const auto &item = it.second;
 		if (!item) {
+			continue;
+		}
+		if (item.get() == outgoing) {
+			if (excluded) return false;
+			excluded = true;
 			continue;
 		}
 
@@ -129,6 +135,11 @@ bool IOLoginDataSave::saveItems(const std::shared_ptr<Player> &player, const Ite
 			if (!item) {
 				continue;
 			}
+			if (item.get() == outgoing) {
+				if (excluded) return false;
+				excluded = true;
+				continue;
+			}
 
 			if (runningId == std::numeric_limits<int32_t>::max()) return false;
 			++runningId;
@@ -183,6 +194,7 @@ bool IOLoginDataSave::saveItems(const std::shared_ptr<Player> &player, const Ite
 		queue.pop_front();
 	}
 
+	if (outgoing && !excluded) return false;
 	// Execute query
 	if (!query_insert.execute()) {
 		g_logger().error("Error executing query.");
@@ -540,7 +552,20 @@ bool IOLoginDataSave::savePlayerBestiarySystem(const std::shared_ptr<Player> &pl
 	return true;
 }
 
+bool IOLoginDataSave::saveSettlementInventory(const std::shared_ptr<Player> &player) {
+	return player && player->isOnline() && player->getInbox()
+		&& savePlayerItem(player)
+		&& savePlayerStash(player)
+		&& savePlayerDepotItems(player)
+		&& saveRewardItems(player)
+		&& savePlayerInbox(player);
+}
+
 bool IOLoginDataSave::savePlayerItem(const std::shared_ptr<Player> &player) {
+	return savePlayerItemExcept(player, nullptr);
+}
+
+bool IOLoginDataSave::savePlayerItemExcept(const std::shared_ptr<Player> &player, const Item* outgoing) {
 	if (!player) {
 		g_logger().warn("[IOLoginData::savePlayer] - Player nullptr: {}", __FUNCTION__);
 		return false;
@@ -565,7 +590,7 @@ bool IOLoginDataSave::savePlayerItem(const std::shared_ptr<Player> &player) {
 		}
 	}
 
-	if (!saveItems(player, itemList, itemsQuery, propWriteStream)) {
+	if (!saveItems(player, itemList, itemsQuery, propWriteStream, 100, outgoing)) {
 		g_logger().warn("[IOLoginData::savePlayer] - Failed for save items from player: {}", player->getName());
 		return false;
 	}

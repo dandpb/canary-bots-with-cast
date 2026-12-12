@@ -1,7 +1,9 @@
+---
 name: CI
 
 on:
   pull_request:
+  merge_group:
   push:
     branches: [main]
   workflow_dispatch:
@@ -22,14 +24,7 @@ jobs:
       - name: Install interpreters
         run: sudo apt-get update && sudo apt-get install -y lua5.1 luajit
       - name: Run standalone regression tests
-        run: |
-          set -euo pipefail
-          for lua in lua5.1 luajit; do
-            for t in tests/lua/bot_startup_test.lua tests/lua/bot_population_test.lua tests/lua/global_server_save_test.lua tests/lua/npc_delayed_say_test.lua tools/bot_brain/test_startup_batches.lua; do
-              echo "== $lua $t"
-              "$lua" "$t"
-            done
-          done
+        run: python3 tools/qa/check.py lua
 
   python:
     name: Python (brain + fixtures, ruff, mypy)
@@ -51,6 +46,8 @@ jobs:
       - name: Brain test suite
         working-directory: deployment/brain
         run: python -m pytest tests -q
+      - name: Offline release and camera tests
+        run: python tools/qa/check.py wsl
       - name: Fixture test suite (offline)
         # test_m5_persistence_contract.py needs an ARM64 LuaJIT process with
         # libcrypto.so.3; runners are AMD64 (tests/fixture/README.md).
@@ -62,6 +59,10 @@ jobs:
       - name: Mypy (strict)
         working-directory: deployment/brain
         run: mypy src
+      - name: Verify market arithmetic and negative controls
+        run: |
+          python -m pip install --only-binary=:all: -r tests/formal/requirements.txt
+          python tests/formal/market_contract.py
 
   cpp:
     name: C++ build + unit tests (Linux x64, GCC 13)
@@ -80,7 +81,7 @@ jobs:
           sudo add-apt-repository -y ppa:ubuntu-toolchain-r/test
           # Launchpad PPA mirrors intermittently return 503; retry the index+install.
           for attempt in 1 2 3; do
-            if sudo apt-get update && sudo apt-get install -y gcc-13 g++-13 ninja-build ccache pkg-config autoconf automake libtool binutils; then
+            if sudo apt-get update && sudo apt-get install -y gcc-13 g++-13 ninja-build ccache pkg-config autoconf automake libtool binutils mariadb-client; then
               break
             fi
             [ "$attempt" -lt 3 ] || { echo "toolchain install failed after 3 attempts" >&2; exit 1; }
@@ -145,43 +146,16 @@ jobs:
           [ "$JOBS" -le "$(nproc)" ] || JOBS=$(nproc)
           echo "nproc=$(nproc) RAM=$(free -g | awk '/^Mem:/{print $2}')G -> $JOBS jobs"
           cmake --build --preset linux-release-enabled-tests --parallel "$JOBS" \
-            --target canary bot_engine canary_ut canary_props canary_invariants canary_bench 2>&1 | tee build.log
+            --target canary bot_engine canary_ut canary_props canary_invariants canary_it canary_bench 2>&1 | tee build.log
           # The symbol gate (cmake/check_bot_engine_symbols.cmake) runs as bot_engine's
           # POST_BUILD step and deletes the library on failure; prove it actually ran.
           grep -F "bot_engine: zero GNU_UNIQUE dynamic symbols" build.log
 
-      - name: Run the unit suite
-        run: |
-          set -euo pipefail
-          UT=$(find build/linux-release-enabled-tests -name canary_ut -type f | head -n 1)
-          [ -n "$UT" ] || { echo "::error::canary_ut binary not found"; exit 1; }
-          # Fixtures locate the repository by walking up from the working directory.
-          "$GITHUB_WORKSPACE/$UT"
+      - name: Unit, property, protocol and invariant checks
+        run: python3 tools/qa/check.py native
 
-      - name: Run the property tests
-        run: |
-          set -euo pipefail
-          PROPS=$(find build/linux-release-enabled-tests -name canary_props -type f | head -n 1)
-          [ -n "$PROPS" ] || { echo "::error::canary_props binary not found"; exit 1; }
-          "$GITHUB_WORKSPACE/$PROPS"
-
-      - name: Run the invariant checks
-        # Tests named ...KnownBroken... are confirmed counterexamples: each
-        # asserts an invariant the code does not hold today, so each is
-        # expected to fail. They run apart from the gate, so the red stays
-        # visible without turning the gate red.
-        run: |
-          set -euo pipefail
-          INVARIANTS=$(find build/linux-release-enabled-tests -name canary_invariants -type f | head -n 1)
-          [ -n "$INVARIANTS" ] || { echo "::error::canary_invariants binary not found"; exit 1; }
-          "$GITHUB_WORKSPACE/$INVARIANTS" --gtest_filter=-*KnownBroken*
-          # The counterexamples have to fail. One that passes no longer
-          # reproduces and should be promoted to an ordinary test.
-          if "$GITHUB_WORKSPACE/$INVARIANTS" --gtest_filter='*KnownBroken*'; then
-            echo "::warning::a test named KnownBroken passed: that counterexample no longer reproduces"
-          else
-            echo "::notice::the tests named KnownBroken fail, as expected"
-          fi
+      - name: Integration with disposable MariaDB
+        run: python3 tools/qa/check.py integration
 
       - name: Benchmarks (numbers only)
         # Timing cases print their numbers and never assert on time, and a
@@ -192,3 +166,19 @@ jobs:
           BENCH=$(find build/linux-release-enabled-tests -name canary_bench -type f | head -n 1)
           [ -n "$BENCH" ] || { echo "::error::canary_bench binary not found"; exit 1; }
           "$GITHUB_WORKSPACE/$BENCH" || echo "::notice::canary_bench reported a failure"
+
+  quality:
+    name: Canary quality
+    if: always()
+    needs: [lua, python, cpp]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require all test jobs for this revision
+        env:
+          LUA_RESULT: ${{ needs.lua.result }}
+          PYTHON_RESULT: ${{ needs.python.result }}
+          CPP_RESULT: ${{ needs.cpp.result }}
+        run: |
+          echo "$GITHUB_SHA lua=$LUA_RESULT python=$PYTHON_RESULT cpp=$CPP_RESULT" | tee -a "$GITHUB_STEP_SUMMARY"
+          [[ "$LUA_RESULT" == success && "$PYTHON_RESULT" == success && "$CPP_RESULT" == success ]]

@@ -822,6 +822,22 @@ public:
 		uint16_t backpackId = ITEM_BACKPACK;
 	};
 
+	// A Market receipt can resolve after the SQL connection has gone away.
+	// Keep both new chunks and the before/after counts of merged stacks.
+	struct StagedDelivery {
+		struct Merge {
+			std::shared_ptr<Item> item;
+			uint32_t before;
+			uint32_t after;
+		};
+		std::vector<Merge> merges;
+		std::vector<std::shared_ptr<Item>> added;
+
+		void undo(const std::shared_ptr<Container> &target) const;
+		void restore(const std::shared_ptr<Container> &target) const;
+		void notify(const std::shared_ptr<Container> &target) const;
+	};
+
 	ReturnValue addItemBatchToPaginedContainer(
 		const std::shared_ptr<Container> &container,
 		uint16_t itemId,
@@ -829,7 +845,7 @@ public:
 		uint32_t &actuallyAdded,
 		uint32_t flags = 0,
 		uint8_t tier = 0,
-		std::vector<std::shared_ptr<Item>> *staged = nullptr,
+		StagedDelivery *staged = nullptr,
 		bool testOnly = false
 	);
 	ReturnValue addItemBatch(

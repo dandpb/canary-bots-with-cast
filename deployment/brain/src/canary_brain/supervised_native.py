@@ -24,6 +24,7 @@ class SupervisedNative:
         self.source = source
         self.nonce = uuid.uuid4().hex
         self.fence_nonce = uuid.uuid4().hex
+        self._abort_gap_key = uuid.uuid4().hex
         self.world = ""
         self.failure: str | None = None
         self.admission: Admission | None = None
@@ -47,7 +48,22 @@ class SupervisedNative:
                 self.controller.benchmark_stops.reason = reason
             if self.controller.recorder:
                 for bot in self.controller.recorder.manifests:
-                    self.controller.recorder.emit(bot, "gap", {"reason": reason})
+                    self.controller.recorder.emit(
+                        bot, "gap", {"reason": reason}, self._abort_gap_key
+                    )
+
+    def only_transport_gap(self, reader: ReplayReader, run: str) -> bool:
+        # A late fence can abort before the supervisor's timer fires. Its own
+        # gap marks the run incomplete, but must preserve the transport cause.
+        # A second gap, even with identical text, is an independent failure.
+        if self.failure != "native_transport_unconfirmed":
+            return False
+        with reader.connect() as db:
+            gaps = db.execute(
+                "SELECT event_key FROM replay_events WHERE run=? AND kind='gap' LIMIT 2",
+                (run,),
+            ).fetchall()
+        return gaps == [(self._abort_gap_key,)]
 
     def check_peer(self, path: str) -> bool:
         try:

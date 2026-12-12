@@ -32,6 +32,7 @@ from .recording import (
     digest,
 )
 from .store import USD, Store
+from .supervised_native import SupervisedNative
 from .testing import FakeProvider
 
 
@@ -212,18 +213,23 @@ class DatagramProtocol(asyncio.DatagramProtocol):
             self.controller.native_run.abort("native_peer_lost")
 
 
-def recording_failure(recorder: Recorder) -> str | None:
+def recording_failure(
+    recorder: Recorder, native: SupervisedNative | None = None
+) -> str | None:
     if recorder.errors or recorder.dropped:
         return "recorder_error"
+    transport_gap = False
     try:
-        if any(
-            ReplayReader(recorder.config.path).run(m.run_id)["incomplete"]
-            for m in recorder.manifests.values()
-        ):
-            return "recording_gap"
+        reader = ReplayReader(recorder.config.path)
+        for manifest in recorder.manifests.values():
+            if not reader.run(manifest.run_id)["incomplete"]:
+                continue
+            if not native or not native.only_transport_gap(reader, manifest.run_id):
+                return "recording_gap"
+            transport_gap = True
     except (sqlite3.Error, OSError, ValueError):
         return "recorder_error"
-    return None
+    return "native_transport_unconfirmed" if transport_gap else None
 
 
 async def run(configuration: Configuration, stop: asyncio.Event | None = None) -> None:
@@ -451,6 +457,7 @@ async def run(configuration: Configuration, stop: asyncio.Event | None = None) -
                 controller.supervisor,
                 configuration.operator_port,
                 ReplayReader(replay_path) if replay_path is not None else None,
+                replay_port=os.getenv("CANARY_OPERATOR_REPLAY_PORT"),
                 monitor=monitor,
                 cast_endpoint=sources.cast_endpoint if sources else None,
                 monitor_configuration=monitor_details(configuration.model_dump()),
@@ -481,7 +488,7 @@ async def run(configuration: Configuration, stop: asyncio.Event | None = None) -
                 } and store.get("budget_stop", str(configuration.bots[0])):
                     reason = "budget_stop"
                 if recorder:
-                    failure = recording_failure(recorder)
+                    failure = recording_failure(recorder, active_controller.native_run)
                     if failure and not (
                         failure == "recording_gap" and reason == "world_changed"
                     ):
@@ -651,8 +658,10 @@ async def run(configuration: Configuration, stop: asyncio.Event | None = None) -
             close_failed = await asyncio.to_thread(recorder.close) is False
             if benchmark_stops:
                 ending = store.get("run_stop", "end") or {}
-                failure = recording_failure(recorder)
-                if close_failed and failure is None:
+                failure = recording_failure(
+                    recorder, controller.native_run if controller else None
+                )
+                if close_failed and failure in {None, "native_transport_unconfirmed"}:
                     failure = "recorder_error"
                 if ending.get("reason") in {"completed", "native_finalizing"}:
                     if (

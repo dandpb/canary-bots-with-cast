@@ -62,7 +62,7 @@
           <article class="metric"><span class="metric-label">Bots cadastrados</span><strong class="metric-value" id="metric-bots">—</strong><small class="metric-note" id="metric-bots-note"></small></article>
           <article class="metric"><span class="metric-label">Bots acordados</span><strong class="metric-value" id="metric-awake">—</strong><small class="metric-note" id="metric-awake-note"></small></article>
           <article class="metric"><span class="metric-label">Decisões</span><strong class="metric-value" id="metric-decisions">—</strong><small class="metric-note" id="metric-decisions-note"></small></article>
-          <article class="metric"><span class="metric-label">Custo do modelo</span><strong class="metric-value" id="metric-cost">—</strong><small class="metric-note">Uso liquidado no período</small></article>
+          <article class="metric"><span class="metric-label">Custo do modelo</span><strong class="metric-value" id="metric-cost">—</strong><small class="metric-note" id="metric-cost-note">Uso liquidado no período</small></article>
         </div>
         <section class="panel roster-panel" aria-labelledby="population-title">
           <div class="panel-heading"><h2 id="population-title">População do jogo</h2></div>
@@ -137,13 +137,33 @@
           <article class="metric"><span class="metric-label">Falhas registradas</span><strong class="metric-value" id="brain-errors">—</strong><small class="metric-note" id="brain-errors-note"></small></article>
           <article class="metric"><span class="metric-label">Saldo do mês</span><strong class="metric-value" id="brain-budget">—</strong><small class="metric-note" id="brain-budget-note"></small></article>
         </div>
+        <section class="panel expense-panel" aria-labelledby="expense-title">
+          <div class="panel-heading">
+            <h2 id="expense-title">Gastos do Brain</h2>
+            <span class="meta" id="expense-window"></span>
+          </div>
+          <p id="expense-status" role="status" hidden>Gasto indisponível</p>
+          <dl id="expense-values">
+            <div><dt>Liquidado no período</dt><dd id="expense-paid">—</dd></div>
+            <div><dt>Reservado no período</dt><dd id="expense-held">—</dd></div>
+            <div><dt>Custo por conclusão</dt><dd>Sem vínculo</dd></div>
+            <div><dt>Reservas de meses anteriores</dt><dd id="expense-prior">—</dd></div>
+          </dl>
+          <p class="meta" id="expense-hint">Uma consulta pode servir a várias ações. Os gastos são globais. O saldo mensal já desconta as reservas anteriores em aberto.</p>
+        </section>
         <div class="split-grid">
           <section class="panel chart-panel">
             <div class="panel-heading"><h2>Chamadas por intervalo</h2><div class="legend" aria-hidden="true"><span class="legend-decisions">Decisions</span><span class="legend-responses">Responses</span></div></div>
             <div class="chart-wrap"><svg id="brain-chart" viewBox="0 0 640 235" role="img" aria-label="Chamadas do Brain por intervalo"></svg></div>
           </section>
           <section class="panel detail-panel"><div class="panel-heading"><h2>Modelo e endpoints</h2></div><p id="brain-model" class="meta"></p><p id="brain-rollout" class="meta"></p><ul class="compact-list" id="brain-endpoints"></ul></section>
-          <section class="panel detail-panel"><div class="panel-heading"><h2>Ações observadas</h2></div><ul class="compact-list" id="brain-actions"></ul></section>
+        </div>
+        <div class="task-grid">
+          <section class="panel detail-panel" aria-labelledby="tasks-title">
+            <div class="panel-heading"><h2 id="tasks-title">Desempenho por tarefa</h2><span class="meta" id="task-sample"></span></div>
+            <p class="meta">A taxa considera só conclusões e falhas. A nota vai de 0 a 1 e pode incluir uma falha. Cada episódio entra pelo horário de início.</p>
+            <ul id="brain-actions"></ul>
+          </section>
           <section class="panel detail-panel"><div class="panel-heading"><h2>Resultados</h2></div><ul class="compact-list" id="brain-outcomes"></ul></section>
         </div>
         <section class="panel roster-panel">
@@ -239,7 +259,7 @@
         <section class="panel detail-panel">
           <div class="panel-heading"><h2>Diretório de casts</h2><button class="primary-button" type="button" id="copy-cast">Copiar @cast</button></div>
           <p class="muted">Abra o OTClient, entre com a conta <code>@cast</code> e selecione um personagem. A transmissão acontece no cliente do jogo.</p>
-          <div class="tool-row"><label class="field">Buscar cast<input id="cast-search" type="search" placeholder="Nome do personagem"></label><span class="meta" id="cast-count"></span></div>
+          <div class="tool-row"><label class="field">Buscar cast<input id="cast-search" type="search" placeholder="Nome do personagem"></label><span class="meta" id="cast-count"></span><button class="text-button" id="cast-refresh" type="button">Atualizar lista</button></div>
           <ul class="compact-list" id="cast-list"></ul>
           <div class="pagination"><button id="cast-prev" type="button" disabled>Anterior</button><span id="cast-page" class="meta"></span><button id="cast-next" type="button" disabled>Próxima</button></div>
           <p id="cast-feedback" role="status" class="meta"></p>

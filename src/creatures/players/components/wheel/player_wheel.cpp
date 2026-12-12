@@ -1029,14 +1029,6 @@ bool PlayerWheel::handleBeamMasteryCooldown(const std::shared_ptr<Player> &playe
 	return false;
 }
 
-void PlayerWheel::addPromotionScrolls(NetworkMessage &msg) const {
-	msg.add<uint16_t>(m_unlockedScrolls.size());
-	for (const auto &[itemId, name, extraPoints] : m_unlockedScrolls) {
-		msg.add<uint16_t>(itemId);
-		msg.addByte(extraPoints);
-	}
-}
-
 std::shared_ptr<KV> PlayerWheel::gemsKV() const {
 	return m_player.kv()->scoped("wheel-of-destiny")->scoped("gems");
 }
@@ -1392,19 +1384,43 @@ int32_t PlayerWheel::getSpellBonus(const std::string &spellName, WheelSpellBoost
 	}
 }
 
-void PlayerWheel::addGems(NetworkMessage &msg) const {
-	const auto activeGems = getActiveGems();
-	msg.addByte(activeGems.size());
-	g_logger().debug("[{}] Player {} has {} active gems", __FUNCTION__, m_player.getName(), activeGems.size());
-	for (const auto &gem : activeGems) {
-		auto index = getGemIndex(gem.uuid);
-		g_logger().debug("[{}] Adding active gem: {} with index {}", __FUNCTION__, gem.toString(), index);
-		msg.add<uint16_t>(getGemIndex(gem.uuid));
+namespace {
+	void writeWheelHeader(NetworkMessage &msg, uint32_t ownerId, bool canUse) {
+		msg.addByte(0x5F);
+		msg.add<uint32_t>(ownerId);
+		msg.addByte(canUse ? 1 : 0);
+	}
+}
+
+void WheelWindowPayload::write(NetworkMessage &msg, uint32_t ownerId, const ProtocolProfile* profile) const {
+	writeWheelHeader(msg, ownerId, true);
+	msg.addByte(options);
+	msg.addByte(static_cast<uint8_t>(vocation));
+	msg.add<uint16_t>(points);
+	msg.add<uint16_t>(extraPoints);
+	for (const auto slot : magic_enum::enum_values<WheelSlots_t>()) {
+		msg.add<uint16_t>(slots[static_cast<size_t>(slot)]);
+	}
+	msg.add<uint16_t>(scrolls.size());
+	for (const auto &scroll : scrolls) {
+		msg.add<uint16_t>(scroll.itemId);
+		msg.addByte(scroll.extraPoints);
+	}
+	if (profile && profile->hasFeature(ProtocolFeature::OfficialSkillWheelPayload)) {
+		msg.addByte(monkQuestBonus > 0 ? 1 : 0);
+		msg.add<uint16_t>(monkQuestBonus);
+	} else {
+		msg.addByte(static_cast<uint8_t>(std::min<uint16_t>(monkQuestBonus, 0xFF)));
 	}
 
-	msg.add<uint16_t>(m_revealedGems.size());
+	msg.addByte(activeGemIndices.size());
+	for (const auto gemIndex : activeGemIndices) {
+		msg.add<uint16_t>(gemIndex);
+	}
+
+	msg.add<uint16_t>(revealedGems.size());
 	uint16_t index = 0;
-	for (const auto &gem : m_revealedGems) {
+	for (const auto &gem : revealedGems) {
 		g_logger().debug("[{}] Adding revealed gem: {}", __FUNCTION__, gem.toString());
 		msg.add<uint16_t>(index++);
 		msg.addByte(gem.locked);
@@ -1418,30 +1434,27 @@ void PlayerWheel::addGems(NetworkMessage &msg) const {
 			msg.addByte(static_cast<uint8_t>(gem.supremeModifier));
 		}
 	}
-}
 
-void PlayerWheel::addGradeModifiers(NetworkMessage &msg) const {
 	msg.addByte(0x2E); // Modifiers for all Vocations
 
 	for (const auto &modPosition : modsBasicPosition) {
 		const auto pos = static_cast<uint8_t>(modPosition);
 		msg.addByte(pos);
-		msg.addByte(m_basicGrades[pos]);
+		msg.addByte(basicGrades[pos]);
 	}
 
 	msg.addByte(0x17); // Modifiers for specific per Vocations
 
-	const auto vocationBaseId = m_player.getVocation()->getBaseId();
-	const auto modsSupremeIt = modsSupremePositionByVocation.find(vocationBaseId);
+	const auto modsSupremeIt = modsSupremePositionByVocation.find(baseVocation);
 
 	if (modsSupremeIt != modsSupremePositionByVocation.end()) {
 		for (const auto &modPosition : modsSupremeIt->second.get()) {
 			const auto pos = static_cast<uint8_t>(modPosition);
 			msg.addByte(pos);
-			msg.addByte(m_supremeGrades[pos]);
+			msg.addByte(supremeGrades[pos]);
 		}
 	} else {
-		g_logger().error("[{}] vocation base id: {}", std::source_location::current().function_name(), m_player.getVocation()->getBaseId());
+		g_logger().error("[{}] vocation base id: {}", std::source_location::current().function_name(), baseVocation);
 	}
 }
 
@@ -1536,44 +1549,41 @@ void PlayerWheel::sendOpenWheelWindow(NetworkMessage &msg, uint32_t ownerId) {
 		return;
 	}
 
-	const auto* protocolProfile = m_player.client ? m_player.client->getProtocolProfile() : nullptr;
-	const bool usesOfficialSkillWheelPayload = protocolProfile && protocolProfile->hasFeature(ProtocolFeature::OfficialSkillWheelPayload);
-
-	msg.addByte(0x5F);
-	const bool canUse = canOpenWheel();
-	msg.add<uint32_t>(ownerId); // Player ID
-	msg.addByte(canUse ? 1 : 0); // Can Use
-	if (!canUse) {
+	if (!canOpenWheel()) {
+		writeWheelHeader(msg, ownerId, false);
 		return;
 	}
-
-	addInitialGems();
-	msg.addByte(getOptions(ownerId)); // Options
-	msg.addByte(m_player.getPlayerVocationEnum()); // Vocation id
-
-	msg.add<uint16_t>(getWheelPoints(false)); // Points (false param for not send extra points)
-	msg.add<uint16_t>(getExtraPoints()); // Extra points
-	for (auto slot : magic_enum::enum_values<WheelSlots_t>()) {
-		msg.add<uint16_t>(getPointsBySlotType(slot));
-	}
-	addPromotionScrolls(msg);
-	const auto monkQuestBonus = std::max<int32_t>(0, g_configManager().getNumber(WHEEL_MONK_QUEST_BONUS));
-	const bool hasMonkQuestBonus = hasCompletedMonkQuest() && monkQuestBonus > 0;
-	if (usesOfficialSkillWheelPayload) {
-		// Current clients read a quest flag plus a u16 bonus before the gem lists.
-		msg.addByte(hasMonkQuestBonus ? 1 : 0); // The Way of the Monk quest bonus
-		msg.add<uint16_t>(hasMonkQuestBonus ? static_cast<uint16_t>(std::min<int32_t>(monkQuestBonus, 0xFFFF)) : 0);
-	} else {
-		msg.addByte(hasMonkQuestBonus ? static_cast<uint8_t>(std::min<int32_t>(monkQuestBonus, 0xFF)) : 0);
-	}
-	addGems(msg);
-	addGradeModifiers(msg);
 
 	const auto &voc = m_player.getVocation();
 	if (!voc) {
 		g_logger().error("[{}] Failed to get vocation for player {}", __FUNCTION__, m_player.getName());
 		return;
 	}
+
+	addInitialGems();
+	const auto activeGems = getActiveGems();
+	std::array<uint16_t, std::tuple_size_v<decltype(m_activeGems)>> indices {};
+	g_logger().debug("[{}] Player {} has {} active gems", __FUNCTION__, m_player.getName(), activeGems.size());
+	for (size_t i = 0; i < activeGems.size(); ++i) {
+		indices[i] = getGemIndex(activeGems[i].uuid);
+		g_logger().debug("[{}] Adding active gem: {} with index {}", __FUNCTION__, activeGems[i].toString(), indices[i]);
+	}
+	const auto bonus = hasCompletedMonkQuest() ? g_configManager().getNumber(WHEEL_MONK_QUEST_BONUS) : 0;
+	const WheelWindowPayload payload {
+		.options = getOptions(ownerId),
+		.vocation = m_player.getPlayerVocationEnum(),
+		.baseVocation = voc->getBaseId(),
+		.points = getWheelPoints(false),
+		.extraPoints = getExtraPoints(),
+		.slots = m_wheelSlots,
+		.scrolls = m_unlockedScrolls,
+		.monkQuestBonus = static_cast<uint16_t>(std::clamp<int32_t>(bonus, 0, 0xFFFF)),
+		.activeGemIndices = std::span(indices).first(activeGems.size()),
+		.revealedGems = m_revealedGems,
+		.basicGrades = m_basicGrades,
+		.supremeGrades = m_supremeGrades,
+	};
+	payload.write(msg, ownerId, m_player.client ? m_player.client->getProtocolProfile() : nullptr);
 
 	const auto totalLesserFragment = m_player.getItemTypeCount(ITEM_LESSER_FRAGMENT) + m_player.getStashItemCount(ITEM_LESSER_FRAGMENT);
 	const auto totalGreaterFragment = m_player.getItemTypeCount(ITEM_GREATER_FRAGMENT) + m_player.getStashItemCount(ITEM_GREATER_FRAGMENT);

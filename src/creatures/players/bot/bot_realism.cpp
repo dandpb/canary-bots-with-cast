@@ -239,10 +239,12 @@ ReturnValue BotEngine::rescueTeleport(BotState& bot, const std::shared_ptr<Playe
 	return RETURNVALUE_NOERROR;
 }
 
-void BotEngine::executePendingRescue(BotState& bot, const std::shared_ptr<Player>& player, const Position& landing,
+void BotEngine::executePendingRescue(BotState& bot, const std::shared_ptr<Player>& player, const Position& destination,
 	const char* how) {
 	auto it = pendingRescues_.find(bot.guid);
 	if (it == pendingRescues_.end()) return;
+	// The hibernation and fallback paths pass a reference into this entry.
+	const Position landing = destination;
 	const PendingRescue pr = it->second;
 	pendingRescues_.erase(it);
 	if (!player->listWalkDir.empty()) {
