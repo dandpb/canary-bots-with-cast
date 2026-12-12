@@ -215,7 +215,7 @@ private:
 	void setQueueLatencyLoggingEnabled(bool enabled);
 
 	void mergeEvents();
-	inline void promoteScheduledEvents();
+	void promoteScheduledEvents();
 	inline void executeReadyEvents();
 	inline LaneExecutionResult executeSerialLane(DispatcherLane lane, size_t maxTasks, uint32_t maxCost, std::chrono::microseconds maxRuntime);
 	inline LaneExecutionResult executeBarrierLane(DispatcherLane lane, size_t maxTasks, uint32_t maxCost);

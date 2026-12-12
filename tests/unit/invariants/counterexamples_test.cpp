@@ -718,7 +718,37 @@ TEST(InvariantDispatcherSlotsTest, ConcurrentEventIdsRemainUnique) {
 	EXPECT_EQ(dispatcher->reservedLaneSlots[static_cast<size_t>(DispatcherLane::WorldCommit)].size(), remaining);
 	dispatcher->mergeEvents();
 	EXPECT_EQ(dispatcher->scheduledTasks.size(), count * rounds);
-	EXPECT_EQ(std::count_if(dispatcher->scheduledTasks.begin(), dispatcher->scheduledTasks.end(), [](const auto &task) { return task->isCanceled(); }), static_cast<ptrdiff_t>(count * cancelPerRow));
+	const auto canceled = std::count_if(dispatcher->scheduledTasks.begin(), dispatcher->scheduledTasks.end(), [](const auto &task) { return task->isCanceled(); });
+	EXPECT_EQ(static_cast<size_t>(canceled), count * cancelPerRow);
+
+	// Cancellation during a running cycle must not destroy its captures on the
+	// other thread. It must still prevent rearming and release admission once.
+	const auto timer = std::make_shared<Dispatcher>(g_threadPool());
+	const auto cycleId = std::make_shared<uint64_t>();
+	auto token = std::make_shared<int>(0);
+	const std::weak_ptr<int> witness = token;
+	*cycleId = timer->cycleEvent(0, [owner = std::weak_ptr<Dispatcher>(timer), cycleId, keep = std::move(token)] {
+		const auto active = owner.lock();
+		ASSERT_TRUE(active);
+		const std::weak_ptr<int> inFlight = keep;
+		std::jthread cancel([active, id = *cycleId] { active->stopEvent(id); });
+		cancel.join();
+		EXPECT_FALSE(inFlight.expired());
+	}, "slots:running");
+	ASSERT_NE(*cycleId, 0);
+	timer->mergeEvents();
+	timer->promoteScheduledEvents();
+	constexpr auto lane = static_cast<size_t>(DispatcherLane::WorldCommit);
+	auto &readyTasks = timer->m_tasks[lane];
+	ASSERT_EQ(readyTasks.size(), 1);
+	ASSERT_FALSE(witness.expired());
+	const auto previous = Dispatcher::dispacherContext;
+	EXPECT_TRUE(readyTasks.front().execute());
+	Dispatcher::dispacherContext = previous;
+	EXPECT_TRUE(witness.expired());
+	EXPECT_TRUE(timer->scheduledTasksRef.empty());
+	EXPECT_TRUE(timer->scheduledTasks.empty());
+	EXPECT_EQ(timer->reservedLaneSlots[lane].size(), 0);
 }
 
 // ---------------------------------------------------------------------------
