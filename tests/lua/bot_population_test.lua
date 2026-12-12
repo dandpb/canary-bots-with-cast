@@ -23,3 +23,4 @@ Game.getBotPopulationCensus = function()
 end
 assert(event.onThink())
 assert(line == "[BotPopulation] v2 registered=500 active=495 awake=4 hibernated=491 materialized=3 humans=1 watched_bots=1 viewers=2 anchors=3")
+print("PASS: population census handles missing and active engines")

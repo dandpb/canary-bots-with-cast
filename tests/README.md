@@ -25,8 +25,8 @@ loaded/planned/failed count, stratified selection and end-of-load scheduling.
 - `unit/invariants/` holds the machine-checked invariant catalog (executable
   `canary_invariants`). Its tests named `...Holds_I...` are invariants that
   were broken and are fixed: each one was red before its fix and is part of
-  the gate. Its tests named `...KnownBroken...` are confirmed counterexamples:
-  they assert what should hold and fail until the defect is fixed.
+  the gate. The one named `...KnownBroken...` asserts what should hold and
+  is checked separately for the exact expected failure.
 - `bench/` holds rerunnable benchmarks for hot paths (executable `canary_bench`).
   They print their numbers and never assert on time.
 - [C++ integration tests](integration/README.md) cover the database and game
@@ -125,13 +125,45 @@ TEST(FooTest, DoesBar) {
 }
 ```
 
+## Quality checks
+
+Run from the repository root on Linux or Ubuntu WSL. The quick check needs
+Python 3.12, pytest from the [development lock](../deployment/brain/requirements-dev.lock),
+Lua 5.1, LuaJIT and Docker Compose v2 for offline configuration validation.
+The native and integration commands require a test-enabled build of this checkout.
+
+| Command | Checks |
+| --- | --- |
+| `python3 tools/qa/check.py quick` | Standalone Lua tests, WSL release checks, rehearsal, guard and camera catalog. No game, E2E lab or database is started. |
+| `python3 tools/qa/check.py native` | Unit tests including the [Wheel wire contract](contracts/README.md), properties and invariants. |
+| `python3 tools/qa/check.py integration` | Entire `canary_it` suite against a fresh, in-memory MariaDB 11.4. |
+| `python3 tools/qa/check.py all --build-dir build/linux-debug` | All three groups using the specified build tree. The default is `build/linux-release-enabled-tests`. |
+| `python3 tools/qa/check_mutations.py` | Check that deliberate level and XP regressions are detected in temporary source copies. |
+| `python3 tests/formal/market_contract.py` | [Model the Market's arithmetic](formal/README.md) using the comparison operators in the candidate C++. |
+
+Build the native targets with a configured test preset. For example,
+`cmake --build --preset linux-debug --target bot_engine canary_ut canary_props canary_invariants canary_it`.
+The commands exercise the binaries in that directory. Rebuild after editing C++.
+CI builds these targets in the same job as their execution.
+
+The integration command needs local Docker and a MariaDB command-line client.
+It allocates a loopback port, fresh credentials, a tmpfs database, and a private
+Linux directory for mutable test fixtures. Only that database gets reset. The
+runner ignores the operator's `tests/test.env` and `config.lua`, removes its
+own container and checks removal even on test failure. Running the binary
+directly uses the [manual database settings](#integration-test-database) instead.
+
 ## Continuous integration
 
-`.github/workflows/ci.yml` runs on pull requests, pushes to `main` and manual
-dispatch:
+[CI](../.github/workflows/ci.yml) runs on pull requests, merge groups, pushes
+to `main` and manual dispatch. The stable **Canary quality** job requires all
+three jobs below to succeed for the triggering revision.
+The [branch ruleset](../.github/rulesets/main-quality.json) is a template
+for GitHub. Checking in this file does not enable branch protection.
 
-- `lua` runs the standalone regressions ([Lua regressions](lua/README.md))
-  under Lua 5.1 and LuaJIT.
+- `lua` runs six [standalone regressions](lua/README.md) under both Lua 5.1
+  and LuaJIT, plus two bank suites that load datapacks with LuaJIT escapes.
+  Each script must execute assertions and print a completion message.
 - `python` installs `deployment/brain/requirements-dev.lock` plus the tracing
   extra, runs the brain suite from `deployment/brain` (including its property
   tests), the offline fixture
@@ -140,15 +172,16 @@ dispatch:
   [isolated QA fixtures](fixture/README.md)), `ruff check`,
   `ruff format --check` and strict `mypy`. The source-metadata probe test
   needs cmake, Ninja, a C++ compiler and nlohmann-json; the workflow installs
-  the headers and the runners provide the rest.
+  the headers and the runners provide the rest. This job also runs the WSL
+  portion of the quick check and the Market arithmetic model.
 - `cpp` builds `canary`, `bot_engine`, `canary_ut`, `canary_props`,
-  `canary_invariants` and `canary_bench` with the
+  `canary_invariants`, `canary_it` and `canary_bench` with the
   `linux-release-enabled-tests` preset on Ubuntu 22.04/GCC 13 (vcpkg binary
-  cache + ccache) and runs, from the repository root, `canary_ut`,
-  `canary_props` and `canary_invariants` without the tests named `KnownBroken`.
-  Those counterexamples run apart from the gate, and the benchmarks
-  only print their numbers. It runs on every pull request, push to `main` and
-  manual dispatch.
+  cache + ccache). It runs the native and integration commands. The
+  [invariant runner](../tools/qa/check_invariants.py) checks the discovered
+  cases, results and exact dispatcher counterexample. An unexpected pass
+  needs review and removal of the exception. Benchmark times are informational.
 
-In-server Lua acceptance and C++ integration tests are not part of CI; they
-need the disposable database and game fixtures described above.
+The [release mutation workflow](../.github/workflows/mutations.yml) runs separately
+on Mondays at 06:23 UTC or by manual dispatch. The in-server Lua lifecycle
+acceptance scenarios still require the [isolated game harness](lua/README.md).
