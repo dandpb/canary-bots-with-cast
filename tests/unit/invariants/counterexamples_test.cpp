@@ -42,6 +42,7 @@
 #include "creatures/combat/condition.hpp"
 #include "creatures/creatures_definitions.hpp"
 #include "creatures/players/grouping/groups.hpp"
+#include "game/bank/pending_settlements.hpp"
 #include "io/iobestiary.hpp"
 #include "items/containers/container.hpp"
 #include "items/cylinder.hpp"
@@ -532,6 +533,46 @@ TEST(InvariantMarketReconcileTest, Holds_I_life_reconcile_retry_until_answered) 
 	EXPECT_EQ(rounds, kUnansweredRounds + 1)
 		<< "reconciliation must end on the first answer, after " << kUnansweredRounds << " unanswered rounds";
 	EXPECT_FALSE(game.unresolvedMarketOffers_.contains(kOfferId)) << "an answered offer must be released";
+}
+
+TEST(InvariantMarketReconcileTest, LostReplyReleasesOnlyItsOwnFenceOnEitherDecision) {
+	const ItemListScope itemListScope;
+	constexpr uint32_t guid = 41007;
+	constexpr uint32_t offer = 987655;
+	const auto player = std::make_shared<Player>(std::shared_ptr<ProtocolGame> {});
+	player->setGUID(guid);
+	player->setOnline(false);
+	auto &tasks = g_dispatcher().scheduledTasksRef;
+	std::unordered_set<uint64_t> previous;
+	for (const auto &[id, task] : tasks) previous.insert(id);
+
+	for (const bool committed : { false, true }) {
+		const auto transfer = PendingSettlements::newOperation();
+		const auto fill = PendingSettlements::newOperation();
+		PendingSettlements::hold(guid, transfer);
+		PendingSettlements::hold(guid, fill);
+		const auto calls = std::make_shared<int>(0);
+		g_game().reloadSettlementPlayers(fill, { player }, offer, [calls, committed]() -> std::optional<bool> {
+			if (++*calls == 1) return std::nullopt;
+			return committed;
+		});
+
+		for (int round = 1; round <= 2; ++round) {
+			const auto next = std::ranges::find_if(tasks, [&previous](const auto &entry) {
+				return !previous.contains(entry.first) && entry.second && entry.second->getContext() == "Game::reconcileMarketOffer";
+			});
+			ASSERT_NE(next, tasks.end());
+			const auto pending = next->second;
+			tasks.erase(next);
+			pending->execute();
+			EXPECT_EQ(*calls, round);
+			EXPECT_EQ(g_game().unresolvedMarketOffers_.contains(offer), round == 1);
+			EXPECT_TRUE(PendingSettlements::has(guid));
+		}
+		EXPECT_EQ(tasks.size(), previous.size());
+		PendingSettlements::release(guid, transfer);
+		EXPECT_FALSE(PendingSettlements::has(guid));
+	}
 }
 
 // ---------------------------------------------------------------------------

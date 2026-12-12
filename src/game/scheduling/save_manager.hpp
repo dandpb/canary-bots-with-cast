@@ -42,6 +42,7 @@ public:
 
 	bool savePlayer(std::shared_ptr<Player> player, std::optional<Position> position = std::nullopt);
 	void saveLogoutPlayer(const std::shared_ptr<Player> &player);
+	bool hasPendingPlayerSave(uint32_t guid) const;
 	bool hasPendingLogout(uint32_t guid) const;
 	bool hasPendingLogout(const std::string &name) const;
 	void saveBotPosition(uint32_t guid, const Position& position);

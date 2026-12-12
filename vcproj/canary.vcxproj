@@ -76,6 +76,7 @@
     <ClInclude Include="..\src\game\bot_population.hpp" />
     <ClInclude Include="..\src\game\game.hpp" />
     <ClInclude Include="..\src\game\bank\bank.hpp" />
+    <ClInclude Include="..\src\game\bank\pending_settlements.hpp" />
     <ClInclude Include="..\src\game\zones\zone.hpp" />
     <ClInclude Include="..\src\game\game_definitions.hpp" />
     <ClInclude Include="..\src\game\movement\position.hpp" />
@@ -318,6 +319,7 @@
     <ClCompile Include="..\src\game\functions\game_reload.cpp" />
     <ClCompile Include="..\src\game\game.cpp" />
     <ClCompile Include="..\src\game\bank\bank.cpp" />
+    <ClCompile Include="..\src\game\bank\pending_settlements.cpp" />
     <ClCompile Include="..\src\game\scheduling\task.cpp" />
     <ClCompile Include="..\src\game\scheduling\save_manager.cpp" />
     <ClCompile Include="..\src\game\zones\zone.cpp" />

@@ -16,6 +16,7 @@
 #include "database/database.hpp"
 #include "io/functions/iologindata_load_player.hpp"
 #include "io/functions/iologindata_save_player.hpp"
+#include "game/bank/pending_settlements.hpp"
 #include "game/game.hpp"
 #include "game/scheduling/save_manager.hpp"
 #include "creatures/monsters/monster.hpp"
@@ -103,7 +104,9 @@ bool IOLoginData::loadPlayer(const std::shared_ptr<Player> &player, const DBResu
 		g_logger().warn("[{}] - {} is nullptr", __FUNCTION__, nullptrType);
 		return false;
 	}
-	if (g_saveManager().hasPendingLogout(result->getNumber<uint32_t>("id"))) return false;
+	const auto guid = result->getNumber<uint32_t>("id");
+	if (g_saveManager().hasPendingLogout(guid)) return false;
+	if (PendingSettlements::has(guid) || (disableIrrelevantInfo && g_saveManager().hasPendingPlayerSave(guid))) return false;
 
 	try {
 		// First
@@ -201,6 +204,7 @@ void IOLoginData::loadOnlyDataForOnlinePlayer(const std::shared_ptr<Player> &pla
 PlayerSaveSnapshot IOLoginData::capturePlayerSave(const std::shared_ptr<Player>& player, const Position& position) {
 	PlayerSaveSnapshot snapshot;
 	snapshot.guid = player->getGUID();
+	if (PendingSettlements::has(snapshot.guid)) throw DatabaseException("Financial transaction is awaiting reconciliation");
 	snapshot.onlineSystems = !player->isOffline();
 	snapshot.loginOnly = fmt::format("UPDATE `players` SET `lastlogin`={}, `lastip`={} WHERE `id`={}",
 		player->lastLoginSaved, player->lastIP, snapshot.guid);
@@ -215,6 +219,7 @@ PlayerSaveSnapshot IOLoginData::capturePlayerSave(const std::shared_ptr<Player>&
 bool IOLoginData::persistPlayerSave(const PlayerSaveSnapshot& snapshot) {
 	constexpr unsigned int maxAttempts = 5;
 	for (unsigned int attempt = 1; attempt <= maxAttempts; ++attempt) {
+		if (PendingSettlements::has(snapshot.guid)) return false;
 		auto& db = Database::getInstance();
 		bool rolledBackDeadlock = false;
 		const bool saved = DBTransaction::executeWithinTransaction([&] {
@@ -253,7 +258,7 @@ void IOLoginData::acknowledgePlayerSave(const std::shared_ptr<Player>& player, c
 }
 
 bool IOLoginData::savePlayer(const std::shared_ptr<Player> &player, std::optional<Position> position) {
-	if (!player || player->isPersistenceDiscarded()) return false;
+	if (!player || player->isPersistenceDiscarded() || PendingSettlements::has(player->getGUID())) return false;
 	PlayerStorage::PlayerStorageDelta storageDelta;
 	try {
 		bool success = DBTransaction::executeWithinTransaction([player, position, &storageDelta]() {

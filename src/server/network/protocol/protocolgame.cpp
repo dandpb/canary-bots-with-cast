@@ -42,6 +42,7 @@
 #include "io/io_bosstiary.hpp"
 #include "io/iobestiary.hpp"
 #include "io/iologindata.hpp"
+#include "game/bank/pending_settlements.hpp"
 #include "io/iomarket.hpp"
 #include "io/ioguild.hpp"
 #include "io/ioprey.hpp"
@@ -1085,8 +1086,8 @@ void ProtocolGame::login(const std::string &name, uint32_t accountId, OperatingS
 			return;
 		}
 
-		if (IOMarket::playerHasPendingFill(player->getGUID())) {
-			disconnectClient("A market settlement is being reconciled. Please try again later.");
+		if (PendingSettlements::has(player->getGUID())) {
+			disconnectClient(PendingSettlements::loginMessage);
 			return;
 		}
 		if (g_saveManager().hasPendingLogout(player->getGUID())) {
@@ -1210,6 +1211,10 @@ void ProtocolGame::login(const std::string &name, uint32_t accountId, OperatingS
 		player->loginProtectionTime = OTSYS_TIME() + g_configManager().getNumber(LOGIN_PROTECTION_TIME);
 		acceptPackets = true;
 	} else {
+		if (PendingSettlements::has(foundPlayer->getGUID())) {
+			disconnectClient(PendingSettlements::loginMessage);
+			return;
+		}
 		if (eventConnect != 0 || !g_configManager().getBoolean(REPLACE_KICK_ON_LOGIN)) {
 			// Already trying to connect
 			disconnectClient("You are already logged in.");
@@ -1254,6 +1259,13 @@ void ProtocolGame::connect(const std::string &playerName, OperatingSystem_t oper
 		foundPlayer->isConnecting = false;
 		// ProtocolGame::release() has been called at this point and the Connection object
 		// no longer exists, so we return to prevent leakage of the Player.
+		return;
+	}
+
+	// The operation may have started during the deferred reconnect.
+	if (PendingSettlements::has(foundPlayer->getGUID())) {
+		foundPlayer->isConnecting = false;
+		disconnectClient(PendingSettlements::loginMessage);
 		return;
 	}
 

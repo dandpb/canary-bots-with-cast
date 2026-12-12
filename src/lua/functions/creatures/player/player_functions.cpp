@@ -20,6 +20,7 @@
 #include "creatures/players/player.hpp"
 #include "creatures/players/vocations/vocation.hpp"
 #include "server/network/protocol/protocolgame.hpp"
+#include "game/bank/pending_settlements.hpp"
 #include "game/game.hpp"
 #include "game/scheduling/save_manager.hpp"
 #include "io/iobestiary.hpp"
@@ -2370,6 +2371,10 @@ int PlayerFunctions::luaPlayerSetBankBalance(lua_State* L) {
 		return 1;
 	}
 
+	if (PendingSettlements::has(player->getGUID())) {
+		Lua::pushBoolean(L, false);
+		return 1;
+	}
 	player->setBankBalance(Lua::getNumber<uint64_t>(L, 2));
 	Lua::pushBoolean(L, true);
 	return 1;

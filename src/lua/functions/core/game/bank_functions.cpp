@@ -9,9 +9,9 @@
 
 #include "lua/functions/core/game/bank_functions.hpp"
 
+#include "creatures/players/grouping/guild.hpp"
 #include "creatures/players/player.hpp"
 #include "game/bank/bank.hpp"
-#include "game/game.hpp"
 #include "lua/functions/lua_functions_loader.hpp"
 
 void BankFunctions::init(lua_State* L) {
@@ -167,7 +167,7 @@ int BankFunctions::luaBankDeposit(lua_State* L) {
 	}
 
 	if (lua_gettop(L) == 2) {
-		Lua::pushBoolean(L, !bank->hasPendingTransfer() && g_game().removeMoney(player, amount) && bank->credit(amount));
+		Lua::pushBoolean(L, bank->deposit(bank, amount));
 		return 1;
 	}
 	const auto &destination = getBank(L, 3);
@@ -176,7 +176,7 @@ int BankFunctions::luaBankDeposit(lua_State* L) {
 		Lua::pushBoolean(L, false);
 		return 1;
 	}
-	Lua::pushBoolean(L, !destination->hasPendingTransfer() && g_game().removeMoney(player, amount) && destination->credit(amount));
+	Lua::pushBoolean(L, bank->deposit(destination, amount));
 	return 1;
 }
 

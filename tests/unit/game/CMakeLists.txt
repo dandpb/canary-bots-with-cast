@@ -16,6 +16,7 @@ target_sources(
             monster_targeting_test.cpp
             navigation_snapshot_test.cpp
             npc_shop_range_test.cpp
+            pending_settlements_test.cpp
             random_mount_test.cpp
             player_stats_test.cpp
             spawn_monster_test.cpp

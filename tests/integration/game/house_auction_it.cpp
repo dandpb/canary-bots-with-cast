@@ -1,3 +1,4 @@
+#include "game/bank/pending_settlements.hpp"
 #include "database/database.hpp"
 #include "io/fileloader.hpp"
 #include "io/iomapserialize.hpp"
@@ -255,4 +256,21 @@ TEST_F(HouseAuctionSettlement, StartupRestoresTheStackOrderFromLegacyHouseTiles)
 	expectItem(4, furnishing);
 	expectItem(5, floorItem);
 	EXPECT_EQ(tile->getThing(2), fixed);
+}
+
+TEST_F(HouseAuctionSettlement, PendingBidderCannotReleaseSomeoneElsesEscrow) {
+	const HouseAuctionState replacement {2, "New Bidder", 101, 125, 100000, CyclopediaHouseState::Available, false, 10};
+	for (const uint32_t guid : { 1U, 2U }) {
+		const auto operation = PendingSettlements::newOperation();
+		PendingSettlements::hold(guid, operation);
+		EXPECT_FALSE(IOMapSerialize::settleHouseAuction(house, replacement, {2, 135, true}, {1, 110}));
+		PendingSettlements::release(guid, operation);
+		expectBalance(1, 210);
+		expectBalance(2, 300);
+		expectEscrow(1, 100);
+	}
+	ASSERT_TRUE(IOMapSerialize::settleHouseAuction(house, replacement, {2, 135, true}, {1, 110}));
+	expectBalance(1, 320);
+	expectBalance(2, 165);
+	expectEscrow(2, 125);
 }

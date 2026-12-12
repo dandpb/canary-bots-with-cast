@@ -5,6 +5,8 @@ target_sources(
             game.cpp
             game_bot_market.cpp
             bank/bank.cpp
+            bank/pending_settlements.cpp
+            bank/pending_settlements.hpp
             movement/position.cpp
             movement/teleport.cpp
             scheduling/events_scheduler.cpp

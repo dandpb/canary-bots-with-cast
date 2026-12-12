@@ -306,22 +306,6 @@ std::optional<bool> IOMarket::offerCreated(uint32_t offerId) {
 	return marketReceiptExists("market_offers", offerId);
 }
 
-namespace {
-std::mutex pendingMarketPlayersMutex;
-std::unordered_set<uint32_t> pendingMarketPlayers;
-}
-
-bool IOMarket::playerHasPendingFill(uint32_t guid) {
-	std::lock_guard lock(pendingMarketPlayersMutex);
-	return pendingMarketPlayers.contains(guid);
-}
-
-void IOMarket::setPlayerFillPending(uint32_t guid, bool pending) {
-	std::lock_guard lock(pendingMarketPlayersMutex);
-	if (pending) pendingMarketPlayers.insert(guid);
-	else pendingMarketPlayers.erase(guid);
-}
-
 void IOMarket::acceptOffer(uint32_t offerId, uint16_t amount) {
 	std::ostringstream query;
 	query << "UPDATE `market_offers` SET `amount` = `amount` - " << amount << " WHERE `id` = " << offerId;
