@@ -79,4 +79,5 @@ TCP readiness; it was not a product regression result. Subsequent runs explicitl
 wait for a successful authenticated TCP SELECT before starting game. An initially
 overbroad assertion that *all* hunt reservations disappear was narrowed to the
 cancelled fixture ID, preserving other bots' legitimate state. Original red and
-successful corrected evidence are retained in RELOAD_PROGRESS_EVIDENCE.json.
+successful corrected evidence are retained in
+[RELOAD_PROGRESS_EVIDENCE.json](../../docs/reviews/lua-acceptance/RELOAD_PROGRESS_EVIDENCE.json).
