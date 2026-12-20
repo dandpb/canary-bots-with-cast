@@ -10,7 +10,7 @@ No Ubuntu, use o ambiente de desenvolvimento do [Brain](../README.md#verificatio
 set -eu
 lab=$(mktemp -d)
 base=5f38216f81d57b5e6ffe09fbd4be8276083137fa
-git archive "$base":deployment/brain/src | tar -xf - -C "$lab"
+git -C ../.. archive "$base":deployment/brain/src | tar -xf - -C "$lab"
 PYTHONPATH="$lab" python -m tools.prompt_benchmark prepare --variant A --repeat 3 --out "$lab/A.json"
 export PYTHONPATH=src
 for v in B C D; do
