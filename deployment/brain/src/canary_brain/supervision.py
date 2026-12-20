@@ -10,6 +10,7 @@ import uuid
 from collections import deque
 from typing import TYPE_CHECKING, Any
 
+from .prompts import OperatorMessage
 from .protocol import Observation, Outcome
 from .recording import attribution
 
@@ -822,7 +823,7 @@ class Supervisor:
         try:
             proposal = await self.controller.model.converse(
                 offered,
-                text,
+                OperatorMessage(text),
                 act,
                 history + self.advice(bot) + facts,
                 False,
