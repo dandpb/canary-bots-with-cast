@@ -1242,7 +1242,13 @@ bool BotEngine::resumeRetreat(BotState &bot, const Position &home, int64_t now) 
 		bool searched = false;
 		bool partial = false;
 		const bool started = goToWide(bot, steps[*index].pos, 0, "BRAIN_RET", &searched, &partial);
-		if (searched) session.retreatProgress.recordSearch();
+		if (searched) {
+			session.retreatProgress.recordSearch();
+			// A corridor can close around the player after a partial walk.
+			// Reuse the waypoint follower's adjacent blocker handling only
+			// after an actual search failed, never on a deferral or a detour.
+			if (!started) tryAttackBlockingMonster(bot);
+		}
 		// Approaching a blocked passage does not establish a route to the anchor.
 		if (!started || partial) return true;
 	}
