@@ -35,8 +35,16 @@ namespace botbrain {
 		return std::max(std::abs(a.x - b.x), std::abs(a.y - b.y));
 	}
 
-	inline bool atTemple(const RetreatWaypoint &at, const RetreatWaypoint &temple, bool alive) {
-		return alive && temple.x && temple.y && at.x && at.y && at.z == temple.z && routeDistance(at, temple) <= 3;
+	inline bool atTemple(const RetreatWaypoint &at, const RetreatWaypoint &temple, bool alive, bool protectedTile) {
+		return alive && protectedTile && temple.x && temple.y && at.x && at.y && at.z == temple.z && routeDistance(at, temple) <= 3;
+	}
+
+	// A wounded solo bot still needs a way out of danger, but once it
+	// reaches protected ground near home another retreat is a no-op.
+	inline bool offerSoloRetreat(const RetreatWaypoint &at, const RetreatWaypoint &home,
+	                             bool protectedTile, int32_t health, bool awakePilot) {
+		return home.x && home.y && (health < 80 || !awakePilot)
+		    && !atTemple(at, home, true, protectedTile);
 	}
 
 	// Static admission is intentionally linear in the authored legs. No graph searches
@@ -60,6 +68,26 @@ namespace botbrain {
 			previous = next;
 		}
 		return previous.z == home.z && routeDistance(previous, home) <= 120 ? steps.size() : 0;
+	}
+
+	inline bool needsHuntApproach(const RetreatWaypoint &at, const RetreatWaypoint &step, size_t index, uint32_t misses, bool node) {
+		if (step.teleport || step.z != at.z || (misses == 0 && (index != 0 || !node))) return false;
+		return routeDistance(at, step) > (node ? 1 : 0);
+	}
+
+	// A cave can be closer to another town across the water. Trust the
+	// authored temple only while the player can rejoin this hunt's return.
+	inline constexpr int32_t returnAttachDistance = 60;
+
+	template <typename Steps, typename Project>
+	bool linkedHuntReturn(const RetreatWaypoint &at, const RetreatWaypoint &home, const Steps &steps, Project point) {
+		if (!home.x || !home.y || !at.x || !at.y) return false;
+		const auto limit = returnPrefix(steps, home, point);
+		for (size_t i = 0; i < limit; ++i) {
+			const auto step = point(steps[i]);
+			if (step.z == at.z && routeDistance(step, at) <= returnAttachDistance) return true;
+		}
+		return false;
 	}
 
 	struct HuntRouteCheck {
@@ -197,6 +225,13 @@ namespace botbrain {
 		int64_t deadline = 0;
 	};
 
+	inline int64_t objectiveTimeoutMs(const std::string &action, size_t admittedReturnSteps) {
+		if (action == "hunt") return 1800000;
+		return action == "retreat" && admittedReturnSteps != 0 ? 600000 : 300000;
+	}
+
+	enum class RetreatPath { Unavailable, Blocked, Approach, Complete };
+
 	// Queue consumption is not proof of motion. Allow small combat jitter and
 	// leave enough time between retries for the shared wide-search cooldown.
 	struct RetreatProgress {
@@ -214,6 +249,8 @@ namespace botbrain {
 			return Step::Search;
 		}
 
+		bool changedFloor(uint8_t floor) const { return next != 0 && anchor.z != floor; }
+
 		void recordSearch() { ++attempts; }
 
 	private:
@@ -225,6 +262,30 @@ namespace botbrain {
 	// Search a local stretch of the admitted prefix. The caller must still
 	// prove reachability with the live pathfinder before changing the cursor.
 	enum class ReturnTile { Blocked, Node, Stand, Upstairs, Downstairs };
+
+	// No route on the original floor. A nearby plain node is only a candidate:
+	// the caller still has to find a complete path to it on the live map.
+	template <typename Steps, typename Project, typename Classify>
+	std::optional<size_t> nearbyReturnNode(const Steps &steps, const RetreatWaypoint &at,
+	                                      const RetreatWaypoint &home, Project point, Classify classify) {
+		const auto limit = returnPrefix(steps, home, point);
+		constexpr int32_t radius = 8;
+		if (!limit || routeDistance(point(steps[limit - 1]), home) > radius) return std::nullopt;
+		int32_t nearest = radius + 1;
+		size_t node = limit;
+		for (size_t i = 0; i < limit; ++i) {
+			const auto p = point(steps[i]);
+			if (p.z != at.z) continue;
+			const auto distance = routeDistance(p, at);
+			if (distance < nearest) {
+				node = i;
+				nearest = distance;
+			}
+		}
+		// Never skip an interaction just to find a plain node beyond it.
+		if (node == limit || !nearest || classify(steps[node]) != ReturnTile::Node) return std::nullopt;
+		return node;
+	}
 
 	template <typename Steps, typename Project, typename Classify>
 	std::optional<size_t> retreatAnchor(const Steps &steps, size_t limit, size_t cursor,
@@ -284,7 +345,7 @@ namespace botbrain {
 		const RetreatWaypoint &home,
 		uint32_t preferredScriptId,
 		const std::vector<RetreatRouteCandidate> &candidates,
-		int32_t maxAttachDist = 60,
+		int32_t maxAttachDist = returnAttachDistance,
 		int32_t maxTownEndDist = 120
 	) {
 		const int32_t currentHomeDist = routeDistance(pos, home);
