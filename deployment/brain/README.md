@@ -25,6 +25,35 @@ The actual human party leader sets objectives. Everyone else can converse and su
 
 Replies describe proposals. Completion is recorded only after a matching server outcome. Long hunts use authored routes; the human leader must follow the guide. The guide waits when separated by more than six tiles. Resupply buys ordinary health/mana potions through the NPC callback, verifies increased inventory and walks back. An unavailable route, shop, funds or capacity can cause a truthful failure.
 
+## Combined decision policy
+
+The A–G comparison informed one optional policy for real worker requests.
+Use `"brain_policy": "combined"` with `provider` set to `openai` or `litellm`.
+Start in `shadow` on both sides of the bridge with a separate worker state
+file and the existing shared spending ledger. Omit the key or set it to
+`"standard"` to restore the normal worker on the next start. Neither the
+provider nor the live configuration is changed automatically.
+
+| Request | Behavior selected from the experiments |
+| --- | --- |
+| Survival | Keep the server offers and tactical provider path of A for unresolved choices. Apply E's local retreat and target rules first. |
+| Supplies and hunting | Apply G's route constraints before ranking. Separate numbers in names from stock minima, add travel and reserve requirements and compare observed XP per potion when requested. Exploration and the awake fallback use the same eligible IDs. |
+| Orders and ambiguity | Use G's checks on top of the B and E routing paths. Resolve relative targets and paired species from the observation. Ask for a choice on ties. Explicit Decision 2 settings still take precedence. |
+| Plans and advice | Keep F's planning path and the C family's bounded routine dialogue. Add measured floor, distance and XP comparisons when available. Restrict advisory tool choices to `continue` and check the first step of a sequence separately. |
+| Reflection | Use D's local factual summaries from terminal outcomes. Skip the additional reflection request and keep existing hypotheses separate. |
+
+The controller retains authorization, deadlines, supervision and generation
+checks. The policy reads at most six recent terminal episodes for automatic
+choices and three for conversation, scoped to the bot and world. Unfamiliar
+phrasing, missing observations and route descriptions outside the native
+format can leave a request unresolved. A local decision can still be wrong.
+
+Run `PYTHONPATH=src python -m pytest tests/test_combined*.py -q` here.
+The replay rotates the known scenarios and checks local candidates and routing.
+Remote calls stop at the request boundary. A retained candidate is not a
+successful inference. These cases informed the implementation, so use fresh
+cases before estimating quality or cost in play.
+
 ## Architecture and limits
 
 ```text

@@ -12,6 +12,8 @@ from typing import Any, Literal, Protocol
 
 from . import prompts, tracing
 from .benchmark_stops import Stops
+from .combined import CombinedPolicy
+from .combined_actions import allowed_actions
 from .decision2 import OrderRouter, eligible
 from .intent_routing import format_factual_outcome, planning_signals
 from .learning import Policy, episode_reward
@@ -900,7 +902,7 @@ class Controller:
         context = self.context(snapshot)
         statistics = self.policy.statistics(snapshot.bot.id, context)
         eligible = {item.id for item in snapshot.actions}
-        memory = {
+        memory: dict[str, Any] = {
             "operator_advice": self.supervisor.advice(snapshot.bot.id),
             "actions": {
                 key: value for key, value in statistics.items() if key in eligible
@@ -911,6 +913,12 @@ class Controller:
             if snapshot.autonomous
             else None,
         }
+        allowed = eligible
+        if isinstance(self.model, CombinedPolicy):
+            memory["episodes"] = self._observed_episodes(snapshot, 6)
+            allowed = allowed_actions(snapshot, memory) & eligible
+            if not allowed:
+                return
         self.record(
             snapshot.bot.id,
             "decision",
@@ -947,11 +955,16 @@ class Controller:
                     else ("hunt", "resupply", "retreat")
                 )
                 selected = next(
-                    item.id
-                    for action in priorities
-                    for item in snapshot.actions
-                    if item.action == action
+                    (
+                        item.id
+                        for action in priorities
+                        for item in snapshot.actions
+                        if item.action == action and item.id in allowed
+                    ),
+                    None,
                 )
+                if selected is None:
+                    return
         else:
             selected = await self.model.decide(snapshot, memory)
         proposed = selected
@@ -966,7 +979,7 @@ class Controller:
             },
         )
         # Raw observations may still contain options removed from this request.
-        if selected not in {item.id for item in snapshot.actions}:
+        if selected not in allowed:
             self._apply(snapshot, selected, source=source, veto="unknown_candidate")
             return
         activity = self.store.get("activity_recent", str(snapshot.bot.id)) or {}
@@ -993,7 +1006,9 @@ class Controller:
             and selected.startswith("hunt:")
         ):
             alternatives = [
-                item.id for item in snapshot.actions if item.action == "hunt"
+                item.id
+                for item in snapshot.actions
+                if item.action == "hunt" and item.id in allowed
             ]
             chosen = self.policy.choose(
                 snapshot.bot.id,
@@ -1120,6 +1135,42 @@ class Controller:
                 }
             )
 
+    def _observed_episodes(
+        self, snapshot: Observation, limit: int
+    ) -> list[dict[str, Any]]:
+        combined = isinstance(self.model, CombinedPolicy)
+        facts = [
+            {
+                "kind": "observed_episode",
+                "source": key,
+                "candidate": data["candidate"],
+                "status": data["status"],
+                "reason": data.get("reason", ""),
+                "factual_summary": format_factual_outcome(
+                    str(data["candidate"]),
+                    str(data["status"]),
+                    str(data.get("reason") or ""),
+                    data.get("metrics"),
+                ),
+                "metrics": data.get("metrics", {}),
+            }
+            for key, data in self.store.records("episode", 50)
+            if data.get("bot") == snapshot.bot.id
+            and data.get("terminal")
+            and (
+                not combined
+                or (
+                    data.get("world") == snapshot.world
+                    and data.get("status")
+                    in {"completed", "failed", "rejected", "expired", "cancelled"}
+                )
+            )
+        ][:limit]
+        # The route metrics consume the latest observation for each candidate last.
+        if combined:
+            facts.reverse()
+        return facts
+
     async def _dialogue(self, snapshot: Observation, message: Message) -> None:
         snapshot = self.supervisor.offers(snapshot)
         bot = snapshot.bot.id
@@ -1165,7 +1216,10 @@ class Controller:
         selection: dict[str, Any] | None = None
         tool_call: dict[str, Any] | None = None
         allow_plan = False
-        if route is not None and route.decision in {"act", "clarify"}:
+        if route is not None and (
+            route.decision in {"act", "clarify"}
+            or (isinstance(self.model, CombinedPolicy) and route.reply)
+        ):
             reply_text = route.reply
             candidate_id = route.candidate_id if route.decision == "act" else None
             if route.decision == "act":
@@ -1176,24 +1230,7 @@ class Controller:
                     "probability": route.probability,
                 }
         else:
-            facts = [
-                {
-                    "kind": "observed_episode",
-                    "source": key,
-                    "candidate": data["candidate"],
-                    "status": data["status"],
-                    "reason": data.get("reason", ""),
-                    "factual_summary": format_factual_outcome(
-                        str(data["candidate"]),
-                        str(data["status"]),
-                        str(data.get("reason") or ""),
-                        data.get("metrics"),
-                    ),
-                    "metrics": data.get("metrics", {}),
-                }
-                for key, data in self.store.records("episode", 50)
-                if data.get("bot") == bot and data.get("terminal")
-            ][:3]
+            facts = self._observed_episodes(snapshot, 3)
             hypotheses = [
                 {
                     "kind": "model_hypothesis",

@@ -19,6 +19,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from . import tracing
 from .analytics import Analytics
 from .benchmark_stops import Stops, TelemetryTail
+from .combined import CombinedPolicy
 from .controller import Controller
 from .decision2 import Decision2, Decision2Config, OrderRouter
 from .gateway import GatewayConfiguration, GatewayProvider
@@ -50,6 +51,7 @@ class Configuration(BaseModel):
     model_config = ConfigDict(extra="forbid")
     mode: Literal["shadow", "active"] = "shadow"
     provider: Literal["openai", "fake", "litellm", "native"] = "openai"
+    brain_policy: Literal["standard", "combined"] = "standard"
     socket_directory: Path
     state_file: Path
     budget_file: Path | None = None
@@ -81,6 +83,11 @@ class Configuration(BaseModel):
 
     @model_validator(mode="after")
     def isolated_recording(self) -> "Configuration":
+        if self.brain_policy == "combined" and self.provider not in {
+            "openai",
+            "litellm",
+        }:
+            raise ValueError("combined policy requires an OpenAI or LiteLLM provider")
         if not self.bots and not self.awake_autonomy:
             raise ValueError(
                 "at least one fixed bot is required unless awake_autonomy is enabled"
@@ -420,9 +427,15 @@ async def run(configuration: Configuration, stop: asyncio.Event | None = None) -
             if configuration.benchmark_supervision
             else None
         )
+        model = (
+            CombinedPolicy(provider)
+            if configuration.brain_policy == "combined"
+            and isinstance(provider, Provider)
+            else provider
+        )
         active_controller = Controller(
             store,
-            provider,
+            model,
             send,
             configuration.mode,
             set(configuration.bots),
