@@ -98,9 +98,6 @@ namespace {
 		return status;
 	}
 
-	Json brainOutcome(const std::string &world, uint32_t guid, const std::string &id, const std::string &status, const std::string &reason, Json metrics = Json::object()) {
-		return { { "version", 1 }, { "type", "outcome" }, { "world", world }, { "bot_id", guid }, { "action_id", id }, { "status", status }, { "reason", reason }, { "metrics", metrics } };
-	}
 	void rememberOutcome(botbrain::Session &session, const std::string &id, const Json &outcome) {
 		if (session.outcomes.size() >= 128) {
 			Json running;
@@ -484,8 +481,10 @@ Json BotEngine::observeBrain(BotState &bot) {
 		const uint32_t currentTownId = findNearestTown(position);
 		const auto homeTown = solo ? g_game().map.towns.getTown(currentTownId) : nullptr;
 		const auto homePosition = homeTown ? homeTown->getTemplePosition() : position;
-		const bool awayFromHome = position.z != homePosition.z || Position::getDiagonalDistance(position, homePosition) > 3;
-		if (!solo || (homeTown && homePosition.x && homePosition.y && (health < 80 || (!awakePilot && awayFromHome)))) {
+		const auto homeCheckTile = player->getTile();
+		if (!solo || (homeTown && botbrain::offerSoloRetreat(
+		                 { position.x, position.y, position.z }, { homePosition.x, homePosition.y, homePosition.z },
+		                 homeCheckTile && homeCheckTile->hasFlag(TILESTATE_PROTECTIONZONE), health, awakePilot))) {
 			add("retreat", "retreat", "Disengage and return to the leader or town temple for the next activity", 1500);
 		}
 		if (health >= 80) {
@@ -562,11 +561,11 @@ Json BotEngine::observeBrain(BotState &bot) {
 		}
 	}
 	session.danger = std::max(session.danger, 1.0 - health / 100.0);
-	Json snapshot = { { "version", 1 }, { "type", "observation" }, { "world", brain_->world }, { "sequence", ++session.sequence }, { "captured_ms", botMonoMs() }, { "lease", session.lease }, { "objective_generation", session.generation }, { "mode", brain_->mode }, { "bot", { { "id", bot.guid }, { "name", bot.name }, { "level", player->getLevel() }, { "vocation", bot.vocationId }, { "state", botStateName(bot.state) }, { "position", { position.x, position.y, position.z } }, { "health", health }, { "mana", mana }, { "potions", potions }, { "xp", player->getExperience() }, { "alive", player->getHealth() > 0 } } }, { "party", partyState }, { "autonomous", autonomous }, { "actions", actions }, { "nearby", nearby }, { "messages", session.messages } };
-	snapshot["bot"]["objective"] = session.action;
-	snapshot["bot"]["objective_running"] = !session.actionId.empty();
-	snapshot["bot"]["objective_defeats"] = brainCombat.count(bot.guid) ? brainCombat.at(bot.guid).defeats : 0;
-	return snapshot;
+	return botbrain::observation(brain_->world, ++session.sequence, botMonoMs(), session.lease, session.generation, brain_->mode,
+		botbrain::observationBot(bot.guid, bot.name, player->getLevel(), bot.vocationId, botStateName(bot.state), { position.x, position.y, position.z },
+			health, mana, potions, player->getExperience(), player->getHealth() > 0, session.action, !session.actionId.empty(),
+			brainCombat.count(bot.guid) ? brainCombat.at(bot.guid).defeats : 0),
+		partyState, autonomous, actions, nearby, session.messages);
 }
 
 void BotEngine::finishBrain(BotState &bot, const std::string &status, const std::string &reason) {
@@ -607,7 +606,7 @@ void BotEngine::finishBrain(BotState &bot, const std::string &status, const std:
 		const auto potionDelta = player ? static_cast<int64_t>(brainPotions(player)) - session.potions : 0;
 		auto leader = player && player->getParty() ? player->getParty()->getLeader() : nullptr;
 		const double distance = player && leader ? Position::getDiagonalDistance(player->getPosition(), leader->getPosition()) : 0;
-		auto outcome = brainOutcome(brain_->world, bot.guid, session.actionId, status, reason, { { "elapsed_seconds", elapsed }, { "level", player ? player->getLevel() : 1 }, { "party_size", player && player->getParty() ? player->getParty()->getMemberCount() + 1 : 1 }, { "xp_delta", xp }, { "defeats_delta", brainCombat.count(bot.guid) ? brainCombat.at(bot.guid).defeats : 0 }, { "supply_delta", potionDelta }, { "party_distance", distance }, { "progress", status == "completed" ? 1.0 : 0.0 }, { "danger", session.danger }, { "deaths", reason == "death" || reason == "party_death" ? 1.0 : 0.0 } });
+		auto outcome = botbrain::outcome(brain_->world, bot.guid, session.actionId, status, reason, { { "elapsed_seconds", elapsed }, { "level", player ? player->getLevel() : 1 }, { "party_size", player && player->getParty() ? player->getParty()->getMemberCount() + 1 : 1 }, { "xp_delta", xp }, { "defeats_delta", brainCombat.count(bot.guid) ? brainCombat.at(bot.guid).defeats : 0 }, { "supply_delta", potionDelta }, { "party_distance", distance }, { "progress", status == "completed" ? 1.0 : 0.0 }, { "danger", session.danger }, { "deaths", reason == "death" || reason == "party_death" ? 1.0 : 0.0 } });
 		if (session.action == "retreat" && player && !player->getParty() && brain_->isAutonomous(bot.guid)) {
 			const auto &at = player->getPosition();
 			const auto tile = player->getTile();
@@ -875,7 +874,7 @@ void BotEngine::tickBrain() {
 		}
 		session.offers.push_back(snapshot);
 		brain_->channel->send(snapshot);
-		if (!session.actionId.empty() && now - session.started > (session.action == "hunt" ? 1800000 : (session.action == "retreat" && session.retreatScript != 0 ? 600000 : 300000))) {
+		if (!session.actionId.empty() && now - session.started > botbrain::objectiveTimeoutMs(session.action, session.retreatLimit)) {
 			finishBrain(*bot, "failed", "objective_timeout");
 		}
 	}
@@ -909,7 +908,7 @@ void BotEngine::tickBrain() {
 						}
 					}
 				}
-				brain_->channel->send(released ? *released : brainOutcome(brain_->world, guid, id, "rejected", "unknown_action"));
+				brain_->channel->send(released ? *released : botbrain::outcome(brain_->world, guid, id, "rejected", "unknown_action"));
 				continue;
 			}
 			if (!brain_->hasPilot(guid)) {
@@ -982,7 +981,7 @@ void BotEngine::tickBrain() {
 				error = "controller_unavailable";
 			}
 			if (!error.empty()) {
-				brain_->channel->send(brainOutcome(brain_->world, guid, id, "rejected", error));
+				brain_->channel->send(botbrain::outcome(brain_->world, guid, id, "rejected", error));
 				continue;
 			}
 			const auto candidate = packet.at("candidate_id").get<std::string>();
@@ -1003,12 +1002,12 @@ void BotEngine::tickBrain() {
 					}
 				}
 				if (partyAlreadyGuiding) {
-					brain_->channel->send(brainOutcome(brain_->world, guid, id, "rejected", "candidate_no_longer_eligible"));
+					brain_->channel->send(botbrain::outcome(brain_->world, guid, id, "rejected", "candidate_no_longer_eligible"));
 					continue;
 				}
 			}
 			if (action == "continue") {
-				auto outcome = brainOutcome(brain_->world, guid, id, "completed", "continuing");
+				auto outcome = botbrain::outcome(brain_->world, guid, id, "completed", "continuing");
 				rememberOutcome(session, id, outcome);
 				brain_->channel->send(outcome);
 				continue;
@@ -1022,15 +1021,27 @@ void BotEngine::tickBrain() {
 					bot->getPlayer()->setAttackedCreature(target);
 					bot->huntTargetId = target->getID();
 				}
-				auto outcome = brainOutcome(brain_->world, guid, id, "completed", "preference_applied");
+				auto outcome = botbrain::outcome(brain_->world, guid, id, "completed", "preference_applied");
 				rememberOutcome(session, id, outcome);
 				brain_->channel->send(outcome);
 				continue;
 			}
-			const auto town = g_game().map.towns.getTown(findNearestTown(bot->getPlayer()->getPosition()));
+			const auto at = bot->getPlayer()->getPosition();
+			auto town = g_game().map.towns.getTown(findNearestTown(at));
+			if (action == "retreat" && session.lastHuntScript && !bot->getPlayer()->getParty() && brain_->isAutonomous(guid)) {
+				const auto hunt = std::ranges::find(huntScripts_, session.lastHuntScript, &HuntScript::id);
+				if (hunt != huntScripts_.end() && hunt->enabled && !hunt->isQuest && hunt->scriptCategory == "hunt") {
+					if (const auto origin = g_game().map.towns.getTown(hunt->townId)) {
+						const auto temple = origin->getTemplePosition();
+						if (botbrain::linkedHuntReturn({ at.x, at.y, at.z }, { temple.x, temple.y, temple.z }, hunt->travelFromWaypoints, routePoint)) {
+							town = origin;
+						}
+					}
+				}
+			}
 			const auto home = town ? town->getTemplePosition() : bot->getPlayer()->getPosition();
 			if (action == "retreat" && !bot->getPlayer()->getParty() && (!town || !home.x || !home.y)) {
-				brain_->channel->send(brainOutcome(brain_->world, guid, id, "rejected", "candidate_no_longer_eligible"));
+				brain_->channel->send(botbrain::outcome(brain_->world, guid, id, "rejected", "candidate_no_longer_eligible"));
 				continue;
 			}
 			finishBrain(*bot, "cancelled", "new_objective");
@@ -1069,7 +1080,8 @@ void BotEngine::tickBrain() {
 			if (action == "retreat" && !bot->getPlayer()->getParty() && brain_->isAutonomous(guid)) {
 				session.retreatScript = 0;
 				session.retreatWaypoint = 0;
-				const auto &pos = bot->currentPos;
+				session.retreatLimit = 0;
+				const auto &pos = at;
 				if (pos.z != home.z || Position::getDiagonalDistance(pos, home) > 8) {
 					std::vector<botbrain::RetreatRouteCandidate> candidates;
 					candidates.reserve(huntScripts_.size());
@@ -1112,7 +1124,7 @@ void BotEngine::tickBrain() {
 				plannerReplan(*bot, bot->getPlayer());
 				s_fcConsecutiveFailures.erase(guid);
 			}
-			auto outcome = brainOutcome(brain_->world, guid, id, "accepted", "objective_started");
+			auto outcome = botbrain::outcome(brain_->world, guid, id, "accepted", "objective_started");
 			rememberOutcome(session, id, outcome);
 			brain_->channel->send(outcome);
 		} catch (const std::exception &) {
@@ -1151,20 +1163,54 @@ bool BotEngine::brainSafetyPause(BotState &bot) {
 
 bool BotEngine::resumeRetreat(BotState &bot, const Position &home, int64_t now) {
 	auto &session = brain_->sessions[bot.guid];
-	const auto scriptId = session.retreatScript ? session.retreatScript : session.lastHuntScript;
-	if (!scriptId || bot.pendingWalkPauseEventId != 0) return false;
+	auto scriptId = session.retreatScript ? session.retreatScript : session.lastHuntScript;
+	if ((!scriptId && session.retreatLimit) || bot.pendingWalkPauseEventId != 0) return false;
 	const auto player = bot.getPlayer();
 	if (!player || player->isRemoved() || player->getHealth() <= 0) return false;
 	const auto at = player->getPosition();
 	if (at != bot.currentPos) return false;
 
 	using Step = botbrain::RetreatProgress::Step;
+	const bool unassigned = !session.retreatScript && !session.retreatLimit;
+	const bool landed = unassigned && session.retreatProgress.changedFloor(at.z);
 	const auto decision = session.retreatProgress.observe({ at.x, at.y, at.z }, now);
-	if (decision == Step::Wait) return false;
+	if (decision == Step::Wait && !landed) return false;
 	if (decision == Step::Exhausted) {
 		plannerReplan(bot, player);
 		finishBrain(bot, "failed", "return_route_unavailable");
 		return true;
+	}
+
+	const auto classify = [](const Waypoint &wp) {
+		using Kind = botbrain::ReturnTile;
+		if ((wp.type != WaypointType::NODE && wp.type != WaypointType::STAND) || wp.itemId || !wp.extraData.empty()) return Kind::Blocked;
+		const auto tile = g_game().map.getTile(wp.pos);
+		if (!tile || tile->hasFlag(TILESTATE_TELEPORT)) return Kind::Blocked;
+		if (tile->hasFlag(TILESTATE_FLOORCHANGE)) {
+			return tile->hasFlag(TILESTATE_FLOORCHANGE_DOWN) ? Kind::Downstairs : Kind::Upstairs;
+		}
+		if (wp.isWalkOnFc) return Kind::Blocked;
+		return wp.type == WaypointType::NODE ? Kind::Node : Kind::Stand;
+	};
+	// Some caves have no authored return on the starting floor. On landing or
+	// after a measured stall, consider the nearest plain node of a route to this temple.
+	// Do not restart a spent prefix, or look past an interaction to find a node.
+	std::optional<size_t> landing;
+	if (unassigned && (landed || !scriptId || at.z != home.z)) {
+		int32_t best = std::numeric_limits<int32_t>::max();
+		for (const auto &candidate : huntScripts_) {
+			if (!candidate.enabled || !candidate.id || candidate.isQuest || candidate.scriptCategory != "hunt") continue;
+			const auto &route = candidate.travelFromWaypoints;
+			const auto node = botbrain::nearbyReturnNode(route, { at.x, at.y, at.z },
+			                                          { home.x, home.y, home.z }, routePoint, classify);
+			if (!node) continue;
+			const auto distance = Position::getDiagonalDistance(route[*node].pos, at);
+			if (distance > best || (distance == best && candidate.id >= scriptId)) continue;
+			best = distance;
+			scriptId = candidate.id;
+			landing = node;
+		}
+		if (!landing && (landed || !scriptId)) return false;
 	}
 
 	const auto script = std::ranges::find(huntScripts_, scriptId, &HuntScript::id);
@@ -1176,26 +1222,35 @@ bool BotEngine::resumeRetreat(BotState &bot, const Position &home, int64_t now) 
 	// A hunt may end on a floor with no return points. Reattach on the
 	// observed floor, including a stair the follower may already have skipped.
 	const auto cursor = session.retreatScript ? session.retreatWaypoint : limit;
-	const auto index = botbrain::retreatAnchor(steps, limit, cursor, { at.x, at.y, at.z },
-	                                          { home.x, home.y, home.z }, routePoint, [](const Waypoint &wp) {
-		using Kind = botbrain::ReturnTile;
-		if ((wp.type != WaypointType::NODE && wp.type != WaypointType::STAND) || wp.itemId || !wp.extraData.empty()) return Kind::Blocked;
-		const auto tile = g_game().map.getTile(wp.pos);
-		if (!tile || tile->hasFlag(TILESTATE_TELEPORT)) return Kind::Blocked;
-		if (tile->hasFlag(TILESTATE_FLOORCHANGE)) {
-			return tile->hasFlag(TILESTATE_FLOORCHANGE_DOWN) ? Kind::Downstairs : Kind::Upstairs;
-		}
-		if (wp.isWalkOnFc) return Kind::Blocked;
-		return wp.type == WaypointType::NODE ? Kind::Node : Kind::Stand;
-	});
+	const auto index = landing ? landing : botbrain::retreatAnchor(
+		steps, limit, cursor, { at.x, at.y, at.z }, { home.x, home.y, home.z }, routePoint, classify);
 	if (!index) return false;
 
-	// Leave the stair pending until the follower observes the landing.
-	plannerReplan(bot, player);
-	bool searched = false;
-	const bool started = goToWide(bot, steps[*index].pos, 0, "BRAIN_RET", &searched);
-	if (searched) session.retreatProgress.recordSearch();
-	if (!started) return true;
+	if (landing) {
+		// The cross-floor planner may have just used its wide-search allowance.
+		// A nearby node needs only a bounded local path, before the next hop starts.
+		std::vector<Direction> path;
+		if (!player->getPathTo(steps[*index].pos, path, 0, 0, true, false, 12) || path.empty()) return false;
+		plannerReplan(bot, player);
+		issueAutoWalk(bot, player, path);
+	} else {
+		// Leave the stair pending until the follower observes the landing.
+		plannerReplan(bot, player);
+		bool searched = false;
+		auto path = botbrain::RetreatPath::Unavailable;
+		const bool started = goToWide(bot, steps[*index].pos, 0, "BRAIN_RET", &searched, &path);
+		if (searched) {
+			session.retreatProgress.recordSearch();
+			// A corridor can close around the player after a partial walk.
+			// Reuse the waypoint follower's adjacent blocker handling only
+			// after an actual search failed, never on a deferral or a detour.
+			if (!started && path == botbrain::RetreatPath::Blocked) {
+				tryAttackBlockingMonster(bot, &steps[*index].pos);
+			}
+		}
+		// Approaching a blocked passage does not establish a route to the anchor.
+		if (!started || path != botbrain::RetreatPath::Complete) return true;
+	}
 	session.retreatScript = scriptId;
 	session.retreatWaypoint = *index;
 	session.retreatLimit = limit;
@@ -1203,7 +1258,7 @@ bool BotEngine::resumeRetreat(BotState &bot, const Position &home, int64_t now) 
 	bot.pathFailCount = 0;
 	session.alternateHome.reset();
 	session.failedArrival.reset();
-	castLog(bot, fmt::format("BRAIN: resumed return script {} wp {} after stall", scriptId, *index));
+	castLog(bot, fmt::format("BRAIN: resumed return script {} wp {}", scriptId, *index));
 	return true;
 }
 
@@ -1288,9 +1343,11 @@ bool BotEngine::brainPartyMove(BotState &bot, const Position &leaderPosition) {
 		const bool solo = !player->getParty() && brain_->isAutonomous(bot.guid);
 		const bool soloRetreat = solo && session.action == "retreat";
 		const auto &at = player->getPosition();
+		const auto arrivalTile = player->getTile();
 		const bool arrived = soloRetreat
 		    ? botbrain::atTemple({ at.x, at.y, at.z }, { leaderPosition.x, leaderPosition.y, leaderPosition.z },
-		                         !player->isRemoved() && player->getHealth() > 0)
+		                         !player->isRemoved() && player->getHealth() > 0,
+		                         arrivalTile && arrivalTile->hasFlag(TILESTATE_PROTECTIONZONE))
 		    : bot.currentPos.z == leaderPosition.z && Position::getDiagonalDistance(bot.currentPos, leaderPosition) <= 3;
 		if (arrived) {
 			if (now - session.started >= 5000) {
@@ -1321,9 +1378,19 @@ bool BotEngine::brainPartyMove(BotState &bot, const Position &leaderPosition) {
 					if (bot.currentPos.z != next.pos.z && !next.isWalkOnFc) {
 						if (planScopedWalk(bot, next.pos, 1)) return true;
 					} else {
+						// The return crossing can need the same floor detour as the outbound
+						// walk. Keep the cursor on the original node until actual arrival.
+						// Leave the wide-search cooldown to resumeRetreat's stall watchdog.
+						if (session.retreatScript == session.lastHuntScript && session.skipped > 0
+						    && next.type == WaypointType::NODE && !next.itemId && next.extraData.empty() && !next.isWalkOnFc
+						    && Position::getDiagonalDistance(bot.currentPos, next.pos) > 1
+						    && planScopedWalk(bot, next.pos, 1)) {
+							return true;
+						}
 						clearPlannerWalk(bot.guid);
 						WaypointFollowConfig config;
 						config.logPrefix = "BRAIN_RET";
+						config.trackMovementProgress = session.retreatScript == session.lastHuntScript;
 						// The follower can consume multiple points per call. Never expose
 						// a subsequent intercity transport, even on the final tick.
 						std::vector<Waypoint> prefix;
@@ -1337,7 +1404,8 @@ bool BotEngine::brainPartyMove(BotState &bot, const Position &leaderPosition) {
 				}
 				session.retreatScript = 0;
 				session.retreatWaypoint = 0;
-				session.retreatLimit = 0;
+				// Retain the admitted prefix length until finishBrain. Clearing the
+				// cursor must not shorten an active retreat's deadline on its home leg.
 				session.skipped = 0;
 				clearPlannerWalk(bot.guid);
 				return true; // issue the independent home leg on the next movement tick
@@ -1352,7 +1420,7 @@ bool BotEngine::brainPartyMove(BotState &bot, const Position &leaderPosition) {
 					return true;
 				}
 				session.failedArrival = target;
-			} else if (planScopedWalk(bot, leaderPosition, 2)) {
+			} else if (planScopedWalk(bot, leaderPosition, soloRetreat ? 0 : 2)) {
 				return true;
 			}
 			session.alternateHome = botbrain::alternativeArrival(
@@ -1360,7 +1428,9 @@ bool BotEngine::brainPartyMove(BotState &bot, const Position &leaderPosition) {
 				{ leaderPosition.x, leaderPosition.y, leaderPosition.z },
 				[&](const botbrain::RetreatWaypoint &tile) {
 					const Position at(tile.x, tile.y, tile.z);
-					return !isWalkOnFcTile(at) && !isUnsafeWakeTile(bot, at) && g_game().map.canWalkTo(player, at);
+					const auto candidate = g_game().map.getTile(at);
+					return (!soloRetreat || (candidate && candidate->hasFlag(TILESTATE_PROTECTIONZONE)))
+					    && !isWalkOnFcTile(at) && !isUnsafeWakeTile(bot, at) && g_game().map.canWalkTo(player, at);
 				}, session.failedArrival);
 			if (session.alternateHome) {
 				plannerReplan(bot, player);
@@ -1520,8 +1590,23 @@ bool BotEngine::brainPartyMove(BotState &bot, const Position &leaderPosition) {
 			}
 			return true;
 		}
+		const bool autonomous = !player->getParty() && brain_->isAutonomous(bot.guid);
+		// Even a same-floor leg can require stairs. Try the planner at a plain
+		// entry (Yalahar), or after a real path miss farther on (Port Hope).
+		// Leave interactions and arrival acknowledgement to the follower.
+		const auto &step = waypoints[index];
+		const bool node = step.type == WaypointType::NODE;
+		if (autonomous && outbound && (node || step.type == WaypointType::STAND)
+		    && !step.isWalkOnFc && !step.itemId && step.extraData.empty()
+		    && botbrain::needsHuntApproach({ bot.currentPos.x, bot.currentPos.y, bot.currentPos.z },
+		                                   routePoint(step), index, session.skipped, node)
+		    && planScopedWalk(bot, step.pos, node ? 1 : 0)) {
+			return true;
+		}
 		clearPlannerWalk(bot.guid);
 		WaypointFollowConfig config;
+		config.trackMovementProgress = autonomous;
+		config.wideSearchOnFail = autonomous;
 		config.logPrefix = "BRAIN";
 		auto result = followWaypoints(bot, waypoints, index, session.skipped, config);
 		session.waypoint = outbound ? index : script.travelToWaypoints.size() + index;

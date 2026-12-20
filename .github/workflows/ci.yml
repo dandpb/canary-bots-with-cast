@@ -52,6 +52,10 @@ jobs:
         # test_m5_persistence_contract.py needs an ARM64 LuaJIT process with
         # libcrypto.so.3; runners are AMD64 (tests/fixture/README.md).
         run: python -m pytest tests/fixture --ignore=tests/fixture/test_m5_persistence_contract.py -q
+      - name: Secondary reflection block (offline)
+        # Compiles the Game::combatBlockHit reflection excerpt with the
+        # runner-provided g++; no server build is needed.
+        run: python tests/standalone/test_secondary_reflection.py --compiler g++
       - name: Ruff lint
         run: ruff check deployment/brain/src deployment/brain/tests
       - name: Ruff format

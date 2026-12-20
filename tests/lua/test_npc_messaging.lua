@@ -14,16 +14,13 @@ local function test(name, fn)
 	end
 end
 
+-- Route through the global assert so tools/qa/run_lua.lua counts every check.
 local function assert_true(val, msg)
-	if not val then
-		error(msg or "expected true, got " .. tostring(val), 2)
-	end
+	assert(val, msg or "expected true, got " .. tostring(val))
 end
 
 local function assert_false(val, msg)
-	if val then
-		error(msg or "expected false, got " .. tostring(val), 2)
-	end
+	assert(not val, msg or "expected false, got " .. tostring(val))
 end
 
 -- Stub globals required by npc.lua

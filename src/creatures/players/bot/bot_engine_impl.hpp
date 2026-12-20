@@ -5757,6 +5757,7 @@ private:
 	// BOT_RESCUE_TELEPORT); a deferred one lives in pendingRescues_ and owns the bot's tick
 	// (tickPendingRescue) until it can jump unseen, or the deadline passes.
 	struct PendingRescue {
+		uint32_t templeTown = 0;
 		Position dest;
 		bool push = true;
 		const char* site = "";
@@ -5770,7 +5771,7 @@ private:
 		uint64_t direct = 0, offscreen = 0, deferred = 0, hidden = 0, fallback = 0, dropped = 0;
 	} rescueStats_;
 	ReturnValue rescueTeleport(BotState& bot, const std::shared_ptr<Player>& player, const Position& dest,
-		bool push, const char* site);
+		bool push, const char* site, uint32_t templeTown = 0);
 	void executePendingRescue(BotState& bot, const std::shared_ptr<Player>& player, const Position& landing,
 		const char* how);
 	bool tickPendingRescue(BotState& bot);
@@ -5899,7 +5900,7 @@ private:
 	// One unchunked wide search, bounded per bot (cooldown) and per tick (global cap). Callers:
 	// PLEG, planScopedWalk's ZLEG and the FC machine's planned-hop ZLEG (#130) -- the last is NOT a
 	// rare caller, see the definition. `site` labels the log line (the leg's logPrefix).
-	bool goToWide(BotState& bot, const Position& target, int32_t maxDist, const char* site = nullptr, bool* searched = nullptr);
+	bool goToWide(BotState& bot, const Position& target, int32_t maxDist, const char* site = nullptr, bool* searched = nullptr, botbrain::RetreatPath* retreat = nullptr);
 	bool isAtPosition(const Position& a, const Position& b, int32_t range = 3) const;
 	bool tryOpenDoors(BotState& bot, const std::shared_ptr<Player>& player, const Position& targetPos);
 	bool tryOpenDoorAt(BotState& bot, const std::shared_ptr<Player>& player, const Position& doorPos);
@@ -5960,7 +5961,7 @@ private:
 		size_t& waypointIdx, uint32_t& skipCount, const WaypointFollowConfig& config);
 
 	// Monster blocking
-	bool tryAttackBlockingMonster(BotState& bot);
+	bool tryAttackBlockingMonster(BotState& bot, const Position* toward = nullptr);
 
 	// NPC blocking — squeeze past an NPC standing in a narrow corridor when A* has
 	// found no route around it (e.g. Roshamuul temple). See implementation for the
@@ -6192,7 +6193,10 @@ private:
 	bool pvpRunPendingWall(BotState& bot);                             // two-tick: place wall on vacated tile
 
 	// Teleport helpers
-	void teleportToTemple(BotState& bot, bool rescue = true);
+	bool soloExplorer(const BotState& bot) const;
+	uint32_t recoveryTownId(BotState& bot, uint32_t scriptId);
+	Position recoveryLanding(BotState& bot, uint32_t townId);
+	void teleportToTemple(BotState& bot, bool rescue = true, uint32_t previousScript = 0);
 
 	// Cast: turn the bot's broadcast on and re-assert its cast_broadcasters row (async). The ONE
 	// switch every path that brings a bot back into the world goes through -- activateBot, wakeBot

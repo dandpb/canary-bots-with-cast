@@ -35,8 +35,29 @@ namespace botbrain {
 		return std::max(std::abs(a.x - b.x), std::abs(a.y - b.y));
 	}
 
-	inline bool atTemple(const RetreatWaypoint &at, const RetreatWaypoint &temple, bool alive) {
-		return alive && temple.x && temple.y && at.x && at.y && at.z == temple.z && routeDistance(at, temple) <= 3;
+	inline bool atTemple(const RetreatWaypoint &at, const RetreatWaypoint &temple, bool alive, bool protectedTile) {
+		return alive && protectedTile && temple.x && temple.y && at.x && at.y && at.z == temple.z && routeDistance(at, temple) <= 3;
+	}
+
+	// The Event Room is a respawn town without exits in the navigation catalog.
+	inline constexpr uint32_t eventRoomTown = 23;
+
+	template <typename Accept>
+	uint32_t recoveryTown(uint32_t huntTown, uint32_t navigationTown, uint32_t home, Accept accept) {
+		for (const auto id : { huntTown, navigationTown, home }) {
+			if (id && id != eventRoomTown && accept(id)) {
+				return id;
+			}
+		}
+		return 0;
+	}
+
+	// A wounded solo bot still needs a way out of danger, but once it
+	// reaches protected ground near home another retreat is a no-op.
+	inline bool offerSoloRetreat(const RetreatWaypoint &at, const RetreatWaypoint &home,
+	                             bool protectedTile, int32_t health, bool awakePilot) {
+		return home.x && home.y && (health < 80 || !awakePilot)
+		    && !atTemple(at, home, true, protectedTile);
 	}
 
 	// Static admission is intentionally linear in the authored legs. No graph searches
@@ -60,6 +81,26 @@ namespace botbrain {
 			previous = next;
 		}
 		return previous.z == home.z && routeDistance(previous, home) <= 120 ? steps.size() : 0;
+	}
+
+	inline bool needsHuntApproach(const RetreatWaypoint &at, const RetreatWaypoint &step, size_t index, uint32_t misses, bool node) {
+		if (step.teleport || step.z != at.z || (misses == 0 && (index != 0 || !node))) return false;
+		return routeDistance(at, step) > (node ? 1 : 0);
+	}
+
+	// A cave can be closer to another town across the water. Trust the
+	// authored temple only while the player can rejoin this hunt's return.
+	inline constexpr int32_t returnAttachDistance = 60;
+
+	template <typename Steps, typename Project>
+	bool linkedHuntReturn(const RetreatWaypoint &at, const RetreatWaypoint &home, const Steps &steps, Project point) {
+		if (!home.x || !home.y || !at.x || !at.y) return false;
+		const auto limit = returnPrefix(steps, home, point);
+		for (size_t i = 0; i < limit; ++i) {
+			const auto step = point(steps[i]);
+			if (step.z == at.z && routeDistance(step, at) <= returnAttachDistance) return true;
+		}
+		return false;
 	}
 
 	struct HuntRouteCheck {
@@ -197,6 +238,13 @@ namespace botbrain {
 		int64_t deadline = 0;
 	};
 
+	inline int64_t objectiveTimeoutMs(const std::string &action, size_t admittedReturnSteps) {
+		if (action == "hunt") return 1800000;
+		return action == "retreat" && admittedReturnSteps != 0 ? 600000 : 300000;
+	}
+
+	enum class RetreatPath { Unavailable, Blocked, Approach, Complete };
+
 	// Queue consumption is not proof of motion. Allow small combat jitter and
 	// leave enough time between retries for the shared wide-search cooldown.
 	struct RetreatProgress {
@@ -214,6 +262,8 @@ namespace botbrain {
 			return Step::Search;
 		}
 
+		bool changedFloor(uint8_t floor) const { return next != 0 && anchor.z != floor; }
+
 		void recordSearch() { ++attempts; }
 
 	private:
@@ -225,6 +275,30 @@ namespace botbrain {
 	// Search a local stretch of the admitted prefix. The caller must still
 	// prove reachability with the live pathfinder before changing the cursor.
 	enum class ReturnTile { Blocked, Node, Stand, Upstairs, Downstairs };
+
+	// No route on the original floor. A nearby plain node is only a candidate:
+	// the caller still has to find a complete path to it on the live map.
+	template <typename Steps, typename Project, typename Classify>
+	std::optional<size_t> nearbyReturnNode(const Steps &steps, const RetreatWaypoint &at,
+	                                      const RetreatWaypoint &home, Project point, Classify classify) {
+		const auto limit = returnPrefix(steps, home, point);
+		constexpr int32_t radius = 8;
+		if (!limit || routeDistance(point(steps[limit - 1]), home) > radius) return std::nullopt;
+		int32_t nearest = radius + 1;
+		size_t node = limit;
+		for (size_t i = 0; i < limit; ++i) {
+			const auto p = point(steps[i]);
+			if (p.z != at.z) continue;
+			const auto distance = routeDistance(p, at);
+			if (distance < nearest) {
+				node = i;
+				nearest = distance;
+			}
+		}
+		// Never skip an interaction just to find a plain node beyond it.
+		if (node == limit || !nearest || classify(steps[node]) != ReturnTile::Node) return std::nullopt;
+		return node;
+	}
 
 	template <typename Steps, typename Project, typename Classify>
 	std::optional<size_t> retreatAnchor(const Steps &steps, size_t limit, size_t cursor,
@@ -284,7 +358,7 @@ namespace botbrain {
 		const RetreatWaypoint &home,
 		uint32_t preferredScriptId,
 		const std::vector<RetreatRouteCandidate> &candidates,
-		int32_t maxAttachDist = 60,
+		int32_t maxAttachDist = returnAttachDistance,
 		int32_t maxTownEndDist = 120
 	) {
 		const int32_t currentHomeDist = routeDistance(pos, home);
@@ -712,6 +786,26 @@ namespace botbrain {
 		         { "captured_ms", captured }, { "issued_sequence", issued }, { "accepted_sequence", accepted },
 		         { "pending_frames", pendingFrames }, { "pending_bytes", pendingBytes },
 		         { "overflow_frames", overflowFrames }, { "discarded_frames", discardedFrames } };
+	}
+
+	// Each packet type the wire fixture covers (observation, telemetry,
+	// telemetry_status and outcome) starts from a builder here, so the fixture
+	// (tests/contracts/brain-wire.jsonl) can rebuild each sample with the same
+	// builder the live engine calls. The fixture compares the keys these builders
+	// write. It does not cover keys the engine adds afterwards (run_nonce,
+	// fence_nonce and fault, in bot_brain_channel.hpp), the keys of nested objects
+	// the engine assembles itself and passes in, nor the two game-to-worker packets
+	// written entirely inline, hello and the telemetry_admitted reply.
+	inline nlohmann::json observationBot(uint32_t guid, const std::string &name, uint32_t level, uint8_t vocation, const std::string &state, const nlohmann::json &position, int health, int mana, uint32_t potions, uint64_t xp, bool alive, const std::string &objective, bool objectiveRunning, uint32_t objectiveDefeats) {
+		return { { "id", guid }, { "name", name }, { "level", level }, { "vocation", vocation }, { "state", state }, { "position", position }, { "health", health }, { "mana", mana }, { "potions", potions }, { "xp", xp }, { "alive", alive }, { "objective", objective }, { "objective_running", objectiveRunning }, { "objective_defeats", objectiveDefeats } };
+	}
+
+	inline nlohmann::json observation(const std::string &world, uint64_t sequence, int64_t captured, const std::string &lease, uint32_t objectiveGeneration, const std::string &mode, const nlohmann::json &bot, const nlohmann::json &party, bool autonomous, const nlohmann::json &actions, const nlohmann::json &nearby, const nlohmann::json &messages) {
+		return { { "version", 1 }, { "type", "observation" }, { "world", world }, { "sequence", sequence }, { "captured_ms", captured }, { "lease", lease }, { "objective_generation", objectiveGeneration }, { "mode", mode }, { "bot", bot }, { "party", party }, { "autonomous", autonomous }, { "actions", actions }, { "nearby", nearby }, { "messages", messages } };
+	}
+
+	inline nlohmann::json outcome(const std::string &world, uint32_t guid, const std::string &actionId, const std::string &status, const std::string &reason, const nlohmann::json &metrics = nlohmann::json::object()) {
+		return { { "version", 1 }, { "type", "outcome" }, { "world", world }, { "bot_id", guid }, { "action_id", actionId }, { "status", status }, { "reason", reason }, { "metrics", metrics } };
 	}
 
 	// Used by both the live candidate projector and the movement guard.

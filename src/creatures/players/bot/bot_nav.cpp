@@ -139,7 +139,7 @@ static bool botGetPathMatchingCond(
 	const FrozenPathingConditionCall& pathCondition,
 	const FindPathParams& fpp,
 	int32_t maxNodes = BotAStarNodes::BOT_MAX_NODES,
-	const Position* startOverride = nullptr, std::string* searchNote = nullptr)
+	const Position* startOverride = nullptr, std::string* searchNote = nullptr, botbrain::RetreatPath* retreat = nullptr)
 {
 	Position pos = startOverride ? *startOverride : creature->getPosition();
 	Position endPos;
@@ -175,11 +175,25 @@ static bool botGetPathMatchingCond(
 
 	uint_fast16_t cntDirs = 0;
 	const AStarNode* found = nullptr;
+	// A temporarily occupied passage may cut the retreat off from its exit.
+	// Reuse this search only. Do not approach across floors or on budget exhaustion.
+	const AStarNode* approach = nullptr;
+	auto closest = std::max(sX, sY) - 1;
+	if (retreat) *retreat = botbrain::RetreatPath::Unavailable;
 
 	do {
 		AStarNode* n = nodes.getBestNode();
 		if (!n) {
 			if (found) break;
+			if (approach) {
+				found = approach;
+				endPos = startPos;
+				endPos.x = approach->x;
+				endPos.y = approach->y;
+				*retreat = botbrain::RetreatPath::Approach;
+				break;
+			}
+			if (retreat) *retreat = botbrain::RetreatPath::Blocked;
 			trace("frontier_exhausted");
 			return false;
 		}
@@ -192,6 +206,14 @@ static bool botGetPathMatchingCond(
 			found = n;
 			endPos = pos;
 			if (bestMatch == 0) break;
+		}
+
+		if (retreat && startPos.z == targetPos.z) {
+			const auto distance = std::max(std::abs(targetPos.getX() - x), std::abs(targetPos.getY() - y));
+			if (distance < closest) {
+				closest = distance;
+				approach = n;
+			}
 		}
 
 		++cntDirs;
@@ -233,7 +255,9 @@ static bool botGetPathMatchingCond(
 				extraCost = neighborNode->c;
 			} else {
 				const auto& tile = g_game().map.canWalkTo(creature, pos);
-				if (!tile) continue;
+				// Normal bot searches allow pushing movable items. A stalled retreat
+				// needs a detour that does not require a successful push.
+				if (!tile || (retreat && tile->hasFlag(TILESTATE_BLOCKSOLID))) continue;
 				extraCost = AStarNodes::getTileWalkCost(creature, tile);
 			}
 
@@ -261,7 +285,8 @@ static bool botGetPathMatchingCond(
 		trace("no_match");
 		return false;
 	}
-	trace("reached");
+	if (retreat && *retreat == botbrain::RetreatPath::Unavailable) *retreat = botbrain::RetreatPath::Complete;
+	trace(retreat && *retreat == botbrain::RetreatPath::Approach ? "approach" : "reached");
 
 	int_fast32_t prevx = endPos.x;
 	int_fast32_t prevy = endPos.y;
@@ -709,7 +734,8 @@ static int64_t plannerWpStuckMs(const Position& from, const Position& to) {
 //     no cooldown charged, retried by the caller on a later tick -- so N bots dead-ending on the same
 //     leg in the same tick cost two searches, not N.
 // Always-on cost line: "[WIDE] 60s ..." from the tick loop's 60 s block.
-bool BotEngine::goToWide(BotState& bot, const Position& target, int32_t maxDist, const char* site, bool* searched) {
+bool BotEngine::goToWide(BotState& bot, const Position& target, int32_t maxDist, const char* site, bool* searched, botbrain::RetreatPath* retreat) {
+	if (retreat) *retreat = botbrain::RetreatPath::Unavailable;
 	if (searched) *searched = false;
 	lastWideDeferred_ = false;
 	auto player = bot.getPlayer();
@@ -759,7 +785,7 @@ bool BotEngine::goToWide(BotState& bot, const Position& target, int32_t maxDist,
 	std::vector<Direction> dirList;
 	const auto t0 = std::chrono::steady_clock::now();
 	const bool ok = botGetPathMatchingCond(player, target, dirList,
-		FrozenPathingConditionCall(target), fpp, BotAStarNodes::BOT_MAX_NODES);
+		FrozenPathingConditionCall(target), fpp, BotAStarNodes::BOT_MAX_NODES, nullptr, nullptr, retreat);
 	const int64_t us = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - t0).count();
 	if (allowFc) player->clearBotAllowFcPos();
 	s_wide60sRuns++;
@@ -777,9 +803,10 @@ bool BotEngine::goToWide(BotState& bot, const Position& target, int32_t maxDist,
 	}
 	s_legWideOk++;
 	s_wide60sOk++;
-	audPath.ok("wide", dirList.size());
+	audPath.ok(retreat && *retreat == botbrain::RetreatPath::Approach ? "approach" : "wide", dirList.size());
 	nextAllowed = now + WIDE_SEARCH_SUCCESS_GAP_MS;
 	botStartAutoWalk(bot, player, dirList);
+	if (retreat && *retreat == botbrain::RetreatPath::Approach) return true;
 	castLog(bot, fmt::format("{}: wide search rescued the leg to ({},{},{}) — {} steps",
 		label, target.x, target.y, target.z, dirList.size()));
 	return true;

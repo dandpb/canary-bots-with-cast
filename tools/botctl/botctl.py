@@ -79,7 +79,7 @@ class Channel:
         return self.cli._read_result(cmd_id) if rows and rows[0][0] == "1" else None
 
     def drop_unprocessed(self, cmd_id: int) -> None:
-        sql = f"DELETE FROM bot_commands WHERE id = {int(cmd_id)} AND processed = 0"
+        sql = f"DELETE FROM bot_commands WHERE id = {int(cmd_id)} AND processed = 0 AND result IS NULL"
         if self.conn:
             self.conn.cursor().execute(sql)
         else:
