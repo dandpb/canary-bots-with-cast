@@ -1209,9 +1209,11 @@ bool BotEngine::resumeRetreat(BotState &bot, const Position &home, int64_t now) 
 	// Leave the stair pending until the follower observes the landing.
 	plannerReplan(bot, player);
 	bool searched = false;
-	const bool started = goToWide(bot, steps[*index].pos, 0, "BRAIN_RET", &searched);
+	bool partial = false;
+	const bool started = goToWide(bot, steps[*index].pos, 0, "BRAIN_RET", &searched, &partial);
 	if (searched) session.retreatProgress.recordSearch();
-	if (!started) return true;
+	// Approaching a blocked passage does not establish a route to the anchor.
+	if (!started || partial) return true;
 	session.retreatScript = scriptId;
 	session.retreatWaypoint = *index;
 	session.retreatLimit = limit;
