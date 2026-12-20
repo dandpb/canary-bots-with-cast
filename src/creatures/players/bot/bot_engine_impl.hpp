@@ -5757,6 +5757,7 @@ private:
 	// BOT_RESCUE_TELEPORT); a deferred one lives in pendingRescues_ and owns the bot's tick
 	// (tickPendingRescue) until it can jump unseen, or the deadline passes.
 	struct PendingRescue {
+		uint32_t templeTown = 0;
 		Position dest;
 		bool push = true;
 		const char* site = "";
@@ -5770,7 +5771,7 @@ private:
 		uint64_t direct = 0, offscreen = 0, deferred = 0, hidden = 0, fallback = 0, dropped = 0;
 	} rescueStats_;
 	ReturnValue rescueTeleport(BotState& bot, const std::shared_ptr<Player>& player, const Position& dest,
-		bool push, const char* site);
+		bool push, const char* site, uint32_t templeTown = 0);
 	void executePendingRescue(BotState& bot, const std::shared_ptr<Player>& player, const Position& landing,
 		const char* how);
 	bool tickPendingRescue(BotState& bot);
@@ -6192,7 +6193,10 @@ private:
 	bool pvpRunPendingWall(BotState& bot);                             // two-tick: place wall on vacated tile
 
 	// Teleport helpers
-	void teleportToTemple(BotState& bot, bool rescue = true);
+	bool soloExplorer(const BotState& bot) const;
+	uint32_t recoveryTownId(BotState& bot, uint32_t scriptId);
+	Position recoveryLanding(BotState& bot, uint32_t townId);
+	void teleportToTemple(BotState& bot, bool rescue = true, uint32_t previousScript = 0);
 
 	// Cast: turn the bot's broadcast on and re-assert its cast_broadcasters row (async). The ONE
 	// switch every path that brings a bot back into the world goes through -- activateBot, wakeBot
