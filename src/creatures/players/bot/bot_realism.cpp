@@ -249,11 +249,11 @@ void BotEngine::executePendingRescue(BotState& bot, const std::shared_ptr<Player
 	// A watched temple may have filled up while we waited. Never stage a
 	// protected rescue off screen outside the temple.
 	const Position landing = pr.templeTown ? recoveryLanding(bot, pr.templeTown) : destination;
-	pendingRescues_.erase(it);
 	if (pr.templeTown && (!landing.x || !soloExplorer(bot))) {
-		rescueStats_.dropped++;
+		dropPendingRescue(bot.guid, landing.x ? "explorer_changed" : "temple_blocked");
 		return;
 	}
+	pendingRescues_.erase(it);
 	if (!player->listWalkDir.empty()) {
 		player->listWalkDir.clear();
 		player->stopEventWalk();
@@ -270,7 +270,13 @@ void BotEngine::executePendingRescue(BotState& bot, const std::shared_ptr<Player
 	}
 	bot.currentPos = player->getPosition();
 	bot.lastPos = bot.currentPos;
-	if (pr.templeTown) syncTownIdToPos(bot);
+	if (pr.templeTown) {
+		syncTownIdToPos(bot);
+		if (bot.currentPos != landing) {
+			g_logger().warn("[RESCUE_TP] landing failed guid={} town={}", bot.guid, pr.templeTown);
+			return;
+		}
+	}
 	if (fallback) rescueStats_.fallback++; else rescueStats_.hidden++;
 	g_logger().info("[RESCUE_TP] done bot='{}' site={} how={} waitedMs={} walks={} from=({},{},{}) landing=({},{},{}) seenNow={}",
 		bot.name, pr.site, how, OTSYS_TIME() - pr.startMs, pr.walks, from.x, from.y, from.z,
@@ -301,6 +307,11 @@ bool BotEngine::tickPendingRescue(BotState& bot) {
 	bot.currentPos = player->getPosition();
 	refreshAnchorsIfStale(250);
 	const bool selfCam = player->getCastViewerCount() > 0;
+
+	if (pr.templeTown && !recoveryLanding(bot, pr.templeTown).x) {
+		if (now >= pr.deadlineMs) dropPendingRescue(bot.guid, "temple_blocked");
+		return true;
+	}
 
 	if (!selfCam && !rescueWatched(bot.currentPos, bot.currentPos, false)) {
 		Position landing = pr.dest;

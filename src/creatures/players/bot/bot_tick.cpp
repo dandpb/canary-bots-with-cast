@@ -2806,7 +2806,18 @@ void BotEngine::teleportToTemple(BotState& bot, bool rescue, uint32_t previousSc
 	if (!town) return;
 
 	const auto templePos = explorer ? recoveryLanding(bot, townId) : town->getTemplePosition();
-	if (!templePos.x) return;
+	if (explorer && !templePos.x) {
+		// No free protected tile yet. Keep the native AI suspended while
+		// the normal deferred rescue checks again, up to its time limit.
+		auto& pending = pendingRescues_[bot.guid];
+		pending.templeTown = townId;
+		pending.dest = town->getTemplePosition();
+		pending.site = __func__;
+		pending.startMs = OTSYS_TIME();
+		pending.deadlineMs = pending.startMs + livenessCfg_.rescueMaxDeferSec * 1000LL;
+		rescueStats_.deferred++;
+		return;
+	}
 	if (rescue) {
 		rescueTeleport(bot, player, templePos, true, __func__, townId);
 		if (pendingRescues_.count(bot.guid)) return;
@@ -2815,6 +2826,12 @@ void BotEngine::teleportToTemple(BotState& bot, bool rescue, uint32_t previousSc
 	}
 	bot.currentPos = player->getPosition();
 	syncTownIdToPos(bot);
+	if (explorer) {
+		const auto tile = g_game().map.getTile(bot.currentPos);
+		g_logger().info("[RESCUE_TP] explorer guid={} town={} landing=({},{},{}) protected={} reached={}",
+			bot.guid, townId, bot.currentPos.x, bot.currentPos.y, bot.currentPos.z,
+			tile && tile->hasFlag(TILESTATE_PROTECTIONZONE), bot.currentPos == templePos);
+	}
 }
 
 uint32_t BotEngine::findNearestTown(const Position& pos) const {
