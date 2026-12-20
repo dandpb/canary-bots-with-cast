@@ -77,6 +77,16 @@ TEST(BotBrainProtocol, PrudentHuntRequiresHealthyOnlineMembersOnTheSameFloor) {
 	EXPECT_FALSE(botbrain::partyReady(members, { 100, 100, 7 }));
 }
 
+TEST(BotBrainProtocol, ScriptedRetreatKeepsTheOriginalBudgetOnTheLastWalkHome) {
+	// Port Hope completed the authored prefix after 403 s. The independent
+	// home leg still belongs to that objective and uses the same start time.
+	EXPECT_GT(botbrain::objectiveTimeoutMs("retreat", 31), 403175);
+	EXPECT_EQ(botbrain::objectiveTimeoutMs("retreat", 31), 600000);
+	EXPECT_EQ(botbrain::objectiveTimeoutMs("retreat", 0), 300000);
+	EXPECT_EQ(botbrain::objectiveTimeoutMs("resupply", 31), 300000);
+	EXPECT_EQ(botbrain::objectiveTimeoutMs("hunt", 0), 1800000);
+}
+
 TEST(BotBrainProtocol, EnclosedTempleAndBlockedLegKeepTheAuthoredTarget) {
 	using Point = botbrain::RetreatWaypoint;
 	const Point temple { 32786, 31273, 7 };

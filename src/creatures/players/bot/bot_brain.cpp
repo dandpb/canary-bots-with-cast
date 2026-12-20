@@ -875,7 +875,7 @@ void BotEngine::tickBrain() {
 		}
 		session.offers.push_back(snapshot);
 		brain_->channel->send(snapshot);
-		if (!session.actionId.empty() && now - session.started > (session.action == "hunt" ? 1800000 : (session.action == "retreat" && session.retreatScript != 0 ? 600000 : 300000))) {
+		if (!session.actionId.empty() && now - session.started > botbrain::objectiveTimeoutMs(session.action, session.retreatLimit)) {
 			finishBrain(*bot, "failed", "objective_timeout");
 		}
 	}
@@ -1081,6 +1081,7 @@ void BotEngine::tickBrain() {
 			if (action == "retreat" && !bot->getPlayer()->getParty() && brain_->isAutonomous(guid)) {
 				session.retreatScript = 0;
 				session.retreatWaypoint = 0;
+				session.retreatLimit = 0;
 				const auto &pos = at;
 				if (pos.z != home.z || Position::getDiagonalDistance(pos, home) > 8) {
 					std::vector<botbrain::RetreatRouteCandidate> candidates;
@@ -1359,7 +1360,8 @@ bool BotEngine::brainPartyMove(BotState &bot, const Position &leaderPosition) {
 				}
 				session.retreatScript = 0;
 				session.retreatWaypoint = 0;
-				session.retreatLimit = 0;
+				// Retain the admitted prefix length until finishBrain. Clearing the
+				// cursor must not shorten an active retreat's deadline on its home leg.
 				session.skipped = 0;
 				clearPlannerWalk(bot.guid);
 				return true; // issue the independent home leg on the next movement tick

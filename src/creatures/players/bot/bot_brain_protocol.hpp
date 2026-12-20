@@ -219,6 +219,11 @@ namespace botbrain {
 
 	// Queue consumption is not proof of motion. Allow small combat jitter and
 	// leave enough time between retries for the shared wide-search cooldown.
+	inline int64_t objectiveTimeoutMs(const std::string &action, size_t admittedReturnSteps) {
+		if (action == "hunt") return 1800000;
+		return action == "retreat" && admittedReturnSteps != 0 ? 600000 : 300000;
+	}
+
 	struct RetreatProgress {
 		enum class Step { Wait, Search, Exhausted };
 
