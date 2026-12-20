@@ -1167,8 +1167,8 @@ bool BotEngine::brainSafetyPause(BotState &bot) {
 
 bool BotEngine::resumeRetreat(BotState &bot, const Position &home, int64_t now) {
 	auto &session = brain_->sessions[bot.guid];
-	const auto scriptId = session.retreatScript ? session.retreatScript : session.lastHuntScript;
-	if (!scriptId || bot.pendingWalkPauseEventId != 0) return false;
+	auto scriptId = session.retreatScript ? session.retreatScript : session.lastHuntScript;
+	if ((!scriptId && session.retreatLimit) || bot.pendingWalkPauseEventId != 0) return false;
 	const auto player = bot.getPlayer();
 	if (!player || player->isRemoved() || player->getHealth() <= 0) return false;
 	const auto at = player->getPosition();
@@ -1183,17 +1183,7 @@ bool BotEngine::resumeRetreat(BotState &bot, const Position &home, int64_t now) 
 		return true;
 	}
 
-	const auto script = std::ranges::find(huntScripts_, scriptId, &HuntScript::id);
-	if (script == huntScripts_.end() || !script->enabled || script->isQuest || script->scriptCategory != "hunt") return false;
-	const auto &steps = script->travelFromWaypoints;
-	const auto limit = botbrain::returnPrefix(steps, { home.x, home.y, home.z }, routePoint);
-	if (!limit) return false;
-
-	// A hunt may end on a floor with no return points. Reattach on the
-	// observed floor, including a stair the follower may already have skipped.
-	const auto cursor = session.retreatScript ? session.retreatWaypoint : limit;
-	const auto index = botbrain::retreatAnchor(steps, limit, cursor, { at.x, at.y, at.z },
-	                                          { home.x, home.y, home.z }, routePoint, [](const Waypoint &wp) {
+	const auto classify = [](const Waypoint &wp) {
 		using Kind = botbrain::ReturnTile;
 		if ((wp.type != WaypointType::NODE && wp.type != WaypointType::STAND) || wp.itemId || !wp.extraData.empty()) return Kind::Blocked;
 		const auto tile = g_game().map.getTile(wp.pos);
@@ -1203,7 +1193,39 @@ bool BotEngine::resumeRetreat(BotState &bot, const Position &home, int64_t now) 
 		}
 		if (wp.isWalkOnFc) return Kind::Blocked;
 		return wp.type == WaypointType::NODE ? Kind::Node : Kind::Stand;
-	});
+	};
+	// Some caves have no authored return on the starting floor. Only after a
+	// measured stall, consider the nearest plain node of a route to this temple.
+	// Do not restart a spent prefix, or look past an interaction to find a node.
+	std::optional<size_t> landing;
+	if (!scriptId) {
+		int32_t best = std::numeric_limits<int32_t>::max();
+		for (const auto &candidate : huntScripts_) {
+			if (!candidate.enabled || !candidate.id || candidate.isQuest || candidate.scriptCategory != "hunt") continue;
+			const auto &route = candidate.travelFromWaypoints;
+			const auto node = botbrain::nearbyReturnNode(route, { at.x, at.y, at.z },
+			                                          { home.x, home.y, home.z }, routePoint, classify);
+			if (!node) continue;
+			const auto distance = Position::getDiagonalDistance(route[*node].pos, at);
+			if (distance > best || (distance == best && candidate.id >= scriptId)) continue;
+			best = distance;
+			scriptId = candidate.id;
+			landing = node;
+		}
+		if (!landing) return false;
+	}
+
+	const auto script = std::ranges::find(huntScripts_, scriptId, &HuntScript::id);
+	if (script == huntScripts_.end() || !script->enabled || script->isQuest || script->scriptCategory != "hunt") return false;
+	const auto &steps = script->travelFromWaypoints;
+	const auto limit = botbrain::returnPrefix(steps, { home.x, home.y, home.z }, routePoint);
+	if (!limit) return false;
+
+	// A hunt may end on a floor with no return points. Reattach on the
+	// observed floor, including a stair the follower may already have skipped.
+	const auto cursor = session.retreatScript ? session.retreatWaypoint : limit;
+	const auto index = landing ? landing : botbrain::retreatAnchor(
+		steps, limit, cursor, { at.x, at.y, at.z }, { home.x, home.y, home.z }, routePoint, classify);
 	if (!index) return false;
 
 	// Leave the stair pending until the follower observes the landing.

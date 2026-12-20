@@ -251,6 +251,30 @@ namespace botbrain {
 	// prove reachability with the live pathfinder before changing the cursor.
 	enum class ReturnTile { Blocked, Node, Stand, Upstairs, Downstairs };
 
+	// No route on the original floor. A nearby plain node is only a candidate:
+	// the caller still has to find a complete path to it on the live map.
+	template <typename Steps, typename Project, typename Classify>
+	std::optional<size_t> nearbyReturnNode(const Steps &steps, const RetreatWaypoint &at,
+	                                      const RetreatWaypoint &home, Project point, Classify classify) {
+		const auto limit = returnPrefix(steps, home, point);
+		constexpr int32_t radius = 8;
+		if (!limit || routeDistance(point(steps[limit - 1]), home) > radius) return std::nullopt;
+		int32_t nearest = radius + 1;
+		size_t node = limit;
+		for (size_t i = 0; i < limit; ++i) {
+			const auto p = point(steps[i]);
+			if (p.z != at.z) continue;
+			const auto distance = routeDistance(p, at);
+			if (distance < nearest) {
+				node = i;
+				nearest = distance;
+			}
+		}
+		// Never skip an interaction just to find a plain node beyond it.
+		if (node == limit || !nearest || classify(steps[node]) != ReturnTile::Node) return std::nullopt;
+		return node;
+	}
+
 	template <typename Steps, typename Project, typename Classify>
 	std::optional<size_t> retreatAnchor(const Steps &steps, size_t limit, size_t cursor,
 	                                    const RetreatWaypoint &at, const RetreatWaypoint &home,

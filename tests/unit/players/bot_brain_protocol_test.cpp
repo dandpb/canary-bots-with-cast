@@ -576,3 +576,22 @@ TEST(BotBrainProtocol, YalaharRetreatRequiresProtectionOnTheOccupiedTile) {
 	EXPECT_FALSE(botbrain::atTemple(temple, temple, true, false));
 	EXPECT_TRUE(botbrain::atTemple({ 32786, 31274, 7 }, temple, true, true));
 }
+
+TEST(BotBrainProtocol, RejoinAfterChangingFloorsRequiresANearbyNodeAndTempleBoundRoute) {
+	using Kind = botbrain::ReturnTile;
+	using Point = botbrain::RetreatWaypoint;
+	const Point home { 32957, 32076, 7 };
+	std::vector<Point> steps { { 33004, 32095, 7 }, { 33001, 32096, 6 }, { 32999, 32096, 6 }, home };
+	const auto choose = [&](Point at) {
+		return botbrain::nearbyReturnNode(steps, at, home, [](Point p) { return p; }, [](Point p) {
+			return p.x == 33001 ? Kind::Node : Kind::Blocked;
+		});
+	};
+	EXPECT_EQ(choose({ 33004, 32096, 6 }), 1U);
+	EXPECT_FALSE(choose({ 33004, 32096, 7 }));
+	EXPECT_FALSE(choose({ 33010, 32096, 6 }));
+	EXPECT_FALSE(choose({ 32998, 32096, 6 }));
+	EXPECT_FALSE(choose({ 33001, 32096, 6 }));
+	steps.back().x += 10;
+	EXPECT_FALSE(choose({ 33004, 32096, 6 }));
+}
