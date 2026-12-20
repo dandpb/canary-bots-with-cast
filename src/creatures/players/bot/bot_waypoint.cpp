@@ -424,7 +424,7 @@ BotEngine::WaypointFollowResult BotEngine::followWaypoints(
 				const size_t routeLen = waypoints.size();
 				const size_t rerollMargin = std::max<size_t>(2, routeLen / 3);
 				static std::unordered_map<uint32_t, int64_t> s_lastMidRouteRerollMs;
-				if (bot.followingCityRoute && rerollPct > 0 && routeLen >= 6
+				if (bot.followingCityRoute && &waypoints == &bot.cityRouteWps && rerollPct > 0 && routeLen >= 6
 				    && waypointIdx >= rerollMargin && (routeLen - waypointIdx) >= rerollMargin
 				    && uniform_random(1, 100) <= rerollPct) {
 					const int64_t nowMs = OTSYS_TIME();
@@ -922,7 +922,7 @@ bool BotEngine::followCityRoute(BotState& bot) {
 	return true;
 }
 
-bool BotEngine::tryAttackBlockingMonster(BotState& bot) {
+bool BotEngine::tryAttackBlockingMonster(BotState& bot, const Position* toward) {
 	auto player = bot.getPlayer();
 	if (!player) return false;
 
@@ -933,6 +933,19 @@ bool BotEngine::tryAttackBlockingMonster(BotState& bot) {
 	for (const auto& spec : spectators) {
 		auto monster = spec->getMonster();
 		if (!monster || monster->isRemoved() || monster->getHealth() <= 0) continue;
+
+		if (toward) {
+			// During a retreat, require a hostile occupying a forward step that
+			// would be traversable if the creature alone were removed.
+			const auto &step = monster->getPosition();
+			if (step.z != pos.z || toward->z != pos.z || !monster->isHostile() || monster->isSummon()
+			    || Position::getDiagonalDistance(step, *toward) >= Position::getDiagonalDistance(pos, *toward)) continue;
+			const auto tile = monster->getTile();
+			constexpr uint32_t flags = FLAG_PATHFINDING | FLAG_IGNOREFIELDDAMAGE;
+			if (!tile || tile->hasFlag(TILESTATE_PROTECTIONZONE) || tile->getTopCreature() != monster
+			    || tile->queryAdd(0, player, 1, flags) == RETURNVALUE_NOERROR
+			    || tile->queryAdd(0, player, 1, flags | FLAG_IGNOREBLOCKCREATURE) != RETURNVALUE_NOERROR) continue;
+		}
 
 		// Found a blocking monster — attack it
 		int32_t dist = std::max(
