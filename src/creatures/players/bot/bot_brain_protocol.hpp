@@ -35,8 +35,8 @@ namespace botbrain {
 		return std::max(std::abs(a.x - b.x), std::abs(a.y - b.y));
 	}
 
-	inline bool atTemple(const RetreatWaypoint &at, const RetreatWaypoint &temple, bool alive) {
-		return alive && temple.x && temple.y && at.x && at.y && at.z == temple.z && routeDistance(at, temple) <= 3;
+	inline bool atTemple(const RetreatWaypoint &at, const RetreatWaypoint &temple, bool alive, bool protectedTile) {
+		return alive && protectedTile && temple.x && temple.y && at.x && at.y && at.z == temple.z && routeDistance(at, temple) <= 3;
 	}
 
 	// Static admission is intentionally linear in the authored legs. No graph searches

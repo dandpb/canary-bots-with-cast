@@ -484,7 +484,10 @@ Json BotEngine::observeBrain(BotState &bot) {
 		const uint32_t currentTownId = findNearestTown(position);
 		const auto homeTown = solo ? g_game().map.towns.getTown(currentTownId) : nullptr;
 		const auto homePosition = homeTown ? homeTown->getTemplePosition() : position;
-		const bool awayFromHome = position.z != homePosition.z || Position::getDiagonalDistance(position, homePosition) > 3;
+		const auto homeCheckTile = player->getTile();
+		const bool awayFromHome = !botbrain::atTemple({ position.x, position.y, position.z },
+		                                             { homePosition.x, homePosition.y, homePosition.z }, true,
+		                                             homeCheckTile && homeCheckTile->hasFlag(TILESTATE_PROTECTIONZONE));
 		if (!solo || (homeTown && homePosition.x && homePosition.y && (health < 80 || (!awakePilot && awayFromHome)))) {
 			add("retreat", "retreat", "Disengage and return to the leader or town temple for the next activity", 1500);
 		}
@@ -1301,9 +1304,11 @@ bool BotEngine::brainPartyMove(BotState &bot, const Position &leaderPosition) {
 		const bool solo = !player->getParty() && brain_->isAutonomous(bot.guid);
 		const bool soloRetreat = solo && session.action == "retreat";
 		const auto &at = player->getPosition();
+		const auto arrivalTile = player->getTile();
 		const bool arrived = soloRetreat
 		    ? botbrain::atTemple({ at.x, at.y, at.z }, { leaderPosition.x, leaderPosition.y, leaderPosition.z },
-		                         !player->isRemoved() && player->getHealth() > 0)
+		                         !player->isRemoved() && player->getHealth() > 0,
+		                         arrivalTile && arrivalTile->hasFlag(TILESTATE_PROTECTIONZONE))
 		    : bot.currentPos.z == leaderPosition.z && Position::getDiagonalDistance(bot.currentPos, leaderPosition) <= 3;
 		if (arrived) {
 			if (now - session.started >= 5000) {
@@ -1376,7 +1381,7 @@ bool BotEngine::brainPartyMove(BotState &bot, const Position &leaderPosition) {
 					return true;
 				}
 				session.failedArrival = target;
-			} else if (planScopedWalk(bot, leaderPosition, 2)) {
+			} else if (planScopedWalk(bot, leaderPosition, soloRetreat ? 0 : 2)) {
 				return true;
 			}
 			session.alternateHome = botbrain::alternativeArrival(
@@ -1384,7 +1389,9 @@ bool BotEngine::brainPartyMove(BotState &bot, const Position &leaderPosition) {
 				{ leaderPosition.x, leaderPosition.y, leaderPosition.z },
 				[&](const botbrain::RetreatWaypoint &tile) {
 					const Position at(tile.x, tile.y, tile.z);
-					return !isWalkOnFcTile(at) && !isUnsafeWakeTile(bot, at) && g_game().map.canWalkTo(player, at);
+					const auto candidate = g_game().map.getTile(at);
+					return (!soloRetreat || (candidate && candidate->hasFlag(TILESTATE_PROTECTIONZONE)))
+					    && !isWalkOnFcTile(at) && !isUnsafeWakeTile(bot, at) && g_game().map.canWalkTo(player, at);
 				}, session.failedArrival);
 			if (session.alternateHome) {
 				plannerReplan(bot, player);

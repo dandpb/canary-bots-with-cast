@@ -550,12 +550,12 @@ TEST(BotBrainProtocol, RetreatExitNeedsPermissionAndAnObservedLanding) {
 TEST(BotBrainProtocol, SoloRetreatRequiresARealTempleAndLivingPlayerOnItsFloor) {
 	using Point = botbrain::RetreatWaypoint;
 	const Point temple { 32424, 32445, 7 };
-	EXPECT_FALSE(botbrain::atTemple({}, {}, true));
-	EXPECT_FALSE(botbrain::atTemple(temple, temple, false));
-	EXPECT_FALSE(botbrain::atTemple({ 32424, 32445, 8 }, temple, true));
-	EXPECT_FALSE(botbrain::atTemple({ 32420, 32445, 7 }, temple, true));
-	EXPECT_TRUE(botbrain::atTemple({ 32427, 32442, 7 }, temple, true));
-	EXPECT_TRUE(botbrain::atTemple(temple, temple, true));
+	EXPECT_FALSE(botbrain::atTemple({}, {}, true, true));
+	EXPECT_FALSE(botbrain::atTemple(temple, temple, false, true));
+	EXPECT_FALSE(botbrain::atTemple({ 32424, 32445, 8 }, temple, true, true));
+	EXPECT_FALSE(botbrain::atTemple({ 32420, 32445, 7 }, temple, true, true));
+	EXPECT_TRUE(botbrain::atTemple({ 32427, 32442, 7 }, temple, true, true));
+	EXPECT_TRUE(botbrain::atTemple(temple, temple, true, true));
 }
 
 TEST(BotBrainProtocol, RetreatChecksActualLandingEvenWhenTheNextMovementTickWasDelayed) {
@@ -568,4 +568,11 @@ TEST(BotBrainProtocol, RetreatChecksActualLandingEvenWhenTheNextMovementTickWasD
 	ASSERT_EQ(timeout.advance(adjacent, true, 1000), Exit::Step::Enter);
 	EXPECT_EQ(timeout.advance(adjacent, true, 4000), Exit::Step::Failed);
 	EXPECT_EQ(timeout.advance(Exit::landing, true, 4500), Exit::Step::Failed);
+}
+
+TEST(BotBrainProtocol, YalaharRetreatRequiresProtectionOnTheOccupiedTile) {
+	const botbrain::RetreatWaypoint temple { 32787, 31276, 7 };
+	EXPECT_FALSE(botbrain::atTemple({ 32786, 31273, 7 }, temple, true, false));
+	EXPECT_FALSE(botbrain::atTemple(temple, temple, true, false));
+	EXPECT_TRUE(botbrain::atTemple({ 32786, 31274, 7 }, temple, true, true));
 }
