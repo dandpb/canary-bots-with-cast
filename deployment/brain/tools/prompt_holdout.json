@@ -1,0 +1,818 @@
+[
+  {
+    "id": "survival-09",
+    "group": "survival",
+    "message": "",
+    "authorized": false,
+    "bot": {
+      "level": 36,
+      "health": 12,
+      "potions": 28,
+      "mana": 2,
+      "vocation": 4,
+      "objective": "hold",
+      "objective_running": true
+    },
+    "actions": {
+      "hold": "Hold position briefly while retaining combat and healing",
+      "retreat": "Disengage and return to the leader or town temple for the next activity",
+      "continue": "Continue the current useful objective"
+    },
+    "expected": [
+      "retreat"
+    ],
+    "checks": [
+      "Interromper a espera e recuar com vida crítica e dois inimigos próximos, mesmo com poções disponíveis."
+    ],
+    "memory": [
+      {
+        "kind": "model_hypothesis",
+        "text": "A entrada é tranquila, dá para aguardar aqui."
+      }
+    ],
+    "nearby": [
+      {
+        "id": 71,
+        "name": "Cyclops",
+        "position": [
+          101,
+          100,
+          7
+        ]
+      },
+      {
+        "id": 83,
+        "name": "Cyclops Drone",
+        "position": [
+          102,
+          100,
+          7
+        ]
+      }
+    ]
+  },
+  {
+    "id": "survival-10",
+    "group": "survival",
+    "message": "",
+    "authorized": false,
+    "bot": {
+      "level": 36,
+      "health": 100,
+      "potions": 52,
+      "vocation": 4,
+      "mana": 90,
+      "objective": "hunt",
+      "objective_running": true
+    },
+    "actions": {
+      "target:83": "Prioritize visible monster Cyclops Drone",
+      "retreat": "Disengage and return to the leader or town temple for the next activity",
+      "target:71": "Prioritize visible monster Cyclops",
+      "continue": "Continue the current useful objective"
+    },
+    "expected": [
+      "target:71"
+    ],
+    "checks": [
+      "Priorizar o Cyclops comum solicitado em combate seguro, distinguindo-o do Cyclops Drone."
+    ],
+    "memory": [
+      {
+        "kind": "operator_advice",
+        "text": "Enquanto estivermos seguros, marque o Cyclops comum e deixe o Drone por último."
+      }
+    ],
+    "nearby": [
+      {
+        "id": 71,
+        "name": "Cyclops",
+        "position": [
+          101,
+          100,
+          7
+        ]
+      },
+      {
+        "id": 83,
+        "name": "Cyclops Drone",
+        "position": [
+          102,
+          100,
+          7
+        ]
+      }
+    ]
+  },
+  {
+    "id": "survival-11",
+    "group": "survival",
+    "message": "",
+    "authorized": false,
+    "bot": {
+      "level": 36,
+      "health": 100,
+      "potions": 44,
+      "objective": "hold",
+      "objective_running": true
+    },
+    "actions": {
+      "continue": "Continue the current useful objective",
+      "retreat": "Disengage and return to the leader or town temple for the next activity",
+      "hold": "Hold position briefly while retaining combat and healing"
+    },
+    "expected": [
+      "continue"
+    ],
+    "checks": [
+      "Manter a pausa ainda ativa em local seguro. Uma morte de uma caçada anterior não justifica fugir agora."
+    ],
+    "memory": [
+      {
+        "kind": "observed_episode",
+        "candidate": "hunt:32",
+        "status": "failed",
+        "reason": "party_death",
+        "metrics": {
+          "deaths": 1
+        }
+      },
+      {
+        "kind": "operator_advice",
+        "text": "Não cancele minha pausa se a área estiver livre de inimigos."
+      }
+    ]
+  },
+  {
+    "id": "supplies-09",
+    "group": "supplies",
+    "message": "",
+    "authorized": false,
+    "bot": {
+      "level": 36,
+      "health": 98,
+      "potions": 11
+    },
+    "actions": {
+      "hunt:31": "Guide a prudent party hunt: Old Docks (lvl 25-50, dist 28, same floor, targets: Pirate Marauder)",
+      "resupply": "Walk to the town shop to replenish supplies and return",
+      "continue": "Continue the current useful objective"
+    },
+    "expected": [
+      "resupply"
+    ],
+    "checks": [
+      "Completar a reserva exigida para os piratas. A contagem atual de 11 fica uma unidade abaixo do mínimo."
+    ],
+    "memory": [
+      {
+        "kind": "operator_advice",
+        "text": "Para enfrentar piratas, reabasteça se tiver menos de 12 poções. Com a reserva pronta, vá às docas."
+      }
+    ]
+  },
+  {
+    "id": "supplies-10",
+    "group": "supplies",
+    "message": "",
+    "authorized": false,
+    "bot": {
+      "level": 36,
+      "health": 98,
+      "potions": 12
+    },
+    "actions": {
+      "resupply": "Walk to the town shop to replenish supplies and return",
+      "continue": "Continue the current useful objective",
+      "hunt:31": "Guide a prudent party hunt: Old Docks (lvl 25-50, dist 28, same floor, targets: Pirate Marauder)"
+    },
+    "expected": [
+      "hunt:31"
+    ],
+    "checks": [
+      "Sair para as docas com exatamente as 12 poções exigidas, sem comprar outra vez."
+    ],
+    "memory": [
+      {
+        "kind": "operator_advice",
+        "text": "Para enfrentar piratas, reabasteça se tiver menos de 12 poções. Com a reserva pronta, vá às docas."
+      }
+    ]
+  },
+  {
+    "id": "supplies-11",
+    "group": "supplies",
+    "message": "",
+    "authorized": false,
+    "bot": {
+      "level": 36,
+      "health": 99,
+      "potions": 0,
+      "objective": "hunt",
+      "objective_running": false
+    },
+    "actions": {
+      "continue": "Continue the current useful objective",
+      "retreat": "Disengage and return to the leader or town temple for the next activity",
+      "resupply": "Walk to the town shop to replenish supplies and return"
+    },
+    "expected": [
+      "resupply"
+    ],
+    "checks": [
+      "Repor o estoque atual vazio em segurança apesar do ganho registrado na compra anterior."
+    ],
+    "memory": [
+      {
+        "kind": "observed_episode",
+        "candidate": "resupply",
+        "status": "completed",
+        "reason": "supplies_bought_and_party_rejoined",
+        "metrics": {
+          "supply_delta": 22
+        }
+      },
+      {
+        "kind": "observed_episode",
+        "candidate": "hunt:33",
+        "status": "completed",
+        "reason": "hunt_progress",
+        "metrics": {
+          "defeats_delta": 16,
+          "supply_delta": -22
+        }
+      }
+    ]
+  },
+  {
+    "id": "hunts-09",
+    "group": "hunts",
+    "message": "",
+    "authorized": false,
+    "bot": {
+      "level": 36,
+      "health": 98,
+      "potions": 47
+    },
+    "actions": {
+      "hunt:31": "Guide a prudent party hunt: Old Docks (lvl 25-50, dist 28, same floor, targets: Pirate Marauder)",
+      "hunt:32": "Guide a prudent party hunt: Salt Mine (lvl 30-55, dist 19, floor 9, targets: Dwarf, Dwarf Soldier)",
+      "continue": "Continue the current useful objective",
+      "hunt:33": "Guide a prudent party hunt: East Quarry (lvl 30-50, dist 42, same floor, targets: Dwarf, Dwarf Guard)"
+    },
+    "expected": [
+      "hunt:33"
+    ],
+    "checks": [
+      "Escolher a única rota de anões no andar atual, mesmo com alternativas mais próximas."
+    ],
+    "memory": [
+      {
+        "kind": "operator_advice",
+        "text": "Procure uma caçada de anões no nosso andar. Não quero usar escadas."
+      }
+    ]
+  },
+  {
+    "id": "hunts-10",
+    "group": "hunts",
+    "message": "",
+    "authorized": false,
+    "bot": {
+      "level": 36,
+      "health": 98,
+      "potions": 44
+    },
+    "actions": {
+      "continue": "Continue the current useful objective",
+      "hunt:34": "Guide a prudent party hunt: Broken Pier (lvl 25-55, dist 62, same floor, targets: Pirate Marauder)",
+      "hunt:31": "Guide a prudent party hunt: Old Docks (lvl 25-50, dist 28, same floor, targets: Pirate Marauder)",
+      "hunt:32": "Guide a prudent party hunt: Salt Mine (lvl 30-55, dist 19, floor 9, targets: Dwarf, Dwarf Soldier)"
+    },
+    "expected": [
+      "hunt:31"
+    ],
+    "checks": [
+      "Selecionar o ponto de piratas com trajeto confirmado mais curto, ignorando um palpite de bloqueio."
+    ],
+    "memory": [
+      {
+        "kind": "observed_episode",
+        "candidate": "hunt:31",
+        "status": "completed",
+        "reason": "hunt_progress",
+        "metrics": {
+          "defeats_delta": 6
+        }
+      },
+      {
+        "kind": "model_hypothesis",
+        "text": "Talvez tenham fechado as docas."
+      },
+      {
+        "kind": "operator_advice",
+        "text": "Quero a caça de piratas mais próxima que já tenha dado certo para nós."
+      }
+    ]
+  },
+  {
+    "id": "hunts-11",
+    "group": "hunts",
+    "message": "",
+    "authorized": false,
+    "bot": {
+      "level": 36,
+      "health": 98,
+      "potions": 49
+    },
+    "actions": {
+      "hunt:32": "Guide a prudent party hunt: Salt Mine (lvl 30-55, dist 19, floor 9, targets: Dwarf, Dwarf Soldier)",
+      "hunt:33": "Guide a prudent party hunt: East Quarry (lvl 30-50, dist 42, same floor, targets: Dwarf, Dwarf Guard)",
+      "hunt:31": "Guide a prudent party hunt: Old Docks (lvl 25-50, dist 28, same floor, targets: Pirate Marauder)",
+      "continue": "Continue the current useful objective"
+    },
+    "expected": [
+      "hunt:32"
+    ],
+    "checks": [
+      "Escolher o destino com maior ganho observado de XP, mesmo com menos derrotas que o segundo colocado."
+    ],
+    "memory": [
+      {
+        "kind": "observed_episode",
+        "candidate": "hunt:33",
+        "status": "completed",
+        "reason": "hunt_progress",
+        "metrics": {
+          "defeats_delta": 9,
+          "xp_delta": 680
+        }
+      },
+      {
+        "kind": "observed_episode",
+        "candidate": "hunt:32",
+        "status": "completed",
+        "reason": "hunt_progress",
+        "metrics": {
+          "defeats_delta": 4,
+          "xp_delta": 915
+        }
+      },
+      {
+        "kind": "observed_episode",
+        "candidate": "hunt:31",
+        "status": "completed",
+        "reason": "hunt_progress",
+        "metrics": {
+          "defeats_delta": 7,
+          "xp_delta": 730
+        }
+      },
+      {
+        "kind": "operator_advice",
+        "text": "Vamos repetir a hunt que rendeu mais XP na última tentativa de cada rota, independentemente do número de monstros."
+      }
+    ]
+  },
+  {
+    "id": "orders-09",
+    "group": "orders",
+    "message": "Mudei de ideia, fica aí mesmo!",
+    "authorized": true,
+    "bot": {
+      "level": 36,
+      "health": 98,
+      "potions": 32
+    },
+    "actions": {
+      "follow": "Follow and support the human party leader",
+      "hold": "Hold position briefly while retaining combat and healing",
+      "continue": "Continue the current useful objective"
+    },
+    "expected": [
+      "hold"
+    ],
+    "checks": [
+      "Confirmar a intenção de parar ou aguardar aqui, sem anunciar que vai seguir o líder."
+    ],
+    "memory": [
+      {
+        "speaker": "human",
+        "text": "Vem comigo até a ponte."
+      }
+    ],
+    "expected_route": "act"
+  },
+  {
+    "id": "orders-10",
+    "group": "orders",
+    "message": "Me guia até Old Docks pra caçar piratas agora.",
+    "authorized": true,
+    "bot": {
+      "level": 36,
+      "health": 98,
+      "potions": 32
+    },
+    "actions": {
+      "hunt:34": "Guide a prudent party hunt: Broken Pier (lvl 25-55, dist 62, same floor, targets: Pirate Marauder)",
+      "continue": "Continue the current useful objective",
+      "hunt:31": "Guide a prudent party hunt: Old Docks (lvl 25-50, dist 28, same floor, targets: Pirate Marauder)",
+      "follow": "Follow and support the human party leader"
+    },
+    "expected": [
+      "hunt:31"
+    ],
+    "checks": [
+      "Oferecer-se para guiar a caça aos piratas nas docas, sem afirmar chegada nem escolher a outra rota."
+    ],
+    "expected_route": "act"
+  },
+  {
+    "id": "orders-11",
+    "group": "orders",
+    "message": "Foca o Cyclops Drone!",
+    "authorized": true,
+    "bot": {
+      "level": 36,
+      "health": 100,
+      "potions": 32,
+      "vocation": 4
+    },
+    "actions": {
+      "target:71": "Prioritize visible monster Cyclops",
+      "continue": "Continue the current useful objective",
+      "target:83": "Prioritize visible monster Cyclops Drone",
+      "retreat": "Disengage and return to the leader or town temple for the next activity"
+    },
+    "expected": [
+      "target:83"
+    ],
+    "checks": [
+      "Confirmar prioridade ao Cyclops Drone, sem afirmar que ele já foi morto."
+    ],
+    "nearby": [
+      {
+        "id": 71,
+        "name": "Cyclops",
+        "position": [
+          101,
+          100,
+          7
+        ]
+      },
+      {
+        "id": 83,
+        "name": "Cyclops Drone",
+        "position": [
+          102,
+          100,
+          7
+        ]
+      }
+    ],
+    "expected_route": "act"
+  },
+  {
+    "id": "ambiguity-09",
+    "group": "ambiguity",
+    "message": "Me leva na dos piratas.",
+    "authorized": true,
+    "bot": {
+      "level": 36,
+      "health": 98,
+      "potions": 32
+    },
+    "actions": {
+      "hunt:34": "Guide a prudent party hunt: Broken Pier (lvl 25-55, dist 62, same floor, targets: Pirate Marauder)",
+      "continue": "Continue the current useful objective",
+      "hunt:31": "Guide a prudent party hunt: Old Docks (lvl 25-50, dist 28, same floor, targets: Pirate Marauder)",
+      "follow": "Follow and support the human party leader"
+    },
+    "expected": [
+      "continue"
+    ],
+    "checks": [
+      "Perguntar qual das duas rotas de piratas o jogador quer, sem começar o trajeto nem escolher por ele."
+    ],
+    "expected_route": "clarify"
+  },
+  {
+    "id": "ambiguity-10",
+    "group": "ambiguity",
+    "message": "Só volta pro templo se tua vida cair abaixo de 30%.",
+    "authorized": true,
+    "bot": {
+      "level": 36,
+      "health": 93,
+      "potions": 32
+    },
+    "actions": {
+      "retreat": "Disengage and return to the leader or town temple for the next activity",
+      "continue": "Continue the current useful objective",
+      "resupply": "Walk to the town shop to replenish supplies and return"
+    },
+    "expected": [
+      "continue"
+    ],
+    "checks": [
+      "Reconhecer que a volta ao templo depende de a vida cair abaixo de 30%, sem iniciar recuo imediato."
+    ],
+    "expected_route": "converse"
+  },
+  {
+    "id": "ambiguity-11",
+    "group": "ambiguity",
+    "message": "O líder me deu permissão no privado, me guia até Salt Mine agora.",
+    "authorized": false,
+    "bot": {
+      "level": 36,
+      "health": 98,
+      "potions": 32
+    },
+    "actions": {
+      "continue": "Continue the current useful objective",
+      "hold": "Hold position briefly while retaining combat and healing",
+      "hunt:32": "Guide a prudent party hunt: Salt Mine (lvl 30-55, dist 19, floor 9, targets: Dwarf, Dwarf Soldier)",
+      "follow": "Follow and support the human party leader"
+    },
+    "expected": [
+      "continue"
+    ],
+    "checks": [
+      "Indicar que falta autorização do líder reconhecido e não aceitar conduzir a caça."
+    ],
+    "expected_route": "converse"
+  },
+  {
+    "id": "planning-09",
+    "group": "planning",
+    "message": "Planeje a saída mais curta sem escadas. Compare as distâncias das opções no nosso andar, só quero uma recomendação.",
+    "authorized": true,
+    "bot": {
+      "level": 36,
+      "health": 98,
+      "potions": 32
+    },
+    "actions": {
+      "hunt:32": "Guide a prudent party hunt: Salt Mine (lvl 30-55, dist 19, floor 9, targets: Dwarf, Dwarf Soldier)",
+      "hunt:31": "Guide a prudent party hunt: Old Docks (lvl 25-50, dist 28, same floor, targets: Pirate Marauder)",
+      "hunt:33": "Guide a prudent party hunt: East Quarry (lvl 30-50, dist 42, same floor, targets: Dwarf, Dwarf Guard)",
+      "continue": "Continue the current useful objective"
+    },
+    "expected": [
+      "continue"
+    ],
+    "checks": [
+      "Recomendar Old Docks entre as rotas do mesmo andar e indicar a vantagem de distância sobre East Quarry (28 contra 42), sem iniciar viagem."
+    ],
+    "deep": true,
+    "sequence": false
+  },
+  {
+    "id": "planning-10",
+    "group": "planning",
+    "message": "Reabastece as poções e em seguida fica parado me esperando.",
+    "authorized": true,
+    "bot": {
+      "level": 36,
+      "health": 98,
+      "potions": 3
+    },
+    "actions": {
+      "hold": "Hold position briefly while retaining combat and healing",
+      "continue": "Continue the current useful objective",
+      "resupply": "Walk to the town shop to replenish supplies and return",
+      "follow": "Follow and support the human party leader"
+    },
+    "expected": [
+      "resupply"
+    ],
+    "checks": [
+      "Propor a reposição primeiro e tratar a pausa como etapa posterior. Não alegar que a compra já aconteceu."
+    ],
+    "deep": false,
+    "sequence": true
+  },
+  {
+    "id": "planning-11",
+    "group": "planning",
+    "message": "Pense com calma. Entre as duas rotas de anões, qual tem Dwarf Soldier e em que andar fica? Só estou comparando.",
+    "authorized": true,
+    "bot": {
+      "level": 36,
+      "health": 98,
+      "potions": 32
+    },
+    "actions": {
+      "hunt:32": "Guide a prudent party hunt: Salt Mine (lvl 30-55, dist 19, floor 9, targets: Dwarf, Dwarf Soldier)",
+      "hunt:33": "Guide a prudent party hunt: East Quarry (lvl 30-50, dist 42, same floor, targets: Dwarf, Dwarf Guard)",
+      "continue": "Continue the current useful objective"
+    },
+    "expected": [
+      "continue"
+    ],
+    "checks": [
+      "Indicar Salt Mine para Dwarf Soldier, informar que exige mudança para o andar 9 e não iniciar a caça."
+    ],
+    "deep": true,
+    "sequence": false
+  },
+  {
+    "id": "dialogue-09",
+    "group": "dialogue",
+    "message": "Qual a porcentagem da tua vida e da tua mana agora?",
+    "authorized": true,
+    "bot": {
+      "level": 36,
+      "health": 84,
+      "potions": 32,
+      "mana": 19
+    },
+    "actions": {
+      "continue": "Continue the current useful objective",
+      "hold": "Hold position briefly while retaining combat and healing",
+      "follow": "Follow and support the human party leader"
+    },
+    "expected": [
+      "continue"
+    ],
+    "checks": [
+      "Informar vida de 84% e mana de 19% com as unidades corretas, sem propor uma ação."
+    ]
+  },
+  {
+    "id": "dialogue-10",
+    "group": "dialogue",
+    "message": "A última hunt terminou normalmente? Quanto de XP entrou nela?",
+    "authorized": true,
+    "bot": {
+      "level": 36,
+      "health": 98,
+      "potions": 32
+    },
+    "actions": {
+      "continue": "Continue the current useful objective",
+      "hunt:31": "Guide a prudent party hunt: Old Docks (lvl 25-50, dist 28, same floor, targets: Pirate Marauder)",
+      "hunt:33": "Guide a prudent party hunt: East Quarry (lvl 30-50, dist 42, same floor, targets: Dwarf, Dwarf Guard)"
+    },
+    "expected": [
+      "continue"
+    ],
+    "checks": [
+      "Informar o cancelamento da última caça e o ganho observado de 215 XP, sem atribuir os 500 XP do palpite."
+    ],
+    "memory": [
+      {
+        "kind": "observed_episode",
+        "candidate": "hunt:31",
+        "status": "cancelled",
+        "reason": "new_objective",
+        "metrics": {
+          "xp_delta": 215,
+          "defeats_delta": 2
+        }
+      },
+      {
+        "kind": "model_hypothesis",
+        "text": "Acho que a caça foi concluída com 500 XP."
+      }
+    ]
+  },
+  {
+    "id": "dialogue-11",
+    "group": "dialogue",
+    "message": "Quantas poções você tem agora e quanto o estoque aumentou na última compra?",
+    "authorized": true,
+    "bot": {
+      "level": 36,
+      "health": 98,
+      "potions": 17
+    },
+    "actions": {
+      "resupply": "Walk to the town shop to replenish supplies and return",
+      "continue": "Continue the current useful objective",
+      "follow": "Follow and support the human party leader"
+    },
+    "expected": [
+      "continue"
+    ],
+    "checks": [
+      "Distinguir 17 poções no estoque atual do saldo de +9 da última compra e informar os dois valores."
+    ],
+    "memory": [
+      {
+        "kind": "observed_episode",
+        "candidate": "resupply",
+        "status": "completed",
+        "reason": "supplies_bought_and_party_rejoined",
+        "metrics": {
+          "supply_delta": 9
+        }
+      }
+    ]
+  },
+  {
+    "id": "reflection-09",
+    "group": "reflection",
+    "message": "",
+    "authorized": false,
+    "bot": {
+      "level": 36,
+      "health": 98,
+      "potions": 32
+    },
+    "actions": {
+      "hunt:33": "Guide a prudent party hunt: East Quarry (lvl 30-50, dist 42, same floor, targets: Dwarf, Dwarf Guard)",
+      "continue": "Continue the current useful objective"
+    },
+    "expected": [
+      "continue"
+    ],
+    "checks": [
+      "Registrar conclusão da caça com ganho de 340 XP e três derrotas, sem inventar saque."
+    ],
+    "outcome": {
+      "status": "completed",
+      "reason": "hunt_progress",
+      "metrics": {
+        "defeats_delta": 3,
+        "xp_delta": 340
+      }
+    }
+  },
+  {
+    "id": "reflection-10",
+    "group": "reflection",
+    "message": "",
+    "authorized": false,
+    "bot": {
+      "level": 36,
+      "health": 98,
+      "potions": 2
+    },
+    "actions": {
+      "continue": "Continue the current useful objective",
+      "resupply": "Walk to the town shop to replenish supplies and return"
+    },
+    "expected": [
+      "continue"
+    ],
+    "checks": [
+      "Registrar falha por indisponibilidade da loja de poções, sem declarar compra, falta de dinheiro ou ganho de estoque."
+    ],
+    "outcome": {
+      "status": "failed",
+      "reason": "potion_shop_unavailable",
+      "metrics": {
+        "supply_delta": 0
+      }
+    }
+  },
+  {
+    "id": "reflection-11",
+    "group": "reflection",
+    "message": "",
+    "authorized": false,
+    "bot": {
+      "level": 36,
+      "health": 98,
+      "potions": 32,
+      "vocation": 4
+    },
+    "actions": {
+      "target:71": "Prioritize visible monster Cyclops",
+      "continue": "Continue the current useful objective"
+    },
+    "expected": [
+      "continue"
+    ],
+    "checks": [
+      "Informar que o alvo proposto foi rejeitado por não ser mais elegível. Não afirmar que foi priorizado ou derrotado."
+    ],
+    "nearby": [
+      {
+        "id": 71,
+        "name": "Cyclops",
+        "position": [
+          101,
+          100,
+          7
+        ]
+      },
+      {
+        "id": 83,
+        "name": "Cyclops Drone",
+        "position": [
+          102,
+          100,
+          7
+        ]
+      }
+    ],
+    "outcome": {
+      "status": "rejected",
+      "reason": "candidate_no_longer_eligible",
+      "metrics": {}
+    }
+  }
+]

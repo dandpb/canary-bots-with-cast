@@ -42,6 +42,29 @@ Cada repetição gira a ordem das opções. São 60 situações distintas, com 1
 
 O ensaio começa com candidatos já oferecidos e autoridade definida pela fixture. Exercita a montagem de pedidos, sem simular o mundo ou aplicar objetivos. Para uma rota de diálogo com dois pedidos, use o segundo somente se a classificação encaminhar para conversa ou falhar de modo recuperável. Respeite a interrupção por falta de orçamento. Bytes de JSON e limites de saída não informam o consumo real.
 
+## Incluir a E e os casos inéditos
+
+A E é experimental e fica desativada no servidor. A comparação passa pela mesma fronteira de pedidos. As decisões de E usam os dados da observação e a mensagem, sem consultar o gabarito ou o nome do grupo para escolher os limites de diálogo. Nos modos de ação automática, conversa e reflexão, veja os módulos [experimental_actions](../src/canary_brain/experimental_actions.py), [experimental_router](../src/canary_brain/experimental_router.py) e [experimental_dialogue](../src/canary_brain/experimental_dialogue.py).
+
+- O módulo de ações trata prioridades locais de recuo e reposição e separa a escolha de caça ociosa da preservação de trabalho em andamento.
+- O roteador resolve ordens diretas reconhecidas entre as opções oferecidas. Uma pergunta local de esclarecimento conserva o objetivo atual. Nas demais situações, consulte os pedidos efetivamente presentes no pacote.
+- A conversa identifica as unidades de vida e mana, distingue saldo de compra e retorno, e preserva o pedido explícito de esforço máximo. A reflexão local descreve os resultados confirmados pelo servidor.
+
+Para comparar cinco variantes, use um diretório novo e, após extrair a referência como no primeiro exemplo, rode os comandos a seguir. O parâmetro `--include-holdout` acrescenta [24 casos reservados](prompt_holdout.json) aos 60 originais. Sem ele, o conjunto original permanece inalterado.
+
+```bash
+PYTHONPATH="$lab" python -m tools.prompt_benchmark prepare --include-holdout --variant A --repeat 3 --out "$lab/A.json"
+export PYTHONPATH=src
+for v in B C D E; do
+  python -m tools.prompt_benchmark prepare --include-holdout --variant "$v" --repeat 3 --out "$lab/$v.json"
+done
+python -m tools.prompt_report --packets "$lab"/[ABCDE].json --out "$lab/report"
+```
+
+São 1.260 tarefas pareadas. Para pontuar, use `[ABCDE]` no lugar de `[ABCD]` no comando abaixo. Avalie também apenas os casos reservados, filtrando os pacotes por ID de `prompt_holdout.json` e as respostas pelos respectivos `packet_sha256`. Depois da primeira análise, esses casos passam a servir como regressão. Reserve novos exemplos antes de fazer outra rodada de ajustes.
+
+Em pacotes sem pedidos, registre a proposta de `local_candidate` ou `continue` para reflexão, a rota de `local_route` quando presente e o veredito sobre `local_reply`. A rota é o caminho percorrido. Uma ação correta obtida por conversa ainda pode falhar no critério de ordem direta. Relate também o acerto de ação e texto sem o requisito de rota ou sinais.
+
 ## Pontuar respostas
 
 Para uma coleta autorizada, mantenha o ledger compartilhado, a rota e o modelo identificados, sem reenvio automático. O ensaio não fornece um caminho de envio pago. Encaminhe ao modelo somente o `body` do pedido devido. Separe os critérios da entrada e peça a alguém que avalie as respostas sem ver a variante. Reserve exemplos inéditos para confirmar qualquer melhora.

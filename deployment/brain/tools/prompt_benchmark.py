@@ -32,7 +32,7 @@ def digest(data: Any) -> str:
 
 
 @cache
-def source_id() -> str:
+def source_id(experimental: bool = False) -> str:
     root = Path(provider.__file__).parent
     return digest(
         {
@@ -44,6 +44,15 @@ def source_id() -> str:
                     "controller.py",
                     "intent_routing.py",
                     "prompts.py",
+                    *(
+                        (
+                            "experimental_actions.py",
+                            "experimental_dialogue.py",
+                            "experimental_router.py",
+                        )
+                        if experimental
+                        else ()
+                    ),
                 )
             )
             if path.is_file()
@@ -51,8 +60,14 @@ def source_id() -> str:
     )
 
 
-def cases() -> list[Row]:
+def cases(include_holdout: bool = False) -> list[Row]:
     rows: list[Row] = json.loads(CASES.read_text(encoding="utf-8"))
+    if include_holdout:
+        rows.extend(
+            json.loads(
+                CASES.with_name("prompt_holdout.json").read_text(encoding="utf-8")
+            )
+        )
     if len({row["id"] for row in rows}) != len(rows):
         raise ValueError("duplicate case")
     for row in rows:
@@ -163,13 +178,23 @@ async def prepare(row: Row, variant: str, repeat: int) -> Row:
         "repeat": repeat,
         "variant": variant,
         "case_sha256": digest(row),
-        "worker_sha256": source_id(),
+        "worker_sha256": source_id(variant == "E"),
         "deep": deep,
         "sequence": sequence,
         "requests": bot.requests,
     }
     try:
-        if group in AUTOMATIC:
+        if variant == "E":
+            from canary_brain import (
+                experimental_actions,
+                experimental_dialogue,
+                experimental_router,
+            )
+        if group in AUTOMATIC and variant == "E":
+            result["local_candidate"] = await experimental_actions.decide(
+                bot, state, {"episodes": memory}
+            )
+        elif group in AUTOMATIC:
             result["local_candidate"] = await bot.decide(state, {"episodes": memory})
         elif group == "reflection":
             (candidate,) = (
@@ -178,7 +203,11 @@ async def prepare(row: Row, variant: str, repeat: int) -> Row:
             outcome = Outcome(
                 world=state.world, bot_id=7, action_id="fixture", **row["outcome"]
             )
-            if variant == "D":
+            if variant == "E":
+                result["local_reply"] = experimental_dialogue.reflect(
+                    candidate, outcome
+                )
+            elif variant == "D":
                 result["local_reply"] = intent_routing.format_factual_outcome(
                     candidate, outcome.status, outcome.reason, outcome.metrics
                 )
@@ -197,31 +226,62 @@ async def prepare(row: Row, variant: str, repeat: int) -> Row:
         else:
             if authorized and not deep and not sequence:
                 try:
-                    await bot.route_dialogue(
-                        state, text, authorized, [m for m in memory if "speaker" in m]
-                    )
+                    history = [m for m in memory if "speaker" in m]
+                    if variant == "E":
+                        route = await experimental_router.route_dialogue(
+                            bot, state, text, authorized, history
+                        )
+                        if route and (route.decision != "converse" or route.reply):
+                            result.update(
+                                local_route=route.decision,
+                                local_candidate=route.candidate_id
+                                if route.decision == "act"
+                                else "continue",
+                                local_reply=route.reply,
+                            )
+                            result["packet_sha256"] = digest(result)
+                            return result
+                    else:
+                        await bot.route_dialogue(state, text, authorized, history)
                 except Captured:
                     # Second request is conditional. Never count both as observed usage.
                     result["second_request_if"] = "converse_or_router_unavailable"
-            await bot.converse(state, text, authorized, memory, deep)
+            if variant == "E":
+                answer = await experimental_dialogue.converse(
+                    bot, state, text, authorized, memory, deep
+                )
+                result.update(
+                    local_route="converse",
+                    local_candidate=answer.candidate_id,
+                    local_reply=answer.reply,
+                )
+            else:
+                await bot.converse(state, text, authorized, memory, deep)
     except Captured:
         pass
     result["packet_sha256"] = digest(result)
     return result
 
 
-async def packets(variant: str, repeats: int, group: str | None) -> list[Row]:
+async def packets(
+    variant: str, repeats: int, group: str | None, *, include_holdout: bool = False
+) -> list[Row]:
     return [
         await prepare(row, variant, repeat)
-        for row in cases()
+        for row in cases(include_holdout)
         if group is None or row["group"] == group
         for repeat in range(repeats)
     ]
 
 
+def corpus_for(batch: list[Row]) -> list[Row]:
+    original = {r["id"] for r in cases()}
+    return cases(any(p["id"] not in original for p in batch))
+
+
 def inspect_packets(data: list[Row]) -> Row:
     """Evaluate labels visible before inference. Never infer semantic success."""
-    refs = {r["id"]: r for r in cases()}
+    refs = {r["id"]: r for r in corpus_for(data)}
     labels = [(r, k) for r in data for k in ("deep", "sequence") if k in refs[r["id"]]]
     mismatches = [f"{r['id']}/{k}" for r, k in labels if r[k] != refs[r["id"]][k]]
     return {
@@ -235,13 +295,13 @@ def inspect_packets(data: list[Row]) -> Row:
         "routing_errors": len(mismatches),
         "routing_mismatches": sorted(set(mismatches)),
         "provider_calls": 0,
-        "corpus_sha256": digest(cases()),
+        "corpus_sha256": digest(list(refs.values())),
     }
 
 
 def index_packets(packets: list[Row]) -> dict[str, Row]:
     """Check the corpus and the integrity of each exported request bundle."""
-    refs = {row["id"]: row for row in cases()}
+    refs = {row["id"]: row for row in corpus_for(packets)}
     index = {}
     workers: dict[str, str] = {}
     for packet in packets:
@@ -266,7 +326,7 @@ def index_packets(packets: list[Row]) -> dict[str, Row]:
 
 def score(packets: list[Row], answers: list[Row]) -> Row:
     """Join observations to an exact request set. Text needs a separate verdict."""
-    refs = {row["id"]: row for row in cases()}
+    refs = {row["id"]: row for row in corpus_for(packets)}
     index = index_packets(packets)
     workers = {p["variant"]: p["worker_sha256"] for p in packets}
     rows = []
@@ -314,7 +374,7 @@ def score(packets: list[Row], answers: list[Row]) -> Row:
         raise ValueError("missing observations, record timeouts explicitly")
     return {
         "workers": workers,
-        "corpus_sha256": digest(cases()),
+        "corpus_sha256": digest(list(refs.values())),
         "summary": summarize(rows),
         "rows": rows,
     }
@@ -324,8 +384,9 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
     build = sub.add_parser("prepare")
-    build.add_argument("--variant", choices=list("ABCD"), required=True)
+    build.add_argument("--variant", choices=list("ABCDE"), required=True)
     build.add_argument("--repeat", type=int, choices=range(1, 21), default=1)
+    build.add_argument("--include-holdout", action="store_true")
     build.add_argument("--group", choices=GROUPS)
     build.add_argument("--out", type=Path, required=True)
     compare = sub.add_parser("score")
@@ -333,7 +394,14 @@ def main() -> None:
     compare.add_argument("--answers", type=Path, required=True)
     args = parser.parse_args()
     if args.command == "prepare":
-        data = asyncio.run(packets(args.variant, args.repeat, args.group))
+        data = asyncio.run(
+            packets(
+                args.variant,
+                args.repeat,
+                args.group,
+                include_holdout=args.include_holdout,
+            )
+        )
         with args.out.open("x", encoding="utf-8") as stream:
             json.dump(data, stream, ensure_ascii=False, allow_nan=False, indent=2)
         print(json.dumps(inspect_packets(data)))

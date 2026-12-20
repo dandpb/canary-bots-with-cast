@@ -26,7 +26,11 @@ def write_report(packets: list[Row], out: Path) -> None:
     answers = []
     for row in index.values():
         variant, repeat = row["variant"], row["repeat"]
-        if variant not in ("A", "B", "C", "D") or type(repeat) is not int or repeat < 0:
+        if (
+            variant not in ("A", "B", "C", "D", "E")
+            or type(repeat) is not int
+            or repeat < 0
+        ):
             raise ValueError("invalid variant or repeat")
         if not re.fullmatch(r"[0-9a-f]{64}", row["worker_sha256"]):
             raise ValueError("invalid worker SHA-256")
