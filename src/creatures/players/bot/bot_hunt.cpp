@@ -1140,8 +1140,8 @@ void BotEngine::doHuntLeaving(BotState& bot) {
 			}
 			bot.recoveryWaypoints.clear();
 			bot.isRecoveryRoute = false;
-			bot.huntScriptId = 0;
 			teleportToTemple(bot);
+			bot.huntScriptId = 0;
 			beginHuntPhase(bot, HuntPhase::RESUPPLYING);
 			return;
 		}
@@ -2490,7 +2490,7 @@ void BotEngine::endHunt(BotState& bot) {
 	// Teleport home if far
 	int32_t dist = 999;
 	if (player) {
-		auto town = player->getTown();
+		auto town = soloExplorer(bot) ? g_game().map.towns.getTown(recoveryTownId(bot, bot.huntScriptId)) : player->getTown();
 		if (town) {
 			auto templePos = town->getTemplePosition();
 			dist = std::max(std::abs(static_cast<int32_t>(bot.currentPos.x) - static_cast<int32_t>(templePos.x)),
@@ -2566,6 +2566,7 @@ void BotEngine::abortHunt(BotState& bot, const std::string& reason) {
 	bot.huntTargetId = 0;
 	bot.huntKillCount = 0;
 	bot.huntIgnoredMonsters.clear();
+	const auto previousScript = bot.huntScriptId;
 	bot.huntScriptId = 0; // Clear before recovery route check — prevents stale state in doActivityReroll
 
 	// Try recovery route (except for PK threat — urgent, just teleport)
@@ -2573,7 +2574,7 @@ void BotEngine::abortHunt(BotState& bot, const std::string& reason) {
 	// exactly the walk that keeps landing the bot back on that tile.
 	const bool abortLoop = noteHuntAbortLoop(bot, player ? player->getPosition() : bot.currentPos, reason, false);
 	if (abortLoop || reason == "pk_threat" || !findNearestRecoveryRoute(bot)) {
-		teleportToTemple(bot);
+		teleportToTemple(bot, true, previousScript);
 	} else {
 		return; // navigating back via recovery route (beginHuntPhase sets s_leavingPhaseStart)
 	}

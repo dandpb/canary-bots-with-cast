@@ -2739,32 +2739,82 @@ bool BotEngine::reactivateBotForReload(uint32_t guid) {
 	return true;
 }
 
-void BotEngine::teleportToTemple(BotState& bot, bool rescue) {
+bool BotEngine::soloExplorer(const BotState& bot) const {
+	if (!brain_ || !brain_->keepsExplorerPlaying(bot.guid) || bot.partyHuntId || bot.partyLeaderGuid) return false;
+	auto player = bot.getPlayer();
+	return player && !player->getParty();
+}
+
+uint32_t BotEngine::recoveryTownId(BotState& bot, uint32_t scriptId) {
+	auto player = bot.getPlayer();
+	if (!player) return 0;
+	uint32_t huntTown = 0;
+	if (scriptId) {
+		for (const auto& script : huntScripts_) {
+			if (script.id == scriptId) {
+				huntTown = script.townId;
+				break;
+			}
+		}
+	}
+	const auto home = player->getTown();
+	auto valid = [](uint32_t id) {
+		const auto town = g_game().map.towns.getTown(id);
+		return town && town->getTemplePosition().x && town->getTemplePosition().y;
+	};
+	const auto preferred = botbrain::recoveryTown(huntTown, bot.townId, home ? home->getID() : 0, valid);
+	if (preferred) return preferred;
+
+	// A restart inside the Event Room may have lost both the script and
+	// navigation town. Bootstrap from a compatible hunt without reserving it.
+	const auto voc = getBaseVocation(bot.vocationId);
+	const auto level = player->getLevel();
+	for (const auto& script : huntScripts_) {
+		if (!script.enabled || script.isQuest || script.scriptCategory != "hunt" || script.patrolWaypoints.empty()
+		    || level < script.levelMin || (script.levelMax && level > script.levelMax)
+		    || (script.vocationMask && (!voc || voc > 32 || !(script.vocationMask & (1U << (voc - 1)))))) continue;
+		if (script.townId && script.townId != botbrain::eventRoomTown && valid(script.townId)) return script.townId;
+	}
+	return 0;
+}
+
+Position BotEngine::recoveryLanding(BotState& bot, uint32_t townId) {
+	const auto town = g_game().map.towns.getTown(townId);
+	if (!town) return {};
+	const auto center = town->getTemplePosition();
+	for (int radius = 0; radius <= 3; ++radius) {
+		for (int dx = -radius; dx <= radius; ++dx) {
+			for (int dy = -radius; dy <= radius; ++dy) {
+				if (std::max(std::abs(dx), std::abs(dy)) != radius) continue;
+				Position pos(center.x + dx, center.y + dy, center.z);
+				auto tile = g_game().map.getTile(pos);
+				if (!tile || !tile->hasFlag(TILESTATE_PROTECTIONZONE) || isUnsafeWakeTile(bot, pos)) continue;
+				if (auto creatures = tile->getCreatures(); creatures && !creatures->empty()) continue;
+				return pos;
+			}
+		}
+	}
+	return {};
+}
+
+void BotEngine::teleportToTemple(BotState& bot, bool rescue, uint32_t previousScript) {
 	auto player = bot.getPlayer();
 	if (!player) return;
-	auto town = player->getTown();
+	const bool explorer = rescue && soloExplorer(bot);
+	const auto townId = explorer ? recoveryTownId(bot, previousScript ? previousScript : bot.huntScriptId) : 0;
+	const auto town = explorer ? g_game().map.towns.getTown(townId) : player->getTown();
 	if (!town) return;
 
-	// Use temple position directly from towns.xml — same as /town command
-	auto templePos = town->getTemplePosition();
-	// #104: the engine's "teleport home" is a rescue and is hidden from watchers; admin commands
-	// and the reload path ask for the plain jump.
+	const auto templePos = explorer ? recoveryLanding(bot, townId) : town->getTemplePosition();
+	if (!templePos.x) return;
 	if (rescue) {
-		BOT_RESCUE_TELEPORT(bot, player, templePos, true);
+		rescueTeleport(bot, player, templePos, true, __func__, townId);
+		if (pendingRescues_.count(bot.guid)) return;
 	} else {
 		BOT_TELEPORT(player, templePos, true);
 	}
-	bot.currentPos = templePos;
-
-	// Update navigation townId to match actual position
-	uint32_t detectedTown = findNearestTown(templePos);
-	if (detectedTown > 0) {
-		bot.townId = detectedTown;
-		auto nameIt = travelTownNames_.find(detectedTown);
-		auto detectedTownObj = g_game().map.towns.getTown(detectedTown);
-		bot.townName = nameIt != travelTownNames_.end() ? nameIt->second :
-			(detectedTownObj ? detectedTownObj->getName() : "");
-	}
+	bot.currentPos = player->getPosition();
+	syncTownIdToPos(bot);
 }
 
 uint32_t BotEngine::findNearestTown(const Position& pos) const {
@@ -5156,6 +5206,25 @@ void BotEngine::processBot(BotState& bot) {
 			brainPartyMove(bot, home);
 		}
 		return;
+	}
+
+	// Recover an idle explorer stranded at its respawn temple (e.g. after
+	// restart). Leave explicit orders, group assembly and hunt cooldown alone.
+	if ((bot.state == BotAIState::IDLE || bot.state == BotAIState::DWELLING)
+	    && bot.townId == botbrain::eventRoomTown && soloExplorer(bot) && !brainOwns(bot.guid)
+	    && !s_debugPinned.count(bot.guid) && !s_rvMember.count(bot.guid) && !bot.hasWalkTarget
+	    && !bot.followingCityRoute && !bot.attackerId && !bot.huntTargetId && !isBotPzLocked(bot)
+	    && player->listWalkDir.empty() && !player->getAttackedCreature()) {
+		const auto room = g_game().map.towns.getTown(botbrain::eventRoomTown);
+		const auto pos = player->getPosition();
+		if (room && pos.z == room->getTemplePosition().z && Position::getDiagonalDistance(pos, room->getTemplePosition()) <= 3) {
+			teleportToTemple(bot);
+			if (pendingRescues_.count(bot.guid) || bot.townId != botbrain::eventRoomTown) {
+				bot.state = BotAIState::IDLE;
+				bot.nextRerollTime = OTSYS_TIME();
+				return;
+			}
+		}
 	}
 
 	// Dispatch by state

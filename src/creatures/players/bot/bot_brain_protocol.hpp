@@ -39,6 +39,19 @@ namespace botbrain {
 		return alive && protectedTile && temple.x && temple.y && at.x && at.y && at.z == temple.z && routeDistance(at, temple) <= 3;
 	}
 
+	// The Event Room is a respawn town without exits in the navigation catalog.
+	inline constexpr uint32_t eventRoomTown = 23;
+
+	template <typename Accept>
+	uint32_t recoveryTown(uint32_t huntTown, uint32_t navigationTown, uint32_t home, Accept accept) {
+		for (const auto id : { huntTown, navigationTown, home }) {
+			if (id && id != eventRoomTown && accept(id)) {
+				return id;
+			}
+		}
+		return 0;
+	}
+
 	// A wounded solo bot still needs a way out of danger, but once it
 	// reaches protected ground near home another retreat is a no-op.
 	inline bool offerSoloRetreat(const RetreatWaypoint &at, const RetreatWaypoint &home,
