@@ -161,9 +161,12 @@ three jobs below to succeed for the triggering revision.
 The [branch ruleset](../.github/rulesets/main-quality.json) is a template
 for GitHub. Checking in this file does not enable branch protection.
 
-- `lua` runs six [standalone regressions](lua/README.md) under both Lua 5.1
-  and LuaJIT, plus two bank suites that load datapacks with LuaJIT escapes.
-  Each script must execute assertions and print a completion message.
+- `lua` runs 27 [standalone regressions](lua/README.md) under both Lua 5.1
+  and LuaJIT, plus four suites that load datapacks written with LuaJIT syntax
+  (the `\z` escape and `continue`) under LuaJIT only. Each script must execute
+  assertions and print a completion
+  message. A `tests/lua/` script that is in neither list nor in the documented
+  exceptions in `tools/qa/check.py` fails the job.
 - `python` installs `deployment/brain/requirements-dev.lock` plus the tracing
   extra, runs the brain suite from `deployment/brain` (including its property
   tests), the offline fixture
@@ -173,7 +176,9 @@ for GitHub. Checking in this file does not enable branch protection.
   `ruff format --check` and strict `mypy`. The source-metadata probe test
   needs cmake, Ninja, a C++ compiler and nlohmann-json; the workflow installs
   the headers and the runners provide the rest. This job also runs the WSL
-  portion of the quick check and the Market arithmetic model.
+  portion of the quick check, the Market arithmetic model and the production
+  secondary-reflection block that [the standalone test](standalone/test_secondary_reflection.py)
+  compiles from `src/game/game.cpp`.
 - `cpp` builds `canary`, `bot_engine`, `canary_ut`, `canary_props`,
   `canary_invariants`, `canary_it` and `canary_bench` with the
   `linux-release-enabled-tests` preset on Ubuntu 22.04/GCC 13 (vcpkg binary
