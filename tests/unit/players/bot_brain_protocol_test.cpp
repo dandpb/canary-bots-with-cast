@@ -77,6 +77,33 @@ TEST(BotBrainProtocol, PrudentHuntRequiresHealthyOnlineMembersOnTheSameFloor) {
 	EXPECT_FALSE(botbrain::partyReady(members, { 100, 100, 7 }));
 }
 
+TEST(BotBrainProtocol, PortHopeCaveKeepsItsAuthoredTempleAcrossTownBoundaries) {
+	using Point = botbrain::RetreatWaypoint;
+	const Point portHope { 32594, 32745, 7 };
+	const Point ankrahmun { 33194, 32853, 8 };
+	// Sampled from the Giant Spider Caverns return, preserving both floor changes.
+	const std::vector<Point> steps {
+		{ 32886, 32876, 9 }, { 32875, 32909, 9 }, { 32843, 32887, 9 },
+		{ 32837, 32890, 8 }, { 32851, 32870, 8 }, { 32811, 32865, 7 },
+		{ 32728, 32829, 7 }, { 32658, 32807, 7 }
+	};
+	const auto project = [](Point p) { return p; };
+	for (const auto at : { Point { 32912, 32925, 9 }, Point { 32909, 32929, 9 } }) {
+		ASSERT_LT(botbrain::routeDistance(at, ankrahmun), botbrain::routeDistance(at, portHope));
+		EXPECT_TRUE(botbrain::linkedHuntReturn(at, portHope, steps, project));
+		EXPECT_FALSE(botbrain::linkedHuntReturn(at, ankrahmun, steps, project));
+	}
+	EXPECT_FALSE(botbrain::linkedHuntReturn({ 32912, 32925, 10 }, portHope, steps, project));
+	EXPECT_FALSE(botbrain::linkedHuntReturn({ 32947, 32925, 9 }, portHope, steps, project));
+	EXPECT_FALSE(botbrain::linkedHuntReturn({ 32912, 32925, 9 }, {}, steps, project));
+	auto broken = steps;
+	broken[3].teleport = true;
+	EXPECT_FALSE(botbrain::linkedHuntReturn({ 32912, 32925, 9 }, portHope, broken, project));
+	// A destination after arriving home belongs to the next trip.
+	const std::vector<Point> onward { portHope, { 32695, 32745, 7, true } };
+	EXPECT_FALSE(botbrain::linkedHuntReturn({ 32695, 32745, 7 }, portHope, onward, project));
+}
+
 TEST(BotBrainProtocol, SelectRetreatRoutePrefersLastHuntAndRejectsNonTownLoops) {
 	const botbrain::RetreatWaypoint pos { 32704, 32282, 7 };
 	const botbrain::RetreatWaypoint home { 32958, 32077, 7 }; // Venore temple

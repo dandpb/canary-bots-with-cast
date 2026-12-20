@@ -62,6 +62,21 @@ namespace botbrain {
 		return previous.z == home.z && routeDistance(previous, home) <= 120 ? steps.size() : 0;
 	}
 
+	// A cave can be closer to another town across the water. Trust the
+	// authored temple only while the player can rejoin this hunt's return.
+	inline constexpr int32_t returnAttachDistance = 60;
+
+	template <typename Steps, typename Project>
+	bool linkedHuntReturn(const RetreatWaypoint &at, const RetreatWaypoint &home, const Steps &steps, Project point) {
+		if (!home.x || !home.y || !at.x || !at.y) return false;
+		const auto limit = returnPrefix(steps, home, point);
+		for (size_t i = 0; i < limit; ++i) {
+			const auto step = point(steps[i]);
+			if (step.z == at.z && routeDistance(step, at) <= returnAttachDistance) return true;
+		}
+		return false;
+	}
+
 	struct HuntRouteCheck {
 		bool eligible = false;
 		const char *reason = "missing_route";
@@ -284,7 +299,7 @@ namespace botbrain {
 		const RetreatWaypoint &home,
 		uint32_t preferredScriptId,
 		const std::vector<RetreatRouteCandidate> &candidates,
-		int32_t maxAttachDist = 60,
+		int32_t maxAttachDist = returnAttachDistance,
 		int32_t maxTownEndDist = 120
 	) {
 		const int32_t currentHomeDist = routeDistance(pos, home);

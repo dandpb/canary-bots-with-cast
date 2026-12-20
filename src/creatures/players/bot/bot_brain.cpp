@@ -1027,7 +1027,19 @@ void BotEngine::tickBrain() {
 				brain_->channel->send(outcome);
 				continue;
 			}
-			const auto town = g_game().map.towns.getTown(findNearestTown(bot->getPlayer()->getPosition()));
+			const auto at = bot->getPlayer()->getPosition();
+			auto town = g_game().map.towns.getTown(findNearestTown(at));
+			if (action == "retreat" && session.lastHuntScript && !bot->getPlayer()->getParty() && brain_->isAutonomous(guid)) {
+				const auto hunt = std::ranges::find(huntScripts_, session.lastHuntScript, &HuntScript::id);
+				if (hunt != huntScripts_.end() && hunt->enabled && !hunt->isQuest && hunt->scriptCategory == "hunt") {
+					if (const auto origin = g_game().map.towns.getTown(hunt->townId)) {
+						const auto temple = origin->getTemplePosition();
+						if (botbrain::linkedHuntReturn({ at.x, at.y, at.z }, { temple.x, temple.y, temple.z }, hunt->travelFromWaypoints, routePoint)) {
+							town = origin;
+						}
+					}
+				}
+			}
 			const auto home = town ? town->getTemplePosition() : bot->getPlayer()->getPosition();
 			if (action == "retreat" && !bot->getPlayer()->getParty() && (!town || !home.x || !home.y)) {
 				brain_->channel->send(brainOutcome(brain_->world, guid, id, "rejected", "candidate_no_longer_eligible"));
@@ -1069,7 +1081,7 @@ void BotEngine::tickBrain() {
 			if (action == "retreat" && !bot->getPlayer()->getParty() && brain_->isAutonomous(guid)) {
 				session.retreatScript = 0;
 				session.retreatWaypoint = 0;
-				const auto &pos = bot->currentPos;
+				const auto &pos = at;
 				if (pos.z != home.z || Position::getDiagonalDistance(pos, home) > 8) {
 					std::vector<botbrain::RetreatRouteCandidate> candidates;
 					candidates.reserve(huntScripts_.size());
@@ -1324,6 +1336,8 @@ bool BotEngine::brainPartyMove(BotState &bot, const Position &leaderPosition) {
 						clearPlannerWalk(bot.guid);
 						WaypointFollowConfig config;
 						config.logPrefix = "BRAIN_RET";
+						config.trackMovementProgress = true;
+						config.wideSearchOnFail = true;
 						// The follower can consume multiple points per call. Never expose
 						// a subsequent intercity transport, even on the final tick.
 						std::vector<Waypoint> prefix;
@@ -1520,8 +1534,18 @@ bool BotEngine::brainPartyMove(BotState &bot, const Position &leaderPosition) {
 			}
 			return true;
 		}
+		const bool autonomous = !player->getParty() && brain_->isAutonomous(bot.guid);
+		// An entry on the same floor can still require stairs (Yalahar temple).
+		// Keep the authored step pending until the follower sees the arrival.
+		if (autonomous && outbound && index == 0 && waypoints[index].type == WaypointType::NODE
+		    && !waypoints[index].isWalkOnFc && Position::getDiagonalDistance(bot.currentPos, waypoints[index].pos) > 1
+		    && planScopedWalk(bot, waypoints[index].pos, 1)) {
+			return true;
+		}
 		clearPlannerWalk(bot.guid);
 		WaypointFollowConfig config;
+		config.trackMovementProgress = autonomous;
+		config.wideSearchOnFail = autonomous;
 		config.logPrefix = "BRAIN";
 		auto result = followWaypoints(bot, waypoints, index, session.skipped, config);
 		session.waypoint = outbound ? index : script.travelToWaypoints.size() + index;

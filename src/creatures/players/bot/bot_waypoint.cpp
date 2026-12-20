@@ -424,7 +424,7 @@ BotEngine::WaypointFollowResult BotEngine::followWaypoints(
 				const size_t routeLen = waypoints.size();
 				const size_t rerollMargin = std::max<size_t>(2, routeLen / 3);
 				static std::unordered_map<uint32_t, int64_t> s_lastMidRouteRerollMs;
-				if (bot.followingCityRoute && rerollPct > 0 && routeLen >= 6
+				if (bot.followingCityRoute && &waypoints == &bot.cityRouteWps && rerollPct > 0 && routeLen >= 6
 				    && waypointIdx >= rerollMargin && (routeLen - waypointIdx) >= rerollMargin
 				    && uniform_random(1, 100) <= rerollPct) {
 					const int64_t nowMs = OTSYS_TIME();
