@@ -45,6 +45,11 @@ loaded/planned/failed count, stratified selection and end-of-load scheduling.
   its seed, so a failure replays exactly. They are part of the brain suite.
 - [Isolated QA fixtures](fixture/README.md) cover qualification, party scenarios
   and offline evidence processing.
+- [contracts/](contracts/README.md) holds the golden wire fixtures. The Wheel
+  payload pins the 15.25 client bytes; `brain-wire.jsonl` pairs the C++
+  builders in `bot_brain_protocol.hpp` with the worker's `protocol.py`, so a
+  field renamed in one of those builders or in `protocol.py` fails both the
+  `cpp` job and the `python` job.
 
 ## Running tests
 
@@ -173,11 +178,11 @@ for GitHub. Checking in this file does not enable branch protection.
   suite with the Lua datapack property tests (the ARM64-only persistence
   contract is skipped on AMD64 runners, see
   [isolated QA fixtures](fixture/README.md)), `ruff check`,
-  `ruff format --check` and strict `mypy`. The source-metadata probe test
-  needs cmake, Ninja, a C++ compiler and nlohmann-json; the workflow installs
-  the headers and the runners provide the rest. This job also runs the WSL
-  portion of the quick check, the Market arithmetic model and the production
-  secondary-reflection block that [the standalone test](standalone/test_secondary_reflection.py)
+  `ruff format --check` and strict `mypy`. The source-metadata and wire-contract
+  probes require CMake, Ninja, a C++ compiler and nlohmann-json. The workflow
+  installs the headers and the runners provide the other tools. This job also
+  runs the WSL portion of the quick check, the Market arithmetic model and the
+  production secondary-reflection block that [the standalone test](standalone/test_secondary_reflection.py)
   compiles from `src/game/game.cpp`.
 - `cpp` builds `canary`, `bot_engine`, `canary_ut`, `canary_props`,
   `canary_invariants`, `canary_it` and `canary_bench` with the

@@ -788,6 +788,26 @@ namespace botbrain {
 		         { "overflow_frames", overflowFrames }, { "discarded_frames", discardedFrames } };
 	}
 
+	// Each packet type the wire fixture covers (observation, telemetry,
+	// telemetry_status and outcome) starts from a builder here, so the fixture
+	// (tests/contracts/brain-wire.jsonl) can rebuild each sample with the same
+	// builder the live engine calls. The fixture compares the keys these builders
+	// write. It does not cover keys the engine adds afterwards (run_nonce,
+	// fence_nonce and fault, in bot_brain_channel.hpp), the keys of nested objects
+	// the engine assembles itself and passes in, nor the two game-to-worker packets
+	// written entirely inline, hello and the telemetry_admitted reply.
+	inline nlohmann::json observationBot(uint32_t guid, const std::string &name, uint32_t level, uint8_t vocation, const std::string &state, const nlohmann::json &position, int health, int mana, uint32_t potions, uint64_t xp, bool alive, const std::string &objective, bool objectiveRunning, uint32_t objectiveDefeats) {
+		return { { "id", guid }, { "name", name }, { "level", level }, { "vocation", vocation }, { "state", state }, { "position", position }, { "health", health }, { "mana", mana }, { "potions", potions }, { "xp", xp }, { "alive", alive }, { "objective", objective }, { "objective_running", objectiveRunning }, { "objective_defeats", objectiveDefeats } };
+	}
+
+	inline nlohmann::json observation(const std::string &world, uint64_t sequence, int64_t captured, const std::string &lease, uint32_t objectiveGeneration, const std::string &mode, const nlohmann::json &bot, const nlohmann::json &party, bool autonomous, const nlohmann::json &actions, const nlohmann::json &nearby, const nlohmann::json &messages) {
+		return { { "version", 1 }, { "type", "observation" }, { "world", world }, { "sequence", sequence }, { "captured_ms", captured }, { "lease", lease }, { "objective_generation", objectiveGeneration }, { "mode", mode }, { "bot", bot }, { "party", party }, { "autonomous", autonomous }, { "actions", actions }, { "nearby", nearby }, { "messages", messages } };
+	}
+
+	inline nlohmann::json outcome(const std::string &world, uint32_t guid, const std::string &actionId, const std::string &status, const std::string &reason, const nlohmann::json &metrics = nlohmann::json::object()) {
+		return { { "version", 1 }, { "type", "outcome" }, { "world", world }, { "bot_id", guid }, { "action_id", actionId }, { "status", status }, { "reason", reason }, { "metrics", metrics } };
+	}
+
 	// Used by both the live candidate projector and the movement guard.
 	inline bool partyReady(const nlohmann::json &members, const nlohmann::json &origin) {
 		for (const auto &member : members) {
