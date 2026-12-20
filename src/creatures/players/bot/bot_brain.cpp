@@ -1333,11 +1333,19 @@ bool BotEngine::brainPartyMove(BotState &bot, const Position &leaderPosition) {
 					if (bot.currentPos.z != next.pos.z && !next.isWalkOnFc) {
 						if (planScopedWalk(bot, next.pos, 1)) return true;
 					} else {
+						// The return crossing can need the same floor detour as the outbound
+						// walk. Keep the cursor on the original node until actual arrival.
+						// Leave the wide-search cooldown to resumeRetreat's stall watchdog.
+						if (session.retreatScript == session.lastHuntScript && session.skipped > 0
+						    && next.type == WaypointType::NODE && !next.itemId && next.extraData.empty() && !next.isWalkOnFc
+						    && Position::getDiagonalDistance(bot.currentPos, next.pos) > 1
+						    && planScopedWalk(bot, next.pos, 1)) {
+							return true;
+						}
 						clearPlannerWalk(bot.guid);
 						WaypointFollowConfig config;
 						config.logPrefix = "BRAIN_RET";
-						config.trackMovementProgress = true;
-						config.wideSearchOnFail = true;
+						config.trackMovementProgress = session.retreatScript == session.lastHuntScript;
 						// The follower can consume multiple points per call. Never expose
 						// a subsequent intercity transport, even on the final tick.
 						std::vector<Waypoint> prefix;
