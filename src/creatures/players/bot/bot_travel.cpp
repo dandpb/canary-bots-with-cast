@@ -138,6 +138,7 @@ void BotEngine::doTraveling(BotState& bot) {
 		s_travelFcRecoveryCount.erase(bot.guid);
 		// Release hunt reservation if this travel was for a pending hunt -- only if THIS bot holds
 		// it (#121 review): another bot may have been granted the script or spawn group since.
+		const auto previousScript = bot.huntScriptId;
 		if (bot.huntScriptId > 0) {
 			if (auto h = activeHunts_.find(bot.huntScriptId); h != activeHunts_.end() && h->second == bot.guid) {
 				activeHunts_.erase(h);
@@ -153,7 +154,7 @@ void BotEngine::doTraveling(BotState& bot) {
 			bot.huntScriptId = 0;
 			bot.pendingHuntAfterTravel = false;
 		}
-		teleportToTemple(bot);
+		teleportToTemple(bot, true, previousScript);
 		bot.travelDestTownId = 0;
 		bot.travelPhase.clear();
 		bot.followingCityRoute = false;

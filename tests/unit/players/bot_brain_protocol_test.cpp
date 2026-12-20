@@ -660,3 +660,14 @@ TEST(BotBrainWire, FixtureMatchesTheBuilders) {
 		}
 	}
 }
+
+TEST(BotBrainProtocol, RecoveryPrefersHuntOverStaleNavigationAndRespawn) {
+	const auto available = [](uint32_t id) { return id != 99; };
+	EXPECT_EQ(botbrain::recoveryTown(7, 9, 23, available), 7U);
+	EXPECT_EQ(botbrain::recoveryTown(9, 7, 23, available), 9U);
+	EXPECT_EQ(botbrain::recoveryTown(0, 15, 23, available), 15U);
+	EXPECT_EQ(botbrain::recoveryTown(99, 15, 23, available), 15U);
+	EXPECT_EQ(botbrain::recoveryTown(0, 23, 8, available), 8U);
+	EXPECT_EQ(botbrain::recoveryTown(23, 23, 23, available), 0U);
+	EXPECT_EQ(botbrain::recoveryTown(99, 0, 23, available), 0U);
+}
