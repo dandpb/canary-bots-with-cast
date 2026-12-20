@@ -67,7 +67,7 @@ An initial green assertion accepted only two possible next quest IDs. The native
 selector correctly chose enabled quest 1286, so the assertion was corrected to
 classify the actual runtime catalogue. It does not restrict valid RNG choices or
 fabricate completion of the route. Raw red/green evidence and artifact hashes are
-in RELOAD_QUEST_EVIDENCE.json.
+in [RELOAD_QUEST_EVIDENCE.json](../../docs/reviews/lua-acceptance/RELOAD_QUEST_EVIDENCE.json).
 
 ## Build and scope
 

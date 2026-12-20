@@ -8,10 +8,9 @@ local passed = 0
 GAME_STATE_SHUTDOWN = 1
 dofile("data-otservbr-global/lib/core/storages.lua")
 
+-- Route through the global assert so tools/qa/run_lua.lua counts every check.
 local function check(condition, message)
-	if not condition then
-		error(message, 2)
-	end
+	assert(condition, message)
 end
 
 -- options: target, pool, loadMs (per load), loadMsFor[name], failures[name] = n | "throw",

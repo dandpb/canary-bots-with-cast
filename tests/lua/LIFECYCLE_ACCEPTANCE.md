@@ -67,7 +67,7 @@ The per-GUID queue coalesces pending generations; exact peak backlog was not sam
 
 A final full reload preserved all 996 runtime identities and hibernated states;
 its control-inclusive duration was 420.759 ms. See
-[raw population measurements](immutable-population-evidence.json).
+[raw population measurements](../../docs/reviews/lua-acceptance/immutable-population-evidence.json).
 
 ## Safe reload (#17 → #18 → #19)
 
