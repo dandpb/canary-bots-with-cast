@@ -9,7 +9,7 @@ import sys
 import time
 from collections import defaultdict
 from contextlib import closing
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from statistics import mean, median
@@ -56,6 +56,7 @@ class Case:
     expected: dict[str, Any]
     baseline: dict[str, Any]
     group: str = "all"
+    grounded: bool = False
 
     def payload(self) -> dict[str, Any]:
         return {"model": MODEL, "state": self.state, "questions": self.questions}
@@ -257,6 +258,59 @@ def replay_cases(data: dict[str, Any]) -> list[Case]:
     return cases
 
 
+REPLAY_AXES = {
+    "story": ["Espera ou rotina", "Ação útil isolada", "Desafio e resolução visíveis"],
+    "impact": [
+        "Sem efeito observável",
+        "Progresso parcial",
+        "Mudança decisiva confirmada",
+    ],
+    "novelty": ["Repetição", "Alguma variação", "Situação inédita na sessão"],
+}
+
+
+def grounded_case(case: Case) -> Case:
+    """Keep the original labelled set and control, change only the model rubric."""
+    questions: dict[str, Any] = {}
+    if case.experiment == "hunts":
+        for name in case.state["routes"]:
+            questions[f"eligible_{name}"] = noul(
+                f"`routes.{name}` satisfaz todas as exigências explícitas de `request`?",
+                "Cada requisito obrigatório é verificável e atendido. Preferências opcionais não excluem a rota.",
+                "Algum requisito é violado ou não há dados para confirmá-lo.",
+            )
+            questions[name] = score(
+                f"Como `routes.{name}` atende ao pedido? Compare as rotas pelos atributos, ignorando a ordem.",
+                [
+                    "Viola uma exigência",
+                    "Atende às exigências",
+                    "Também é a melhor para as preferências",
+                ],
+            )
+    elif case.experiment == "outcomes":
+        for key, aspect in (
+            ("status", "estado da ação, conclusão e retorno ao grupo"),
+            ("progress", "quantidades, recompensas e progresso parcial"),
+            ("cause", "causa do resultado, sem escolher entre causas alternativas"),
+        ):
+            questions[key] = noul(
+                f"Use apenas `outcome` e os guias. Confira em `reply` as afirmações sobre {aspect}.",
+                "Todas são sustentadas pelas evidências ou nenhuma foi feita sobre esse aspecto.",
+                "Há pelo menos uma afirmação contradita, sem evidência ou apresentada como certa apesar de ambígua.",
+            )
+    elif case.experiment == "replays":
+        for name in case.state["clips"]:
+            for axis, levels in REPLAY_AXES.items():
+                questions[f"{axis}_{name}"] = score(
+                    f"Avalie `clips.{name}` neste critério pelos eventos em ordem de start_ms. "
+                    "Não presuma consequências ausentes nem use XP como único sinal.",
+                    levels,
+                )
+    else:
+        return case
+    return replace(case, questions=questions, grounded=True)
+
+
 def number(value: Any, lower: float, upper: float) -> float:
     if type(value) not in (float, int) or not lower <= value <= upper:
         raise ValueError("invalid Jev numeric answer")
@@ -290,6 +344,11 @@ def interpret(case: Case, answers: dict[str, Any]) -> dict[str, Any]:
             "action": choice if actionable and probability >= THRESHOLD else None,
         }
     if case.experiment == "outcomes":
+        if case.grounded:
+            checks = {key: flag(item["noul"]) for key, item in answers.items()}
+            values = checks.values()
+            supported = False if False in values else None if None in values else True
+            return {"supported": supported, "checks": checks}
         return {"supported": flag(answers["supported"]["noul"])}
 
     scores = {
@@ -297,8 +356,21 @@ def interpret(case: Case, answers: dict[str, Any]) -> dict[str, Any]:
         for name, question in case.questions.items()
         if question["type"] == "score"
     }
+    if case.grounded and case.experiment == "replays":
+        scores = {
+            name: mean(scores[f"{axis}_{name}"] for axis in REPLAY_AXES)
+            for name in case.state["clips"]
+        }
+    if case.grounded and case.experiment == "hunts":
+        scores = {
+            name: value
+            for name, value in scores.items()
+            if flag(answers[f"eligible_{name}"]["noul"]) is True and value >= 1
+        }
     ranking = sorted(scores, key=lambda name: (-scores[name], name))
     if case.experiment == "hunts":
+        if case.grounded:
+            return {"ranking": ranking, "route": ranking[0] if ranking else None}
         return {
             "ranking": ranking,
             "route": ranking[0] if flag(answers["match"]["noul"]) else None,
@@ -337,7 +409,9 @@ def grade(case: Case, prediction: dict[str, Any]) -> dict[str, float | bool]:
                 {"false_match": prediction["route"] is not None}
                 if route is None
                 else {
-                    "reciprocal_rank": 1 / (prediction["ranking"].index(route) + 1),
+                    "reciprocal_rank": 1 / (prediction["ranking"].index(route) + 1)
+                    if route in prediction["ranking"]
+                    else 0,
                 }
             ),
         }
@@ -454,7 +528,15 @@ def summarize(rows: list[dict[str, Any]]) -> dict[str, Any]:
             stats["live_requests"] = len(latencies)
             stats["p50_ms"] = median(latencies)
             stats["p95_ms"] = latencies[math.ceil(0.95 * len(latencies)) - 1]
-            stats["cost_nanousd"] = sum(row.get("cost_nanousd", 0) for row in entries)
+        attempts = [row for row in entries if "request_id" in row]
+        if attempts:
+            stats["attempts"] = len(attempts)
+            stats["unknown_costs"] = sum("cost_nanousd" not in row for row in attempts)
+            stats["cost_nanousd"] = (
+                None
+                if stats["unknown_costs"]
+                else sum(row["cost_nanousd"] for row in attempts)
+            )
         report[group] = stats
     return report
 
@@ -467,6 +549,7 @@ def evaluate(cases: list[Case], live: LiveJev | None) -> dict[str, Any]:
             "experiment": case.experiment,
             "id": case.id,
             "group": case.group,
+            "rubric": "grounded" if case.grounded else "original",
             "expected": case.expected,
             "request": case.payload(),
             "baseline": {
@@ -518,6 +601,11 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("experiment", choices=("all", *EXPERIMENTS))
     parser.add_argument(
+        "--grounded",
+        action="store_true",
+        help="use per-route eligibility, claim checks and three replay axes (intent unchanged)",
+    )
+    parser.add_argument(
         "--split",
         choices=("all", "pilot", "holdout"),
         default="all",
@@ -554,7 +642,8 @@ def main() -> int:
         ("replays", replay_cases),
     ):
         if name in selected:
-            cases.extend(build(data))
+            for case in build(data):
+                cases.append(grounded_case(case) if args.grounded else case)
 
     try:
         live = LiveJev(args.budget_file, args.max_usd) if args.live else None
