@@ -11,6 +11,10 @@
 
 #include "config_enums.hpp"
 
+#ifndef USE_PRECOMPILED_HEADERS
+	#include <unordered_set>
+#endif
+
 using ConfigValue = std::variant<std::string, int32_t, bool, float>;
 using OTCFeatures = std::vector<uint8_t>;
 
@@ -56,6 +60,10 @@ private:
 	mutable std::unordered_map<ConfigKey_t, float> m_configFloat;
 
 	std::unordered_map<ConfigKey_t, ConfigValue> configs;
+	// Lua identifier of each key and the keys read by the most recent load(), so
+	// reload() can tell which file changes load() skipped (the boot-only block).
+	std::unordered_map<ConfigKey_t, std::string> m_configIdentifiers;
+	std::unordered_set<ConfigKey_t> m_appliedKeys;
 	std::string loadStringConfig(lua_State* L, const ConfigKey_t &key, const char* identifier, const std::string &defaultValue);
 	int32_t loadIntConfig(lua_State* L, const ConfigKey_t &key, const char* identifier, const int32_t &defaultValue);
 	bool loadBoolConfig(lua_State* L, const ConfigKey_t &key, const char* identifier, const bool &defaultValue);
@@ -68,6 +76,8 @@ private:
 	OTCFeatures enabledFeaturesOTC = {};
 	OTCFeatures disabledFeaturesOTC = {};
 	void loadLuaOTCFeatures(lua_State* L);
+	void reportReloadChanges(const std::unordered_map<ConfigKey_t, ConfigValue> &previousConfigs) const;
+	[[nodiscard]] ConfigValue readLuaConfigValue(lua_State* L, const char* identifier, const ConfigValue &fallback) const;
 };
 
 constexpr auto g_configManager = ConfigManager::getInstance;

@@ -14,6 +14,11 @@
 #include "server/network/webhook/webhook.hpp"
 #include "utils/tools.hpp"
 
+#ifndef USE_PRECOMPILED_HEADERS
+	#include <algorithm>
+	#include <vector>
+#endif
+
 #if LUA_VERSION_NUM >= 502
 	#undef lua_strlen
 	#define lua_strlen lua_rawlen
@@ -24,6 +29,7 @@ ConfigManager &ConfigManager::getInstance() {
 }
 
 bool ConfigManager::load() {
+	m_appliedKeys.clear();
 	lua_State* L = luaL_newstate();
 	if (!L) {
 		throw std::ios_base::failure("Failed to allocate memory");
@@ -623,15 +629,103 @@ bool ConfigManager::load() {
 }
 
 bool ConfigManager::reload() {
+	const auto previousConfigs = configs;
 	m_configString.clear();
 	m_configInteger.clear();
 	m_configBoolean.clear();
 	m_configFloat.clear();
 	const bool result = load();
+	if (result) {
+		reportReloadChanges(previousConfigs);
+	}
 	if (transformToSHA1(getString(SERVER_MOTD)) != g_game().getMotdHash()) {
 		g_game().incrementMotdNum();
 	}
 	return result;
+}
+
+void ConfigManager::reportReloadChanges(const std::unordered_map<ConfigKey_t, ConfigValue> &previousConfigs) const {
+	// load() skips the boot-only block on a reload, so keys it keeps from boot never
+	// change in configs. Read the file again with a throwaway Lua state to see what
+	// the file now says about them.
+	lua_State* L = luaL_newstate();
+	if (!L) {
+		return;
+	}
+	luaL_openlibs(L);
+	if (luaL_dofile(L, configFileLua.c_str())) {
+		g_logger().error("[ConfigManager::reload] - {}", lua_tostring(L, -1));
+		lua_close(L);
+		return;
+	}
+
+	auto joinKeys = [](const std::vector<std::string> &keys) {
+		std::string joined;
+		for (const auto &key : keys) {
+			if (!joined.empty()) {
+				joined += ", ";
+			}
+			joined += key;
+		}
+		return joined;
+	};
+
+	std::vector<std::string> keptFromBoot;
+	std::vector<std::string> reapplied;
+	for (const auto &[key, value] : configs) {
+		const auto identifierIt = m_configIdentifiers.find(key);
+		if (identifierIt == m_configIdentifiers.end()) {
+			continue;
+		}
+		const auto &identifier = identifierIt->second;
+		if (m_appliedKeys.contains(key)) {
+			const auto previousIt = previousConfigs.find(key);
+			if (previousIt != previousConfigs.end() && previousIt->second != value) {
+				reapplied.push_back(identifier);
+			}
+		} else {
+			const auto fileValue = readLuaConfigValue(L, identifier.c_str(), value);
+			if (fileValue != value) {
+				keptFromBoot.push_back(identifier);
+			}
+		}
+	}
+	lua_close(L);
+
+	// Sort so the logged order does not depend on the hash map iteration order.
+	std::sort(keptFromBoot.begin(), keptFromBoot.end());
+	std::sort(reapplied.begin(), reapplied.end());
+
+	if (!keptFromBoot.empty()) {
+		g_logger().warn("[ConfigManager::reload] - {} config key(s) changed in the file but kept from boot (startup-only keys are not reloaded): {}", keptFromBoot.size(), joinKeys(keptFromBoot));
+	}
+	if (!reapplied.empty()) {
+		g_logger().info("[ConfigManager::reload] - {} config key(s) reapplied from the file: {}", reapplied.size(), joinKeys(reapplied));
+	}
+}
+
+ConfigValue ConfigManager::readLuaConfigValue(lua_State* L, const char* identifier, const ConfigValue &fallback) const {
+	ConfigValue fileValue = fallback;
+	lua_getglobal(L, identifier);
+	if (std::holds_alternative<std::string>(fallback)) {
+		if (lua_isstring(L, -1)) {
+			fileValue = std::string(lua_tostring(L, -1));
+		}
+	} else if (std::holds_alternative<int32_t>(fallback)) {
+		if (lua_isnumber(L, -1)) {
+			fileValue = static_cast<int32_t>(lua_tointeger(L, -1));
+		}
+	} else if (std::holds_alternative<bool>(fallback)) {
+		if (lua_isboolean(L, -1)) {
+			fileValue = static_cast<bool>(lua_toboolean(L, -1));
+		}
+	} else if (std::holds_alternative<float>(fallback)) {
+		if (lua_isnumber(L, -1)) {
+			fileValue = static_cast<float>(lua_tonumber(L, -1));
+		}
+	}
+	lua_pop(L, 1);
+	return fileValue;
 }
 
 void ConfigManager::deferUntilLoaded(std::function<void()> callback) {
@@ -663,6 +757,8 @@ std::string ConfigManager::loadStringConfig(lua_State* L, const ConfigKey_t &key
 		missingConfigWarning(identifier);
 	}
 	configs[key] = value;
+	m_appliedKeys.insert(key);
+	m_configIdentifiers[key] = identifier;
 	lua_pop(L, 1);
 	return value;
 }
@@ -676,6 +772,8 @@ int32_t ConfigManager::loadIntConfig(lua_State* L, const ConfigKey_t &key, const
 		missingConfigWarning(identifier);
 	}
 	configs[key] = value;
+	m_appliedKeys.insert(key);
+	m_configIdentifiers[key] = identifier;
 	lua_pop(L, 1);
 	return value;
 }
@@ -689,6 +787,8 @@ bool ConfigManager::loadBoolConfig(lua_State* L, const ConfigKey_t &key, const c
 		missingConfigWarning(identifier);
 	}
 	configs[key] = value;
+	m_appliedKeys.insert(key);
+	m_configIdentifiers[key] = identifier;
 	lua_pop(L, 1);
 	return value;
 }
@@ -702,6 +802,8 @@ float ConfigManager::loadFloatConfig(lua_State* L, const ConfigKey_t &key, const
 		missingConfigWarning(identifier);
 	}
 	configs[key] = value;
+	m_appliedKeys.insert(key);
+	m_configIdentifiers[key] = identifier;
 	lua_pop(L, 1);
 	return value;
 }
