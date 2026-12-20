@@ -98,9 +98,6 @@ namespace {
 		return status;
 	}
 
-	Json brainOutcome(const std::string &world, uint32_t guid, const std::string &id, const std::string &status, const std::string &reason, Json metrics = Json::object()) {
-		return { { "version", 1 }, { "type", "outcome" }, { "world", world }, { "bot_id", guid }, { "action_id", id }, { "status", status }, { "reason", reason }, { "metrics", metrics } };
-	}
 	void rememberOutcome(botbrain::Session &session, const std::string &id, const Json &outcome) {
 		if (session.outcomes.size() >= 128) {
 			Json running;
@@ -562,11 +559,11 @@ Json BotEngine::observeBrain(BotState &bot) {
 		}
 	}
 	session.danger = std::max(session.danger, 1.0 - health / 100.0);
-	Json snapshot = { { "version", 1 }, { "type", "observation" }, { "world", brain_->world }, { "sequence", ++session.sequence }, { "captured_ms", botMonoMs() }, { "lease", session.lease }, { "objective_generation", session.generation }, { "mode", brain_->mode }, { "bot", { { "id", bot.guid }, { "name", bot.name }, { "level", player->getLevel() }, { "vocation", bot.vocationId }, { "state", botStateName(bot.state) }, { "position", { position.x, position.y, position.z } }, { "health", health }, { "mana", mana }, { "potions", potions }, { "xp", player->getExperience() }, { "alive", player->getHealth() > 0 } } }, { "party", partyState }, { "autonomous", autonomous }, { "actions", actions }, { "nearby", nearby }, { "messages", session.messages } };
-	snapshot["bot"]["objective"] = session.action;
-	snapshot["bot"]["objective_running"] = !session.actionId.empty();
-	snapshot["bot"]["objective_defeats"] = brainCombat.count(bot.guid) ? brainCombat.at(bot.guid).defeats : 0;
-	return snapshot;
+	return botbrain::observation(brain_->world, ++session.sequence, botMonoMs(), session.lease, session.generation, brain_->mode,
+		botbrain::observationBot(bot.guid, bot.name, player->getLevel(), bot.vocationId, botStateName(bot.state), { position.x, position.y, position.z },
+			health, mana, potions, player->getExperience(), player->getHealth() > 0, session.action, !session.actionId.empty(),
+			brainCombat.count(bot.guid) ? brainCombat.at(bot.guid).defeats : 0),
+		partyState, autonomous, actions, nearby, session.messages);
 }
 
 void BotEngine::finishBrain(BotState &bot, const std::string &status, const std::string &reason) {
@@ -607,7 +604,7 @@ void BotEngine::finishBrain(BotState &bot, const std::string &status, const std:
 		const auto potionDelta = player ? static_cast<int64_t>(brainPotions(player)) - session.potions : 0;
 		auto leader = player && player->getParty() ? player->getParty()->getLeader() : nullptr;
 		const double distance = player && leader ? Position::getDiagonalDistance(player->getPosition(), leader->getPosition()) : 0;
-		auto outcome = brainOutcome(brain_->world, bot.guid, session.actionId, status, reason, { { "elapsed_seconds", elapsed }, { "level", player ? player->getLevel() : 1 }, { "party_size", player && player->getParty() ? player->getParty()->getMemberCount() + 1 : 1 }, { "xp_delta", xp }, { "defeats_delta", brainCombat.count(bot.guid) ? brainCombat.at(bot.guid).defeats : 0 }, { "supply_delta", potionDelta }, { "party_distance", distance }, { "progress", status == "completed" ? 1.0 : 0.0 }, { "danger", session.danger }, { "deaths", reason == "death" || reason == "party_death" ? 1.0 : 0.0 } });
+		auto outcome = botbrain::outcome(brain_->world, bot.guid, session.actionId, status, reason, { { "elapsed_seconds", elapsed }, { "level", player ? player->getLevel() : 1 }, { "party_size", player && player->getParty() ? player->getParty()->getMemberCount() + 1 : 1 }, { "xp_delta", xp }, { "defeats_delta", brainCombat.count(bot.guid) ? brainCombat.at(bot.guid).defeats : 0 }, { "supply_delta", potionDelta }, { "party_distance", distance }, { "progress", status == "completed" ? 1.0 : 0.0 }, { "danger", session.danger }, { "deaths", reason == "death" || reason == "party_death" ? 1.0 : 0.0 } });
 		if (session.action == "retreat" && player && !player->getParty() && brain_->isAutonomous(bot.guid)) {
 			const auto &at = player->getPosition();
 			const auto tile = player->getTile();
@@ -909,7 +906,7 @@ void BotEngine::tickBrain() {
 						}
 					}
 				}
-				brain_->channel->send(released ? *released : brainOutcome(brain_->world, guid, id, "rejected", "unknown_action"));
+				brain_->channel->send(released ? *released : botbrain::outcome(brain_->world, guid, id, "rejected", "unknown_action"));
 				continue;
 			}
 			if (!brain_->hasPilot(guid)) {
@@ -982,7 +979,7 @@ void BotEngine::tickBrain() {
 				error = "controller_unavailable";
 			}
 			if (!error.empty()) {
-				brain_->channel->send(brainOutcome(brain_->world, guid, id, "rejected", error));
+				brain_->channel->send(botbrain::outcome(brain_->world, guid, id, "rejected", error));
 				continue;
 			}
 			const auto candidate = packet.at("candidate_id").get<std::string>();
@@ -1003,12 +1000,12 @@ void BotEngine::tickBrain() {
 					}
 				}
 				if (partyAlreadyGuiding) {
-					brain_->channel->send(brainOutcome(brain_->world, guid, id, "rejected", "candidate_no_longer_eligible"));
+					brain_->channel->send(botbrain::outcome(brain_->world, guid, id, "rejected", "candidate_no_longer_eligible"));
 					continue;
 				}
 			}
 			if (action == "continue") {
-				auto outcome = brainOutcome(brain_->world, guid, id, "completed", "continuing");
+				auto outcome = botbrain::outcome(brain_->world, guid, id, "completed", "continuing");
 				rememberOutcome(session, id, outcome);
 				brain_->channel->send(outcome);
 				continue;
@@ -1022,7 +1019,7 @@ void BotEngine::tickBrain() {
 					bot->getPlayer()->setAttackedCreature(target);
 					bot->huntTargetId = target->getID();
 				}
-				auto outcome = brainOutcome(brain_->world, guid, id, "completed", "preference_applied");
+				auto outcome = botbrain::outcome(brain_->world, guid, id, "completed", "preference_applied");
 				rememberOutcome(session, id, outcome);
 				brain_->channel->send(outcome);
 				continue;
@@ -1030,7 +1027,7 @@ void BotEngine::tickBrain() {
 			const auto town = g_game().map.towns.getTown(findNearestTown(bot->getPlayer()->getPosition()));
 			const auto home = town ? town->getTemplePosition() : bot->getPlayer()->getPosition();
 			if (action == "retreat" && !bot->getPlayer()->getParty() && (!town || !home.x || !home.y)) {
-				brain_->channel->send(brainOutcome(brain_->world, guid, id, "rejected", "candidate_no_longer_eligible"));
+				brain_->channel->send(botbrain::outcome(brain_->world, guid, id, "rejected", "candidate_no_longer_eligible"));
 				continue;
 			}
 			finishBrain(*bot, "cancelled", "new_objective");
@@ -1112,7 +1109,7 @@ void BotEngine::tickBrain() {
 				plannerReplan(*bot, bot->getPlayer());
 				s_fcConsecutiveFailures.erase(guid);
 			}
-			auto outcome = brainOutcome(brain_->world, guid, id, "accepted", "objective_started");
+			auto outcome = botbrain::outcome(brain_->world, guid, id, "accepted", "objective_started");
 			rememberOutcome(session, id, outcome);
 			brain_->channel->send(outcome);
 		} catch (const std::exception &) {

@@ -26,7 +26,7 @@ const names = {
 };
 const actions = {
   hunt: "Caçada", retreat: "Retirada", resupply: "Reabastecer", target: "Alvo",
-  hold: "Esperar", follow: "Seguir", continue: "Continuar", release: "Liberar", other: "Outras",
+  hold: "Esperar", follow: "Seguir", continue: "Continuar", other: "Outras",
 };
 const outcomes = {
   accepted: "Aceito", running: "Em andamento", completed: "Concluído",
