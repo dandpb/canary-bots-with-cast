@@ -2490,8 +2490,9 @@ void BotEngine::endHunt(BotState& bot) {
 	// Teleport home if far
 	int32_t dist = 999;
 	if (player) {
-		auto town = soloExplorer(bot) ? g_game().map.towns.getTown(recoveryTownId(bot, bot.huntScriptId)) : player->getTown();
-		if (town) {
+		const bool explorer = soloExplorer(bot);
+		auto town = explorer ? g_game().map.towns.getTown(recoveryTownId(bot, bot.huntScriptId)) : player->getTown();
+		if (town && (!explorer || town->getTemplePosition().z == bot.currentPos.z)) {
 			auto templePos = town->getTemplePosition();
 			dist = std::max(std::abs(static_cast<int32_t>(bot.currentPos.x) - static_cast<int32_t>(templePos.x)),
 							std::abs(static_cast<int32_t>(bot.currentPos.y) - static_cast<int32_t>(templePos.y)));

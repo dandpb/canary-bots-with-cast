@@ -5210,10 +5210,9 @@ void BotEngine::processBot(BotState& bot) {
 
 	// Recover an idle explorer stranded at its respawn temple (e.g. after
 	// restart). Leave explicit orders, group assembly and hunt cooldown alone.
-	if ((bot.state == BotAIState::IDLE || bot.state == BotAIState::DWELLING)
-	    && bot.townId == botbrain::eventRoomTown && soloExplorer(bot) && !brainOwns(bot.guid)
-	    && !s_debugPinned.count(bot.guid) && !s_rvMember.count(bot.guid) && !bot.hasWalkTarget
-	    && !bot.followingCityRoute && !bot.attackerId && !bot.huntTargetId && !isBotPzLocked(bot)
+	if (bot.townId == botbrain::eventRoomTown && soloExplorer(bot) && brainCanStartSoloObjective(bot)
+	    && !s_debugPinned.count(bot.guid) && !s_rvMember.count(bot.guid)
+	    && !bot.attackerId && !bot.huntTargetId && !isBotPzLocked(bot)
 	    && player->listWalkDir.empty() && !player->getAttackedCreature()) {
 		const auto room = g_game().map.towns.getTown(botbrain::eventRoomTown);
 		const auto pos = player->getPosition();

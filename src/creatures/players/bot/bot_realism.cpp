@@ -286,6 +286,10 @@ bool BotEngine::tickPendingRescue(BotState& bot) {
 		dropPendingRescue(bot.guid, "no_body");
 		return false;
 	}
+	if (it->second.templeTown && !soloExplorer(bot)) {
+		dropPendingRescue(bot.guid, "explorer_changed");
+		return false;
+	}
 	// Attacked while waiting: fighting back matters more than the rescue; the AI re-rescues later
 	// if it is still stuck.
 	if (bot.attackerId != 0) {
