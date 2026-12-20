@@ -20,6 +20,7 @@ LUA = (
     "tests/lua/npc_delayed_say_test.lua",
     "tools/bot_brain/test_startup_batches.lua",
     "tests/lua/gamestore_coin_payment_test.lua",
+    "tests/lua/bot_command_claim_test.lua",
 )
 # These regressions load real datapack files that use the LuaJIT \z escape.
 LUAJIT_ONLY = (
@@ -47,6 +48,7 @@ FINISHED = {
     "npc_delayed_say_test.lua": "PASS: delayed NPC reply",
     "test_startup_batches.lua": "PASS: bots receive quest access",
     "bot_population_test.lua": "PASS: population census",
+    "bot_command_claim_test.lua": " bot command claim tests passed",
 }
 
 
