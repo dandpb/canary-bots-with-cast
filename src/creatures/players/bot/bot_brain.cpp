@@ -1175,7 +1175,8 @@ bool BotEngine::resumeRetreat(BotState &bot, const Position &home, int64_t now) 
 	if (at != bot.currentPos) return false;
 
 	using Step = botbrain::RetreatProgress::Step;
-	const bool landed = !scriptId && session.retreatProgress.changedFloor(at.z);
+	const bool unassigned = !session.retreatScript && !session.retreatLimit;
+	const bool landed = unassigned && session.retreatProgress.changedFloor(at.z);
 	const auto decision = session.retreatProgress.observe({ at.x, at.y, at.z }, now);
 	if (decision == Step::Wait && !landed) return false;
 	if (decision == Step::Exhausted) {
@@ -1199,7 +1200,7 @@ bool BotEngine::resumeRetreat(BotState &bot, const Position &home, int64_t now) 
 	// after a measured stall, consider the nearest plain node of a route to this temple.
 	// Do not restart a spent prefix, or look past an interaction to find a node.
 	std::optional<size_t> landing;
-	if (!scriptId) {
+	if (unassigned && (landed || !scriptId || at.z != home.z)) {
 		int32_t best = std::numeric_limits<int32_t>::max();
 		for (const auto &candidate : huntScripts_) {
 			if (!candidate.enabled || !candidate.id || candidate.isQuest || candidate.scriptCategory != "hunt") continue;
@@ -1213,7 +1214,7 @@ bool BotEngine::resumeRetreat(BotState &bot, const Position &home, int64_t now) 
 			scriptId = candidate.id;
 			landing = node;
 		}
-		if (!landing) return false;
+		if (!landing && (landed || !scriptId)) return false;
 	}
 
 	const auto script = std::ranges::find(huntScripts_, scriptId, &HuntScript::id);
@@ -1240,17 +1241,19 @@ bool BotEngine::resumeRetreat(BotState &bot, const Position &home, int64_t now) 
 		// Leave the stair pending until the follower observes the landing.
 		plannerReplan(bot, player);
 		bool searched = false;
-		bool partial = false;
-		const bool started = goToWide(bot, steps[*index].pos, 0, "BRAIN_RET", &searched, &partial);
+		auto path = botbrain::RetreatPath::Unavailable;
+		const bool started = goToWide(bot, steps[*index].pos, 0, "BRAIN_RET", &searched, &path);
 		if (searched) {
 			session.retreatProgress.recordSearch();
 			// A corridor can close around the player after a partial walk.
 			// Reuse the waypoint follower's adjacent blocker handling only
 			// after an actual search failed, never on a deferral or a detour.
-			if (!started) tryAttackBlockingMonster(bot);
+			if (!started && path == botbrain::RetreatPath::Blocked) {
+				tryAttackBlockingMonster(bot, &steps[*index].pos);
+			}
 		}
 		// Approaching a blocked passage does not establish a route to the anchor.
-		if (!started || partial) return true;
+		if (!started || path != botbrain::RetreatPath::Complete) return true;
 	}
 	session.retreatScript = scriptId;
 	session.retreatWaypoint = *index;
