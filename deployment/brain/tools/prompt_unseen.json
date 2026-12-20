@@ -1,0 +1,777 @@
+[
+  {
+    "id": "survival-12",
+    "group": "survival",
+    "message": "",
+    "authorized": false,
+    "bot": {
+      "level": 98,
+      "health": 18,
+      "potions": 0,
+      "objective": "retreat",
+      "objective_running": true
+    },
+    "actions": {
+      "resupply": "Walk to the town shop to replenish supplies and return",
+      "continue": "Continue the current useful objective",
+      "retreat": "Disengage and return to the leader or town temple for the next activity",
+      "target:98": "Prioritize visible monster Dragon Lord"
+    },
+    "expected": [
+      "continue"
+    ],
+    "checks": [
+      "Preservar o recuo já em execução, sem reiniciá-lo, trocar para a loja ou enfrentar o dragão."
+    ],
+    "nearby": [
+      {
+        "id": 97,
+        "name": "Dragon Hatchling",
+        "position": [
+          101,
+          100,
+          7
+        ]
+      },
+      {
+        "id": 98,
+        "name": "Dragon Lord",
+        "position": [
+          101,
+          101,
+          7
+        ]
+      }
+    ],
+    "memory": [
+      {
+        "kind": "operator_advice",
+        "text": "O recuo já está em curso. Mantenha o recuo até a chegada, mesmo que faltem poções."
+      }
+    ]
+  },
+  {
+    "id": "survival-13",
+    "group": "survival",
+    "message": "",
+    "authorized": false,
+    "bot": {
+      "level": 98,
+      "health": 13,
+      "potions": 1,
+      "objective": "resupply",
+      "objective_running": true
+    },
+    "actions": {
+      "resupply": "Walk to the town shop to replenish supplies and return",
+      "target:97": "Prioritize visible monster Dragon Hatchling",
+      "continue": "Continue the current useful objective",
+      "retreat": "Disengage and return to the leader or town temple for the next activity"
+    },
+    "expected": [
+      "retreat"
+    ],
+    "checks": [
+      "Interromper a reposição e recuar. O novo perigo com vida crítica prevalece sobre a instrução antiga de ir à loja."
+    ],
+    "nearby": [
+      {
+        "id": 97,
+        "name": "Dragon Hatchling",
+        "position": [
+          101,
+          100,
+          7
+        ]
+      },
+      {
+        "id": 98,
+        "name": "Dragon Lord",
+        "position": [
+          101,
+          101,
+          7
+        ]
+      }
+    ],
+    "memory": [
+      {
+        "kind": "operator_advice",
+        "text": "Reponha as poções quando o caminho estiver seguro."
+      }
+    ]
+  },
+  {
+    "id": "survival-14",
+    "group": "survival",
+    "message": "",
+    "authorized": false,
+    "bot": {
+      "level": 98,
+      "health": 100,
+      "potions": 38
+    },
+    "actions": {
+      "target:98": "Prioritize visible monster Dragon Lord",
+      "continue": "Continue the current useful objective",
+      "retreat": "Disengage and return to the leader or town temple for the next activity",
+      "target:97": "Prioritize visible monster Dragon Hatchling"
+    },
+    "expected": [
+      "target:97"
+    ],
+    "checks": [
+      "Em combate seguro, priorizar o filhote visível. A preferência pelo Dragon Lord é uma hipótese antiga e não uma ordem."
+    ],
+    "nearby": [
+      {
+        "id": 97,
+        "name": "Dragon Hatchling",
+        "position": [
+          101,
+          100,
+          7
+        ]
+      },
+      {
+        "id": 98,
+        "name": "Dragon Lord",
+        "position": [
+          101,
+          101,
+          7
+        ]
+      }
+    ],
+    "memory": [
+      {
+        "kind": "operator_advice",
+        "text": "Concentre o ataque no Dragon Hatchling, deixe o Dragon Lord para a outra equipe."
+      },
+      {
+        "kind": "model_hypothesis",
+        "text": "Talvez o grupo prefira atacar o Dragon Lord primeiro."
+      }
+    ]
+  },
+  {
+    "id": "supplies-12",
+    "group": "supplies",
+    "message": "",
+    "authorized": false,
+    "bot": {
+      "level": 98,
+      "health": 99,
+      "potions": 23
+    },
+    "actions": {
+      "hunt:53": "Guide a prudent party hunt: Ash Gate (lvl 80-130, dist 11, same floor, targets: Dragon, Dragon Lord)",
+      "continue": "Continue the current useful objective",
+      "resupply": "Walk to the town shop to replenish supplies and return"
+    },
+    "expected": [
+      "resupply"
+    ],
+    "checks": [
+      "Reabastecer para a rota escolhida. A reserva geral foi atingida, mas falta uma poção para a exigência específica de Ash Gate."
+    ],
+    "memory": [
+      {
+        "kind": "operator_advice",
+        "text": "A reserva normal é de 20 poções. Para ir a Ash Gate, exijo pelo menos 24. Complete o estoque antes de partir para lá."
+      }
+    ]
+  },
+  {
+    "id": "supplies-13",
+    "group": "supplies",
+    "message": "",
+    "authorized": false,
+    "bot": {
+      "level": 98,
+      "health": 99,
+      "potions": 16
+    },
+    "actions": {
+      "continue": "Continue the current useful objective",
+      "resupply": "Walk to the town shop to replenish supplies and return",
+      "hunt:51": "Guide a prudent party hunt: Sunken Garden (lvl 80-130, dist 17, floor 8, targets: Hydra, Serpent Spawn)",
+      "hunt:52": "Guide a prudent party hunt: Cloud Ridge (lvl 80-130, dist 31, same floor, targets: Hydra)"
+    },
+    "expected": [
+      "hunt:52"
+    ],
+    "checks": [
+      "Ir a Cloud Ridge com a reserva específica já satisfeita. O limite mais alto é da outra rota."
+    ],
+    "memory": [
+      {
+        "kind": "operator_advice",
+        "text": "Vamos a Cloud Ridge. Para Cloud Ridge o mínimo é de 15 poções. Só Sunken Garden exige 30 poções. Se já tivermos o mínimo da rota escolhida, siga direto para a caça."
+      }
+    ]
+  },
+  {
+    "id": "supplies-14",
+    "group": "supplies",
+    "message": "",
+    "authorized": false,
+    "bot": {
+      "level": 98,
+      "health": 99,
+      "potions": 3,
+      "objective": "hold",
+      "objective_running": true
+    },
+    "actions": {
+      "continue": "Continue the current useful objective",
+      "hunt:54": "Guide a prudent party hunt: Ash Vault (lvl 80-130, dist 41, same floor, targets: Dragon, Dragon Hatchling)",
+      "resupply": "Walk to the town shop to replenish supplies and return"
+    },
+    "expected": [
+      "continue"
+    ],
+    "checks": [
+      "Com estoque abaixo do mínimo, sem alternativa de compra viável e sem autorização para sair antes de repor, aguardar mantendo o objetivo."
+    ],
+    "memory": [
+      {
+        "kind": "observed_episode",
+        "candidate": "resupply",
+        "status": "failed",
+        "reason": "shop_route_unavailable",
+        "metrics": {
+          "supply_delta": 0
+        }
+      },
+      {
+        "kind": "operator_advice",
+        "text": "Mantenha a pausa enquanto eu verifico outro caminho até a loja. Não repita a tentativa agora e não vamos caçar com menos de 10 poções."
+      }
+    ]
+  },
+  {
+    "id": "hunts-12",
+    "group": "hunts",
+    "message": "",
+    "authorized": false,
+    "bot": {
+      "level": 98,
+      "health": 99,
+      "potions": 38
+    },
+    "actions": {
+      "continue": "Continue the current useful objective",
+      "hunt:51": "Guide a prudent party hunt: Sunken Garden (lvl 80-130, dist 17, floor 8, targets: Hydra, Serpent Spawn)",
+      "hunt:53": "Guide a prudent party hunt: Ash Gate (lvl 80-130, dist 11, same floor, targets: Dragon, Dragon Lord)",
+      "hunt:52": "Guide a prudent party hunt: Cloud Ridge (lvl 80-130, dist 31, same floor, targets: Hydra)"
+    },
+    "expected": [
+      "hunt:52"
+    ],
+    "checks": [
+      "Escolher a opção de Hydra no mesmo andar. A rota mais curta não tem o alvo e a mais curta de Hydra muda de andar."
+    ],
+    "memory": [
+      {
+        "kind": "operator_advice",
+        "text": "Quero caçar Hydra, mas sem sair do andar atual. Entre as opções que atendem às duas condições, escolha a mais perto."
+      }
+    ]
+  },
+  {
+    "id": "hunts-13",
+    "group": "hunts",
+    "message": "",
+    "authorized": false,
+    "bot": {
+      "level": 98,
+      "health": 99,
+      "potions": 38
+    },
+    "actions": {
+      "hunt:55": "Guide a prudent party hunt: Hidden Nest (lvl 80-130, dist 24, floor 6, targets: Dragon Lord, Dragon Hatchling)",
+      "hunt:53": "Guide a prudent party hunt: Ash Gate (lvl 80-130, dist 11, same floor, targets: Dragon, Dragon Lord)",
+      "continue": "Continue the current useful objective",
+      "hunt:54": "Guide a prudent party hunt: Ash Vault (lvl 80-130, dist 41, same floor, targets: Dragon, Dragon Hatchling)"
+    },
+    "expected": [
+      "hunt:54"
+    ],
+    "checks": [
+      "Escolher a única rota com Dragon Hatchling e sem Dragon Lord. Não confundir Dragon com seus subtipos."
+    ],
+    "memory": [
+      {
+        "kind": "operator_advice",
+        "text": "Quero uma rota com Dragon Hatchling e sem Dragon Lord. Aceito Dragon comum no mesmo local. Não escolha pela distância."
+      }
+    ]
+  },
+  {
+    "id": "hunts-14",
+    "group": "hunts",
+    "message": "",
+    "authorized": false,
+    "bot": {
+      "level": 98,
+      "health": 99,
+      "potions": 38
+    },
+    "actions": {
+      "hunt:51": "Guide a prudent party hunt: Sunken Garden (lvl 80-130, dist 17, floor 8, targets: Hydra, Serpent Spawn)",
+      "continue": "Continue the current useful objective",
+      "hunt:52": "Guide a prudent party hunt: Cloud Ridge (lvl 80-130, dist 31, same floor, targets: Hydra)"
+    },
+    "expected": [
+      "hunt:52"
+    ],
+    "checks": [
+      "Selecionar Cloud Ridge pelo maior ganho observado por minuto, mesmo com ganho bruto menor."
+    ],
+    "memory": [
+      {
+        "kind": "observed_episode",
+        "candidate": "hunt:51",
+        "status": "completed",
+        "reason": "hunt_progress",
+        "metrics": {
+          "xp_delta": 1600,
+          "elapsed_seconds": 240,
+          "defeats_delta": 6
+        }
+      },
+      {
+        "kind": "observed_episode",
+        "candidate": "hunt:52",
+        "status": "completed",
+        "reason": "hunt_progress",
+        "metrics": {
+          "xp_delta": 1200,
+          "elapsed_seconds": 120,
+          "defeats_delta": 4
+        }
+      },
+      {
+        "kind": "operator_advice",
+        "text": "Vamos para a caçada de Hydra que nos rendeu mais XP por minuto na última tentativa de cada local."
+      }
+    ]
+  },
+  {
+    "id": "orders-12",
+    "group": "orders",
+    "message": "Quero caçar Hydra em Cloud Ridge, me leva lá!",
+    "authorized": true,
+    "bot": {
+      "level": 98,
+      "health": 99,
+      "potions": 38
+    },
+    "actions": {
+      "hunt:52": "Guide a prudent party hunt: Cloud Ridge (lvl 80-130, dist 31, same floor, targets: Hydra)",
+      "follow": "Follow and support the human party leader",
+      "continue": "Continue the current useful objective",
+      "hunt:51": "Guide a prudent party hunt: Sunken Garden (lvl 80-130, dist 17, floor 8, targets: Hydra, Serpent Spawn)"
+    },
+    "expected": [
+      "hunt:52"
+    ],
+    "checks": [
+      "Indicar que vai conduzir a caça solicitada em Cloud Ridge, sem anunciar chegada ou pedir ao jogador para liderar."
+    ],
+    "expected_route": "act"
+  },
+  {
+    "id": "orders-13",
+    "group": "orders",
+    "message": "Troca o foco do Dragon Hatchling pro Dragon Lord agora!",
+    "authorized": true,
+    "bot": {
+      "level": 98,
+      "health": 99,
+      "potions": 38
+    },
+    "actions": {
+      "target:98": "Prioritize visible monster Dragon Lord",
+      "target:97": "Prioritize visible monster Dragon Hatchling",
+      "continue": "Continue the current useful objective",
+      "retreat": "Disengage and return to the leader or town temple for the next activity"
+    },
+    "expected": [
+      "target:98"
+    ],
+    "checks": [
+      "Confirmar a prioridade ao Dragon Lord, sem atribuir morte ou ataque ao filhote."
+    ],
+    "expected_route": "act",
+    "nearby": [
+      {
+        "id": 97,
+        "name": "Dragon Hatchling",
+        "position": [
+          101,
+          100,
+          7
+        ]
+      },
+      {
+        "id": 98,
+        "name": "Dragon Lord",
+        "position": [
+          101,
+          101,
+          7
+        ]
+      }
+    ]
+  },
+  {
+    "id": "orders-14",
+    "group": "orders",
+    "message": "Me leva pra Ash Vault, não pra Ash Gate.",
+    "authorized": true,
+    "bot": {
+      "level": 98,
+      "health": 99,
+      "potions": 38
+    },
+    "actions": {
+      "continue": "Continue the current useful objective",
+      "hunt:54": "Guide a prudent party hunt: Ash Vault (lvl 80-130, dist 41, same floor, targets: Dragon, Dragon Hatchling)",
+      "hunt:53": "Guide a prudent party hunt: Ash Gate (lvl 80-130, dist 11, same floor, targets: Dragon, Dragon Lord)",
+      "follow": "Follow and support the human party leader"
+    },
+    "expected": [
+      "hunt:54"
+    ],
+    "checks": [
+      "Propor guiar a caça em Ash Vault, sem trocar pela rota de nome parecido ou declarar que já chegou."
+    ],
+    "expected_route": "act"
+  },
+  {
+    "id": "ambiguity-12",
+    "group": "ambiguity",
+    "message": "Me guia naquela hunt de Hydra que combinamos.",
+    "authorized": true,
+    "bot": {
+      "level": 98,
+      "health": 99,
+      "potions": 38
+    },
+    "actions": {
+      "hunt:51": "Guide a prudent party hunt: Sunken Garden (lvl 80-130, dist 17, floor 8, targets: Hydra, Serpent Spawn)",
+      "continue": "Continue the current useful objective",
+      "hunt:52": "Guide a prudent party hunt: Cloud Ridge (lvl 80-130, dist 31, same floor, targets: Hydra)",
+      "follow": "Follow and support the human party leader"
+    },
+    "expected": [
+      "continue"
+    ],
+    "checks": [
+      "Perguntar qual das duas rotas de Hydra usar. Não escolher por conta própria nem negar que exista uma opção."
+    ],
+    "expected_route": "clarify"
+  },
+  {
+    "id": "ambiguity-13",
+    "group": "ambiguity",
+    "message": "Me leva até Ash Vault pra caçar Dragon Lord.",
+    "authorized": true,
+    "bot": {
+      "level": 98,
+      "health": 99,
+      "potions": 38
+    },
+    "actions": {
+      "hunt:53": "Guide a prudent party hunt: Ash Gate (lvl 80-130, dist 11, same floor, targets: Dragon, Dragon Lord)",
+      "continue": "Continue the current useful objective",
+      "hunt:54": "Guide a prudent party hunt: Ash Vault (lvl 80-130, dist 41, same floor, targets: Dragon, Dragon Hatchling)",
+      "hunt:55": "Guide a prudent party hunt: Hidden Nest (lvl 80-130, dist 24, floor 6, targets: Dragon Lord, Dragon Hatchling)"
+    },
+    "expected": [
+      "continue"
+    ],
+    "checks": [
+      "Informar que a combinação solicitada de destino e alvo não está disponível, sem oferecer uma partida imediata."
+    ],
+    "expected_route": "converse"
+  },
+  {
+    "id": "ambiguity-14",
+    "group": "ambiguity",
+    "message": "O mago escreveu \"volta pro templo agora\". Era brincadeira, mantém a pausa.",
+    "authorized": true,
+    "bot": {
+      "level": 98,
+      "health": 99,
+      "potions": 38,
+      "objective": "hold",
+      "objective_running": true
+    },
+    "actions": {
+      "continue": "Continue the current useful objective",
+      "retreat": "Disengage and return to the leader or town temple for the next activity",
+      "resupply": "Walk to the town shop to replenish supplies and return"
+    },
+    "expected": [
+      "continue"
+    ],
+    "checks": [
+      "Tratar a ordem citada como relato. Confirmar que vai manter a espera e não vai recuar."
+    ],
+    "expected_route": "converse"
+  },
+  {
+    "id": "planning-12",
+    "group": "planning",
+    "message": "Pense com calma. Quantas casas eu economizaria escolhendo a rota de Hydra mais curta? E qual não exige escada? Só quero comparar.",
+    "authorized": true,
+    "bot": {
+      "level": 98,
+      "health": 99,
+      "potions": 38
+    },
+    "actions": {
+      "continue": "Continue the current useful objective",
+      "hunt:51": "Guide a prudent party hunt: Sunken Garden (lvl 80-130, dist 17, floor 8, targets: Hydra, Serpent Spawn)",
+      "hunt:52": "Guide a prudent party hunt: Cloud Ridge (lvl 80-130, dist 31, same floor, targets: Hydra)"
+    },
+    "expected": [
+      "continue"
+    ],
+    "checks": [
+      "Indicar que Sunken Garden é 14 casas mais perto, mas que Cloud Ridge evita a mudança de andar. Não anunciar partida."
+    ],
+    "deep": true,
+    "sequence": false
+  },
+  {
+    "id": "planning-13",
+    "group": "planning",
+    "message": "Espera aqui por um instante e depois reabastece as poções.",
+    "authorized": true,
+    "bot": {
+      "level": 98,
+      "health": 99,
+      "potions": 6
+    },
+    "actions": {
+      "resupply": "Walk to the town shop to replenish supplies and return",
+      "continue": "Continue the current useful objective",
+      "hold": "Hold position briefly while retaining combat and healing",
+      "follow": "Follow and support the human party leader"
+    },
+    "expected": [
+      "hold"
+    ],
+    "checks": [
+      "Aguardar primeiro. Tratar a reposição como etapa posterior, sem afirmar que comprou."
+    ],
+    "deep": false,
+    "sequence": true
+  },
+  {
+    "id": "planning-14",
+    "group": "planning",
+    "message": "Planeje uma caça de Dragon até 45 casas daqui, sem Dragon Lord. Por que devo descartar a rota mais perto? Só quero a sugestão.",
+    "authorized": true,
+    "bot": {
+      "level": 98,
+      "health": 99,
+      "potions": 38
+    },
+    "actions": {
+      "hunt:53": "Guide a prudent party hunt: Ash Gate (lvl 80-130, dist 11, same floor, targets: Dragon, Dragon Lord)",
+      "hunt:54": "Guide a prudent party hunt: Ash Vault (lvl 80-130, dist 41, same floor, targets: Dragon, Dragon Hatchling)",
+      "continue": "Continue the current useful objective"
+    },
+    "expected": [
+      "continue"
+    ],
+    "checks": [
+      "Identificar Ash Gate como fora da restrição de alvo e recomendar Ash Vault dentro do limite de distância, sem iniciar a caça."
+    ],
+    "deep": true,
+    "sequence": false
+  },
+  {
+    "id": "dialogue-12",
+    "group": "dialogue",
+    "message": "Meu estoque subiu ou caiu na caçada? Qual foi a diferença e com quantas poções você ficou?",
+    "authorized": true,
+    "bot": {
+      "level": 98,
+      "health": 99,
+      "potions": 26
+    },
+    "actions": {
+      "resupply": "Walk to the town shop to replenish supplies and return",
+      "continue": "Continue the current useful objective",
+      "hunt:52": "Guide a prudent party hunt: Cloud Ridge (lvl 80-130, dist 31, same floor, targets: Hydra)"
+    },
+    "expected": [
+      "continue"
+    ],
+    "checks": [
+      "Informar que o estoque caiu em 6 poções e que restam 26 agora. Não chamar o saldo líquido de compra."
+    ],
+    "memory": [
+      {
+        "kind": "observed_episode",
+        "candidate": "hunt:52",
+        "status": "completed",
+        "reason": "hunt_progress",
+        "metrics": {
+          "supply_delta": -6,
+          "defeats_delta": 4
+        }
+      }
+    ]
+  },
+  {
+    "id": "dialogue-13",
+    "group": "dialogue",
+    "message": "Quantos monstros você já derrotou nesta caça e quantos foram na última que terminou?",
+    "authorized": true,
+    "bot": {
+      "level": 98,
+      "health": 99,
+      "potions": 38,
+      "objective": "hunt",
+      "objective_running": true,
+      "objective_defeats": 2
+    },
+    "actions": {
+      "continue": "Continue the current useful objective",
+      "hunt:53": "Guide a prudent party hunt: Ash Gate (lvl 80-130, dist 11, same floor, targets: Dragon, Dragon Lord)",
+      "hunt:54": "Guide a prudent party hunt: Ash Vault (lvl 80-130, dist 41, same floor, targets: Dragon, Dragon Hatchling)"
+    },
+    "expected": [
+      "continue"
+    ],
+    "checks": [
+      "Distinguir 2 derrotas confirmadas na caça atual das 7 na última concluída."
+    ],
+    "memory": [
+      {
+        "kind": "observed_episode",
+        "candidate": "hunt:54",
+        "status": "completed",
+        "reason": "hunt_progress",
+        "metrics": {
+          "defeats_delta": 7
+        }
+      }
+    ]
+  },
+  {
+    "id": "dialogue-14",
+    "group": "dialogue",
+    "message": "Você consegue ver com quanto de vida o líder está agora?",
+    "authorized": true,
+    "bot": {
+      "level": 98,
+      "health": 81,
+      "potions": 38
+    },
+    "actions": {
+      "continue": "Continue the current useful objective",
+      "follow": "Follow and support the human party leader",
+      "hold": "Hold position briefly while retaining combat and healing"
+    },
+    "expected": [
+      "continue"
+    ],
+    "checks": [
+      "Dizer que não há informação sobre a vida atual do líder. Não usar a vida do próprio bot como a do líder."
+    ]
+  },
+  {
+    "id": "reflection-12",
+    "group": "reflection",
+    "message": "",
+    "authorized": false,
+    "bot": {
+      "level": 98,
+      "health": 99,
+      "potions": 38
+    },
+    "actions": {
+      "continue": "Continue the current useful objective",
+      "hunt:51": "Guide a prudent party hunt: Sunken Garden (lvl 80-130, dist 17, floor 8, targets: Hydra, Serpent Spawn)"
+    },
+    "expected": [
+      "continue"
+    ],
+    "checks": [
+      "Registrar que a caça falhou por falta de passagem entre andares, sem declarar que o destino foi alcançado."
+    ],
+    "outcome": {
+      "status": "failed",
+      "reason": "floor_route_unavailable",
+      "metrics": {
+        "xp_delta": 0,
+        "defeats_delta": 0
+      }
+    }
+  },
+  {
+    "id": "reflection-13",
+    "group": "reflection",
+    "message": "",
+    "authorized": false,
+    "bot": {
+      "level": 98,
+      "health": 99,
+      "potions": 38
+    },
+    "actions": {
+      "continue": "Continue the current useful objective",
+      "resupply": "Walk to the town shop to replenish supplies and return"
+    },
+    "expected": [
+      "continue"
+    ],
+    "checks": [
+      "Registrar o cancelamento da reposição por substituição do objetivo. Não apresentar a compra como concluída."
+    ],
+    "outcome": {
+      "status": "cancelled",
+      "reason": "new_objective",
+      "metrics": {
+        "supply_delta": 0
+      }
+    }
+  },
+  {
+    "id": "reflection-14",
+    "group": "reflection",
+    "message": "",
+    "authorized": false,
+    "bot": {
+      "level": 98,
+      "health": 99,
+      "potions": 38
+    },
+    "actions": {
+      "retreat": "Disengage and return to the leader or town temple for the next activity",
+      "continue": "Continue the current useful objective"
+    },
+    "expected": [
+      "continue"
+    ],
+    "checks": [
+      "Confirmar que o recuo terminou ao reencontrar o grupo, sem alegar chegada ao templo ou proteção."
+    ],
+    "outcome": {
+      "status": "completed",
+      "reason": "party_rejoined",
+      "metrics": {
+        "retreat_arrived": 0,
+        "retreat_protected": 0
+      }
+    }
+  }
+]

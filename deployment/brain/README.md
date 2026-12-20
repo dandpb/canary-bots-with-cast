@@ -1,5 +1,7 @@
 # Optional intelligent party companions
 
+For repeatable offline prompt comparisons, see the [Portuguese benchmark guide](tools/PROMPT_BENCHMARK.pt-BR.md). It covers role-specific prompts, planning and confidence checks, optional gateway effort settings and the distinction between local checks and measured inference.
+
 Start with the [Portuguese initial setup guide](SETUP.pt-BR.md) for WSL, the LiteLLM dashboard, named OpenAI/Gemini credentials, model routes, the shared ledger and an offline replay check. [Playing](#playing) documents the available `/brain` command. [Guia do Jogador](GUIA_DO_JOGADOR.md) describes the proposed `/guia` command. See [Replay and gameplay benchmarks](REPLAY.md) for recording, running and exporting, and [Replay Visual](REPLAY_VISUAL.pt-BR.md) for packet replay and video export.
 
 The planned M5 uses the [admission wrapper and offline evidence report](tools/M5_PILOT.md), with frozen source/input hashes and the existing canonical ledger. Integration of these tools does not approve a fixture or authorize a paid campaign.

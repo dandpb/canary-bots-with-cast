@@ -3,12 +3,72 @@
 from __future__ import annotations
 
 import math
+import re
 from collections.abc import Mapping, Sequence
 from typing import Any, Literal
 
 from .protocol import Candidate
 
 _DEFERRED_CUES = ("quando", "depois", "se ", "mais tarde", "assim que")
+_PLAN_REQUEST = re.compile(
+    r"\b(?:estrat[eé]gi\w*|planej\w*|pense com calma|effort max|"
+    r"(?:mont\w*|traç\w*|bol\w*|suger\w*) (?:um |uma )?(?:roteiro|plano|rota|ordem))\b"
+)
+_NEGATED_OR_CONDITIONAL = re.compile(r"\b(?:n[aã]o|nem|nunca|se|mais tarde)\b")
+_NEXT_STEP = re.compile(r"\b(?:depois|em seguida|na sequ[eê]ncia)\b")
+
+
+def planning_signals(message: str) -> tuple[bool, bool]:
+    """Detect a planning request and an ordered sequence independently.
+
+    These are routing hints only. Authority, cooldown and a persisted first
+    action are checked separately before starting any follow-up work.
+    """
+    text = " ".join(message.casefold().split())
+    deep = False
+    for clause in re.split(r"[,.!?;]|\bmas\b", text):
+        request = _PLAN_REQUEST.search(clause)
+        if (
+            request
+            and not _NEGATED_OR_CONDITIONAL.search(clause)
+            and "depois" not in clause
+            and not re.search(r"\bsem\b", clause[: request.start()])
+        ):
+            deep = True
+            break
+    # Keep a deferred single action ("me siga quando voltar") distinct from
+    # an order followed by a second step ("compre. Quando voltar, me siga").
+    # An independent leading prohibition is not a step. Only count
+    # positive steps after it, keeping conditions and questions conservative.
+    if "?" in text or re.search(r"\b(?:se|mais tarde)\b", text):
+        return deep, False
+    text = re.sub(r"^(?:n[aã]o|nem|nunca)\b[^,.;!]*[,.;!]\s*", "", text)
+    if _NEGATED_OR_CONDITIONAL.search(text):
+        return deep, False
+    before, marker, after = text.partition("antes de ")
+    if marker:
+        if before.strip():
+            return deep, bool(
+                re.match(r"(?:caçar|seguir|recuar|comprar|reabastecer)\b", after)
+            )
+        return deep, bool(re.search(r"\w+,\s*\w+", after))
+    if re.search(r"\w[.;,] (?:quando|assim que) [^,]+,\s*\w+", text):
+        return deep, True
+    if re.search(r"\bprimeiro\b.+\bassim que\b", text):
+        return deep, True
+    match = _NEXT_STEP.search(text)
+    if not match:
+        return deep, False
+    first = text[: match.start()].strip(" .,;!")
+    second = text[match.end() :].strip(" .,;!")
+    if not second and match.group() == "na sequência":
+        first, _, second = first.partition(",")
+    return deep, bool(
+        first
+        and second
+        and not _PLAN_REQUEST.search(first)
+        and not re.match(r"d[aeo]s?\b", second)
+    )
 
 
 def route_probability(

@@ -2,8 +2,10 @@
 
 import asyncio
 import json
+import time
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 from test_protocol import observation
@@ -14,6 +16,7 @@ from canary_brain.intent_routing import (
     clarification_question,
     confirm_action_reply,
     format_factual_outcome,
+    planning_signals,
     route_probability,
 )
 from canary_brain.protocol import Candidate, Observation
@@ -235,6 +238,11 @@ async def test_provider_route_dialogue_acts_on_confident_immediate_command(
     assert route.probability == pytest.approx(0.88)
     assert "resupply" in route.reply
     assert len(calls) == 1
+    shared = calls[0]["input"][0]["content"][0]["data"]
+    assert shared["offered_actions"] == {
+        item.id: item.description for item in snap.actions
+    }
+    assert not {"messages", "lease", "actions"}.intersection(shared)
     q_names = [(q["type"], q["name"]) for q in calls[0]["questions"]]
     assert q_names == [
         ("predicate", "plan"),
@@ -242,6 +250,175 @@ async def test_provider_route_dialogue_acts_on_confident_immediate_command(
         ("predicate", "actionable"),
         ("choice", "action"),
     ]
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [{}, {"confidence": None}, {"confidence": True}, {"confidence": float("nan")}],
+)
+async def test_actionable_probability_cannot_replace_choice_confidence(
+    tmp_path, fields
+):
+    client, calls = _decisions_client(
+        [
+            {"type": "predicate", "name": "plan", "probability": 0.01},
+            {"type": "predicate", "name": "sequence", "probability": 0.01},
+            {"type": "predicate", "name": "actionable", "probability": 0.99},
+            {"type": "choice", "name": "action", "choice": "resupply", **fields},
+        ]
+    )
+    provider = Provider(Store(tmp_path / "brain.db"), client)
+    route = await provider.route_dialogue(
+        Observation.model_validate(_multi_hunt_observation()), "Bora caçar!", True
+    )
+    assert len(calls) == 1
+    assert route is not None and route.decision == "clarify"
+    assert route.candidate_id is None and route.reply.endswith("?")
+
+
+@pytest.mark.parametrize(
+    ("message", "deep", "sequence"),
+    [
+        ("Não planeja nada agora, só me segue.", False, False),
+        ("Planejamento depois, me espera aqui.", False, False),
+        ("Não compre antes de eu voltar.", False, False),
+        ("Se der ruim depois a gente recua.", False, False),
+        ("Aguarde e depois não me siga.", False, False),
+        ("Pense com calma numa estratégia.", True, False),
+        ("effort max", True, False),
+        ("Não use effort max.", False, False),
+        ("Planeje uma rota segura.", True, False),
+        ("Antes de caçar, compre poções.", False, True),
+        ("Reabasteça e depois me siga.", False, True),
+        ("Não cace. Reabasteça e depois me siga.", False, True),
+        ("Não planeje, reabasteça e depois me siga.", False, True),
+        ("Não cace, depois me siga.", False, False),
+        ("Não cace e depois me siga.", False, False),
+        ("Se não der, reabasteça e depois me siga.", False, False),
+        ("Não cace. Reabasteça e depois não me siga.", False, False),
+        ("Compre poções. Quando voltar, me siga.", False, True),
+        ("Me siga quando voltar.", False, False),
+        ("Planeje uma rota sem poções.", True, False),
+        ("Me segue depois da hunt.", False, False),
+        ("Me segue assim que puder.", False, False),
+        ("Compre poções antes de caçar.", False, True),
+        ("Espera aqui. Em seguida, volta comigo.", False, True),
+        ("Trolls agora, lobos na sequência.", False, True),
+    ],
+)
+def test_planning_signals(message, deep, sequence):
+    assert planning_signals(message) == (deep, sequence)
+
+
+@pytest.mark.parametrize(
+    ("message", "player", "cooldown", "deep", "plan"),
+    [
+        ("Não planeja nada, só reabastece.", 9, False, False, False),
+        ("Reabastece. Quando voltar, me siga.", 9, False, False, True),
+        ("effort max", 9, False, True, False),
+        ("effort max", 9, True, False, False),
+        ("effort max", 8, False, False, False),
+        ("Reabastece e depois me siga.", 8, False, False, False),
+        ("Não cace. Reabasteça e depois me siga.", 9, False, False, True),
+        ("Não planeje, reabasteça e depois me siga.", 9, False, False, True),
+        ("Não cace. Reabasteça e depois me siga.", 8, False, False, False),
+    ],
+)
+async def test_planning_requires_authority_and_preserves_cooldown(
+    tmp_path, message, player, cooldown, deep, plan
+):
+    model = AsyncMock()
+    model.decide.return_value = "continue"
+    model.route_dialogue.return_value = None
+    model.converse.return_value = Proposal("resupply", "Proposta.", "low")
+    store = Store(tmp_path / "state.db")
+    if cooldown:
+        store.put("profile", "7", {"last_max": time.time()})
+    sent = []
+    controller = Controller(store, model, sent.append, mode="active")
+    await controller.handle(
+        observation()
+        | {
+            "mode": "active",
+            "messages": [{"id": "m", "player_id": player, "text": message}],
+        }
+    )
+    await controller.drain()
+    model.converse.assert_awaited_once()
+    assert model.converse.await_args.args[-1] is deep
+    assert bool(store.get("plan", "7")) is plan
+    assert bool(store.get("profile", "7")) is (deep or cooldown)
+    if player != 9:
+        assert not any(entry["type"] == "intent" for entry in sent)
+    if plan or deep:
+        model.route_dialogue.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    ("message", "choice"),
+    [
+        ("Não planeja nada agora, só me segue.", "follow"),
+        ("Fica parado agora. Planejamento depois.", "hold"),
+        ("Planejamento depois, fica parado agora.", "hold"),
+    ],
+)
+async def test_negated_or_deferred_planning_keeps_the_immediate_order(
+    tmp_path, message, choice
+):
+    client, calls = _decisions_client(
+        [
+            {"type": "predicate", "name": "plan", "probability": 0.01},
+            {"type": "predicate", "name": "sequence", "probability": 0.01},
+            {"type": "predicate", "name": "actionable", "probability": 0.99},
+            {"type": "choice", "name": "action", "choice": choice, "confidence": 0.88},
+        ]
+    )
+    store = Store(tmp_path / "brain.db")
+    sent = []
+    controller = Controller(store, Provider(store, client), sent.append, mode="active")
+    packet = observation()
+    packet["mode"] = "active"
+    # Suppress unrelated automatic choices while a safe objective is running.
+    packet["bot"]["objective_running"] = True
+    packet["actions"].extend(
+        _cand(action, action).model_dump() for action in ("follow", "hold")
+    )
+    packet["messages"] = [{"id": "m", "player_id": 9, "text": message}]
+    await controller.handle(packet)
+    await controller.drain()
+    assert len(calls) == 1
+    assert [p["candidate_id"] for p in sent if p["type"] == "intent"] == [choice]
+    assert store.get("plan", "7") is None
+    assert store.get("profile", "7") is None
+
+
+async def test_duplicate_choice_cannot_overwrite_a_conflicting_answer(tmp_path):
+    client, _ = _decisions_client(
+        [
+            {"type": "predicate", "name": "plan", "probability": 0.01},
+            {"type": "predicate", "name": "sequence", "probability": 0.01},
+            {"type": "predicate", "name": "actionable", "probability": 0.95},
+            {
+                "type": "choice",
+                "name": "action",
+                "choice": "continue",
+                "confidence": 0.98,
+            },
+            {
+                "type": "choice",
+                "name": "action",
+                "choice": "resupply",
+                "confidence": 0.99,
+            },
+        ]
+    )
+    provider = Provider(Store(tmp_path / "brain.db"), client)
+    assert (
+        await provider.route_dialogue(
+            Observation.model_validate(observation()), "Me espera", True
+        )
+        is None
+    )
 
 
 @pytest.mark.parametrize(
@@ -387,6 +564,9 @@ async def test_route_dialogue_bypasses_without_api_call_when_ineligible(
     assert part["type"] == "input_text"
     projected = json.loads(part["text"])
     assert projected["message"] == "reabastece agora"
+    assert projected["offered_actions"] == {
+        item.id: item.description for item in snap.actions
+    }
     assert projected["recent_dialogue"] == [{"speaker": "human", "text": "oi"}]
 
 

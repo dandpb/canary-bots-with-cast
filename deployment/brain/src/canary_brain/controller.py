@@ -10,10 +10,10 @@ from dataclasses import dataclass
 from functools import partial
 from typing import Any, Literal, Protocol
 
-from . import tracing
+from . import prompts, tracing
 from .benchmark_stops import Stops
 from .decision2 import OrderRouter, eligible
-from .intent_routing import format_factual_outcome
+from .intent_routing import format_factual_outcome, planning_signals
 from .learning import Policy, episode_reward
 from .protocol import (
     Message,
@@ -1033,6 +1033,7 @@ class Controller:
         snapshot = self.supervisor.offers(snapshot)
         facts = [
             {
+                "kind": "observed_episode",
                 "candidate": value["candidate"],
                 "status": value["status"],
                 "reason": value.get("reason", ""),
@@ -1049,9 +1050,7 @@ class Controller:
         ][:6]
         proposal = await self.model.converse(
             snapshot,
-            "You are exploring alone. Propose a prudent varied objective from the offered candidates. "
-            "Learn from observed outcomes; avoid repeating failed or monotonous activities. "
-            "Restock when necessary, preserve your life and respect level limits. This is a strategy hypothesis, not execution.",
+            prompts.SoloStrategy("Recommend a safe solo hunt or restock."),
             True,
             facts + self.supervisor.advice(snapshot.bot.id),
             False,
@@ -1133,28 +1132,18 @@ class Controller:
             else []
         )
         profile = self.store.get("profile", str(bot)) or {}
-        deep = authorized and any(
-            word in message.text.lower()
-            for word in (
-                "estratég",
-                "estrateg",
-                "planej",
-                "pense com calma",
-                "effort max",
-            )
+        planning, sequence = planning_signals(message.text)
+        deep = (
+            authorized and planning and time.time() - profile.get("last_max", 0) > 600
         )
-        deep = deep and time.time() - profile.get("last_max", 0) > 600
         if deep:
             profile["last_max"] = time.time()
             self.store.put("profile", str(bot), profile)
 
         route: DialogueRoute | None = None
         router = getattr(self.model, "route_dialogue", None)
-        orders = (
-            self.orders
-            if authorized and not deep and eligible(message, snapshot)
-            else None
-        )
+        immediate = authorized and not planning and not sequence
+        orders = self.orders if immediate and eligible(message, snapshot) else None
         via_google = False
         if orders and orders.mode == "active":
             try:
@@ -1163,7 +1152,7 @@ class Controller:
                 self._send_dialogue_unavailable(snapshot, message)
                 raise
             via_google = route is not None
-        if route is None and router is not None and authorized and not deep:
+        if route is None and router is not None and immediate:
             try:
                 route = await router(snapshot, message.text, authorized, history)
             except BudgetExceeded:
@@ -1300,10 +1289,7 @@ class Controller:
         previous = self.store.get("plan", str(bot))
         if previous:
             self.archive_plan(bot, previous, "paused", "order_superseded")
-        if allow_plan and any(
-            word in message.text.lower()
-            for word in ("depois", "antes", "planej", "em seguida")
-        ):
+        if allow_plan and sequence:
             self.store.put(
                 "plan",
                 str(bot),
@@ -1435,17 +1421,9 @@ class Controller:
         try:
             proposal = await self.model.converse(
                 snapshot,
-                "Continue this bounded leader plan only if its next step is currently offered. "
-                "Choose continue if finished or clarification/resources are needed. Never repeat a failed purchase without changed resources. "
-                + json.dumps(
-                    {
-                        "leader_request": plan["text"],
-                        "authoritative_outcomes": plan["outcomes"],
-                    },
-                    ensure_ascii=False,
-                ),
+                prompts.PlanStep(plan["text"]),
                 True,
-                [],
+                plan["outcomes"],
                 False,
             )
         except (Exception, asyncio.CancelledError) as error:
