@@ -485,10 +485,9 @@ Json BotEngine::observeBrain(BotState &bot) {
 		const auto homeTown = solo ? g_game().map.towns.getTown(currentTownId) : nullptr;
 		const auto homePosition = homeTown ? homeTown->getTemplePosition() : position;
 		const auto homeCheckTile = player->getTile();
-		const bool awayFromHome = !botbrain::atTemple({ position.x, position.y, position.z },
-		                                             { homePosition.x, homePosition.y, homePosition.z }, true,
-		                                             homeCheckTile && homeCheckTile->hasFlag(TILESTATE_PROTECTIONZONE));
-		if (!solo || (homeTown && homePosition.x && homePosition.y && (health < 80 || (!awakePilot && awayFromHome)))) {
+		if (!solo || (homeTown && botbrain::offerSoloRetreat(
+		                 { position.x, position.y, position.z }, { homePosition.x, homePosition.y, homePosition.z },
+		                 homeCheckTile && homeCheckTile->hasFlag(TILESTATE_PROTECTIONZONE), health, awakePilot))) {
 			add("retreat", "retreat", "Disengage and return to the leader or town temple for the next activity", 1500);
 		}
 		if (health >= 80) {

@@ -598,3 +598,16 @@ TEST(BotBrainProtocol, RejoinAfterChangingFloorsRequiresANearbyNodeAndTempleBoun
 	steps.back().x += 10;
 	EXPECT_FALSE(choose({ 33004, 32096, 6 }));
 }
+
+TEST(BotBrainProtocol, InjuredSoloPilotCanRetreatUntilProtectedArrival) {
+	const botbrain::RetreatWaypoint home { 32594, 32745, 7 };
+	const botbrain::RetreatWaypoint edge { 32597, 32748, 7 };
+	for (bool awake : { false, true }) {
+		EXPECT_TRUE(botbrain::offerSoloRetreat(edge, home, false, 77, awake));
+		EXPECT_FALSE(botbrain::offerSoloRetreat(edge, home, true, 77, awake));
+		EXPECT_TRUE(botbrain::offerSoloRetreat({ 32598, 32748, 7 }, home, true, 77, awake));
+		EXPECT_FALSE(botbrain::offerSoloRetreat(edge, {}, false, 77, awake));
+	}
+	EXPECT_TRUE(botbrain::offerSoloRetreat(edge, home, false, 80, false));
+	EXPECT_FALSE(botbrain::offerSoloRetreat(edge, home, false, 80, true));
+}

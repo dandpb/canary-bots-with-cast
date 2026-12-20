@@ -39,6 +39,14 @@ namespace botbrain {
 		return alive && protectedTile && temple.x && temple.y && at.x && at.y && at.z == temple.z && routeDistance(at, temple) <= 3;
 	}
 
+	// A wounded solo bot still needs a way out of danger, but once it
+	// reaches protected ground near home another retreat is a no-op.
+	inline bool offerSoloRetreat(const RetreatWaypoint &at, const RetreatWaypoint &home,
+	                             bool protectedTile, int32_t health, bool awakePilot) {
+		return home.x && home.y && (health < 80 || !awakePilot)
+		    && !atTemple(at, home, true, protectedTile);
+	}
+
 	// Static admission is intentionally linear in the authored legs. No graph searches
 	// in the observation loop; the live planner handles temporary obstacles on demand.
 	inline constexpr size_t maxRouteSteps = 1024;
