@@ -290,6 +290,12 @@ async def test_actionable_probability_cannot_replace_choice_confidence(
         ("Planeje uma rota segura.", True, False),
         ("Antes de caçar, compre poções.", False, True),
         ("Reabasteça e depois me siga.", False, True),
+        ("Não cace. Reabasteça e depois me siga.", False, True),
+        ("Não planeje, reabasteça e depois me siga.", False, True),
+        ("Não cace, depois me siga.", False, False),
+        ("Não cace e depois me siga.", False, False),
+        ("Se não der, reabasteça e depois me siga.", False, False),
+        ("Não cace. Reabasteça e depois não me siga.", False, False),
         ("Compre poções. Quando voltar, me siga.", False, True),
         ("Me siga quando voltar.", False, False),
         ("Planeje uma rota sem poções.", True, False),
@@ -313,6 +319,9 @@ def test_planning_signals(message, deep, sequence):
         ("effort max", 9, True, False, False),
         ("effort max", 8, False, False, False),
         ("Reabastece e depois me siga.", 8, False, False, False),
+        ("Não cace. Reabasteça e depois me siga.", 9, False, False, True),
+        ("Não planeje, reabasteça e depois me siga.", 9, False, False, True),
+        ("Não cace. Reabasteça e depois me siga.", 8, False, False, False),
     ],
 )
 async def test_planning_requires_authority_and_preserves_cooldown(

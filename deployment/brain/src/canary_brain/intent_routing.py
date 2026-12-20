@@ -38,7 +38,12 @@ def planning_signals(message: str) -> tuple[bool, bool]:
             break
     # Keep a deferred single action ("me siga quando voltar") distinct from
     # an order followed by a second step ("compre. Quando voltar, me siga").
-    if _NEGATED_OR_CONDITIONAL.search(text) or "?" in text:
+    # An independent leading prohibition is not a step. Only count
+    # positive steps after it, keeping conditions and questions conservative.
+    if "?" in text or re.search(r"\b(?:se|mais tarde)\b", text):
+        return deep, False
+    text = re.sub(r"^(?:n[aã]o|nem|nunca)\b[^,.;!]*[,.;!]\s*", "", text)
+    if _NEGATED_OR_CONDITIONAL.search(text):
         return deep, False
     before, marker, after = text.partition("antes de ")
     if marker:
