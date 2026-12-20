@@ -27,7 +27,7 @@ def write_report(packets: list[Row], out: Path) -> None:
     for row in index.values():
         variant, repeat = row["variant"], row["repeat"]
         if (
-            variant not in ("A", "B", "C", "D", "E")
+            variant not in ("A", "B", "C", "D", "E", "F")
             or type(repeat) is not int
             or repeat < 0
         ):

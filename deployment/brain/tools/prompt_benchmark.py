@@ -32,40 +32,39 @@ def digest(data: Any) -> str:
 
 
 @cache
-def source_id(experimental: bool = False) -> str:
+def source_id(variant: str) -> str:
     root = Path(provider.__file__).parent
+    files = ["provider.py", "controller.py", "intent_routing.py", "prompts.py"]
+    # F delegates to E for several paths, so include both source sets.
+    if variant in {"E", "F"}:
+        files.extend(
+            f"experimental_{part}.py" for part in ("actions", "dialogue", "router")
+        )
+    if variant == "F":
+        files.extend(
+            f"variant_f_{part}.py" for part in ("actions", "dialogue", "router")
+        )
     return digest(
         {
-            path.name: hashlib.sha256(path.read_bytes()).hexdigest()
-            for path in (
-                root / name
-                for name in (
-                    "provider.py",
-                    "controller.py",
-                    "intent_routing.py",
-                    "prompts.py",
-                    *(
-                        (
-                            "experimental_actions.py",
-                            "experimental_dialogue.py",
-                            "experimental_router.py",
-                        )
-                        if experimental
-                        else ()
-                    ),
-                )
-            )
-            if path.is_file()
+            name: hashlib.sha256((root / name).read_bytes()).hexdigest()
+            for name in files
+            if (root / name).is_file()
         }
     )
 
 
-def cases(include_holdout: bool = False) -> list[Row]:
+def cases(include_holdout: bool = False, *, include_unseen: bool = False) -> list[Row]:
     rows: list[Row] = json.loads(CASES.read_text(encoding="utf-8"))
-    if include_holdout:
+    if include_holdout or include_unseen:
         rows.extend(
             json.loads(
                 CASES.with_name("prompt_holdout.json").read_text(encoding="utf-8")
+            )
+        )
+    if include_unseen:
+        rows.extend(
+            json.loads(
+                CASES.with_name("prompt_unseen.json").read_text(encoding="utf-8")
             )
         )
     if len({row["id"] for row in rows}) != len(rows):
@@ -168,6 +167,7 @@ class Offline(provider.Provider):
 async def prepare(row: Row, variant: str, repeat: int) -> Row:
     group, text = row["group"], row["message"]
     bot = Offline(variant, group)
+    experimental = variant in {"E", "F"}
     state = snapshot(row, repeat)
     authorized = row["authorized"]
     memory = row.get("memory", [])
@@ -178,22 +178,36 @@ async def prepare(row: Row, variant: str, repeat: int) -> Row:
         "repeat": repeat,
         "variant": variant,
         "case_sha256": digest(row),
-        "worker_sha256": source_id(variant == "E"),
+        "worker_sha256": source_id(variant),
         "deep": deep,
         "sequence": sequence,
         "requests": bot.requests,
     }
     try:
-        if variant == "E":
+        if experimental:
             from canary_brain import (
                 experimental_actions,
                 experimental_dialogue,
                 experimental_router,
             )
-        if group in AUTOMATIC and variant == "E":
-            result["local_candidate"] = await experimental_actions.decide(
-                bot, state, {"episodes": memory}
-            )
+
+            decide = experimental_actions.decide
+            reflect = experimental_dialogue.reflect
+            route_dialogue = experimental_router.route_dialogue
+            converse = experimental_dialogue.converse
+            if variant == "F":
+                from canary_brain import (
+                    variant_f_actions,
+                    variant_f_dialogue,
+                    variant_f_router,
+                )
+
+                decide = variant_f_actions.decide
+                reflect = variant_f_dialogue.reflect
+                route_dialogue = variant_f_router.route_dialogue
+                converse = variant_f_dialogue.converse
+        if group in AUTOMATIC and experimental:
+            result["local_candidate"] = await decide(bot, state, {"episodes": memory})
         elif group in AUTOMATIC:
             result["local_candidate"] = await bot.decide(state, {"episodes": memory})
         elif group == "reflection":
@@ -203,10 +217,8 @@ async def prepare(row: Row, variant: str, repeat: int) -> Row:
             outcome = Outcome(
                 world=state.world, bot_id=7, action_id="fixture", **row["outcome"]
             )
-            if variant == "E":
-                result["local_reply"] = experimental_dialogue.reflect(
-                    candidate, outcome
-                )
+            if experimental:
+                result["local_reply"] = reflect(candidate, outcome)
             elif variant == "D":
                 result["local_reply"] = intent_routing.format_factual_outcome(
                     candidate, outcome.status, outcome.reason, outcome.metrics
@@ -227,8 +239,8 @@ async def prepare(row: Row, variant: str, repeat: int) -> Row:
             if authorized and not deep and not sequence:
                 try:
                     history = [m for m in memory if "speaker" in m]
-                    if variant == "E":
-                        route = await experimental_router.route_dialogue(
+                    if experimental:
+                        route = await route_dialogue(
                             bot, state, text, authorized, history
                         )
                         if route and (route.decision != "converse" or route.reply):
@@ -246,10 +258,8 @@ async def prepare(row: Row, variant: str, repeat: int) -> Row:
                 except Captured:
                     # Second request is conditional. Never count both as observed usage.
                     result["second_request_if"] = "converse_or_router_unavailable"
-            if variant == "E":
-                answer = await experimental_dialogue.converse(
-                    bot, state, text, authorized, memory, deep
-                )
+            if experimental:
+                answer = await converse(bot, state, text, authorized, memory, deep)
                 result.update(
                     local_route="converse",
                     local_candidate=answer.candidate_id,
@@ -264,19 +274,28 @@ async def prepare(row: Row, variant: str, repeat: int) -> Row:
 
 
 async def packets(
-    variant: str, repeats: int, group: str | None, *, include_holdout: bool = False
+    variant: str,
+    repeats: int,
+    group: str | None,
+    *,
+    include_holdout: bool = False,
+    include_unseen: bool = False,
 ) -> list[Row]:
     return [
         await prepare(row, variant, repeat)
-        for row in cases(include_holdout)
+        for row in cases(include_holdout, include_unseen=include_unseen)
         if group is None or row["group"] == group
         for repeat in range(repeats)
     ]
 
 
 def corpus_for(batch: list[Row]) -> list[Row]:
-    original = {r["id"] for r in cases()}
-    return cases(any(p["id"] not in original for p in batch))
+    requested = {p["id"] for p in batch}
+    for expanded in (False, True):
+        corpus = cases(expanded)
+        if requested.issubset(r["id"] for r in corpus):
+            return corpus
+    return cases(include_unseen=True)
 
 
 def inspect_packets(data: list[Row]) -> Row:
@@ -384,9 +403,14 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
     build = sub.add_parser("prepare")
-    build.add_argument("--variant", choices=list("ABCDE"), required=True)
+    build.add_argument("--variant", choices=list("ABCDEF"), required=True)
     build.add_argument("--repeat", type=int, choices=range(1, 21), default=1)
     build.add_argument("--include-holdout", action="store_true")
+    build.add_argument(
+        "--include-unseen",
+        action="store_true",
+        help="Include both rounds of additional cases (108 total)",
+    )
     build.add_argument("--group", choices=GROUPS)
     build.add_argument("--out", type=Path, required=True)
     compare = sub.add_parser("score")
@@ -400,6 +424,7 @@ def main() -> None:
                 args.repeat,
                 args.group,
                 include_holdout=args.include_holdout,
+                include_unseen=args.include_unseen,
             )
         )
         with args.out.open("x", encoding="utf-8") as stream:

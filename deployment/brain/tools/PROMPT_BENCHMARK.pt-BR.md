@@ -65,6 +65,29 @@ São 1.260 tarefas pareadas. Para pontuar, use `[ABCDE]` no lugar de `[ABCD]` no
 
 Em pacotes sem pedidos, registre a proposta de `local_candidate` ou `continue` para reflexão, a rota de `local_route` quando presente e o veredito sobre `local_reply`. A rota é o caminho percorrido. Uma ação correta obtida por conversa ainda pode falhar no critério de ordem direta. Relate também o acerto de ação e texto sem o requisito de rota ou sinais.
 
+## Rodar a F e comparar seis variantes
+
+A F acrescenta verificações de elegibilidade e estoque por rota, interpretação de destino e alvo em conjunto, comparação de andares e motivos de falha no relato local. Reutiliza partes da E. Ambas ficam disponíveis somente no ensaio. Os módulos são [ações](../src/canary_brain/variant_f_actions.py), [roteamento](../src/canary_brain/variant_f_router.py) e [diálogo](../src/canary_brain/variant_f_dialogue.py).
+
+O parâmetro `--include-unseen` combina os 60 casos originais, os 24 reservados na rodada E e mais [24 inéditos da rodada F](prompt_unseen.json). São 108 situações e 1.944 tarefas ao testar seis variantes em três ordens. Uma tarefa pode exigir zero, uma ou duas chamadas. Para gerar os pacotes offline, execute a partir de `deployment/brain` no ambiente do Brain.
+
+```bash
+set -eu
+lab=$(mktemp -d)
+base=5f38216f81d57b5e6ffe09fbd4be8276083137fa
+git -C ../.. archive "$base":deployment/brain/src | tar -xf - -C "$lab"
+PYTHONPATH="$lab" python -m tools.prompt_benchmark prepare --include-unseen --variant A --repeat 3 --out "$lab/A.json"
+export PYTHONPATH=src
+for v in B C D E F; do
+  python -m tools.prompt_benchmark prepare --include-unseen --variant "$v" --repeat 3 --out "$lab/$v.json"
+done
+python -m tools.prompt_report --packets "$lab"/[ABCDEF].json --out "$lab/report"
+```
+
+Ao pontuar, substitua o seletor de arquivos pelo mesmo `[ABCDEF]` usado acima. Para isolar os inéditos, filtre os pacotes pelos IDs de `prompt_unseen.json` e as respostas por `packet_sha256`. Verifique 72 tarefas por variante nesse recorte. As três permutações de cada situação são dependentes. Compare a média de latência, o p95 e a proporção de tarefas locais. Uma mediana pequena pode refletir a frequência de decisões sem rede.
+
+Use `python -m pytest -q tests/test_prompt_f.py tests/test_variant_f*.py` para exercitar os componentes da F sem inferência.
+
 ## Pontuar respostas
 
 Para uma coleta autorizada, mantenha o ledger compartilhado, a rota e o modelo identificados, sem reenvio automático. O ensaio não fornece um caminho de envio pago. Encaminhe ao modelo somente o `body` do pedido devido. Separe os critérios da entrada e peça a alguém que avalie as respostas sem ver a variante. Reserve exemplos inéditos para confirmar qualquer melhora.
