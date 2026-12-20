@@ -1175,8 +1175,9 @@ bool BotEngine::resumeRetreat(BotState &bot, const Position &home, int64_t now) 
 	if (at != bot.currentPos) return false;
 
 	using Step = botbrain::RetreatProgress::Step;
+	const bool landed = !scriptId && session.retreatProgress.changedFloor(at.z);
 	const auto decision = session.retreatProgress.observe({ at.x, at.y, at.z }, now);
-	if (decision == Step::Wait) return false;
+	if (decision == Step::Wait && !landed) return false;
 	if (decision == Step::Exhausted) {
 		plannerReplan(bot, player);
 		finishBrain(bot, "failed", "return_route_unavailable");
@@ -1194,8 +1195,8 @@ bool BotEngine::resumeRetreat(BotState &bot, const Position &home, int64_t now) 
 		if (wp.isWalkOnFc) return Kind::Blocked;
 		return wp.type == WaypointType::NODE ? Kind::Node : Kind::Stand;
 	};
-	// Some caves have no authored return on the starting floor. Only after a
-	// measured stall, consider the nearest plain node of a route to this temple.
+	// Some caves have no authored return on the starting floor. On landing or
+	// after a measured stall, consider the nearest plain node of a route to this temple.
 	// Do not restart a spent prefix, or look past an interaction to find a node.
 	std::optional<size_t> landing;
 	if (!scriptId) {
@@ -1228,14 +1229,23 @@ bool BotEngine::resumeRetreat(BotState &bot, const Position &home, int64_t now) 
 		steps, limit, cursor, { at.x, at.y, at.z }, { home.x, home.y, home.z }, routePoint, classify);
 	if (!index) return false;
 
-	// Leave the stair pending until the follower observes the landing.
-	plannerReplan(bot, player);
-	bool searched = false;
-	bool partial = false;
-	const bool started = goToWide(bot, steps[*index].pos, 0, "BRAIN_RET", &searched, &partial);
-	if (searched) session.retreatProgress.recordSearch();
-	// Approaching a blocked passage does not establish a route to the anchor.
-	if (!started || partial) return true;
+	if (landing) {
+		// The cross-floor planner may have just used its wide-search allowance.
+		// A nearby node needs only a bounded local path, before the next hop starts.
+		std::vector<Direction> path;
+		if (!player->getPathTo(steps[*index].pos, path, 0, 0, true, false, 12) || path.empty()) return false;
+		plannerReplan(bot, player);
+		issueAutoWalk(bot, player, path);
+	} else {
+		// Leave the stair pending until the follower observes the landing.
+		plannerReplan(bot, player);
+		bool searched = false;
+		bool partial = false;
+		const bool started = goToWide(bot, steps[*index].pos, 0, "BRAIN_RET", &searched, &partial);
+		if (searched) session.retreatProgress.recordSearch();
+		// Approaching a blocked passage does not establish a route to the anchor.
+		if (!started || partial) return true;
+	}
 	session.retreatScript = scriptId;
 	session.retreatWaypoint = *index;
 	session.retreatLimit = limit;
@@ -1243,7 +1253,7 @@ bool BotEngine::resumeRetreat(BotState &bot, const Position &home, int64_t now) 
 	bot.pathFailCount = 0;
 	session.alternateHome.reset();
 	session.failedArrival.reset();
-	castLog(bot, fmt::format("BRAIN: resumed return script {} wp {} after stall", scriptId, *index));
+	castLog(bot, fmt::format("BRAIN: resumed return script {} wp {}", scriptId, *index));
 	return true;
 }
 

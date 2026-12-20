@@ -476,7 +476,10 @@ TEST(BotBrainProtocol, RetreatCountsOnlyAdmittedSearchesWithoutRealDisplacement)
 	progress.recordSearch();
 	EXPECT_EQ(progress.observe(start, 60100), Step::Exhausted);
 	EXPECT_EQ(progress.observe({ 102, 100, 7 }, 60101), Step::Wait);
+	EXPECT_TRUE(progress.changedFloor(6));
+	EXPECT_FALSE(progress.changedFloor(7));
 	EXPECT_EQ(progress.observe({ 102, 100, 6 }, 72102), Step::Wait);
+	EXPECT_FALSE(progress.changedFloor(6));
 	EXPECT_EQ(progress.observe({ 102, 100, 6 }, 84102), Step::Search);
 }
 

@@ -239,6 +239,8 @@ namespace botbrain {
 			return Step::Search;
 		}
 
+		bool changedFloor(uint8_t floor) const { return next != 0 && anchor.z != floor; }
+
 		void recordSearch() { ++attempts; }
 
 	private:
