@@ -14,22 +14,17 @@ local function test(name, fn)
 	end
 end
 
+-- Route through the global assert so tools/qa/run_lua.lua counts every check.
 local function assert_true(val, msg)
-	if not val then
-		error(msg or "expected true, got " .. tostring(val), 2)
-	end
+	assert(val, msg or "expected true, got " .. tostring(val))
 end
 
 local function assert_equal(actual, expected, msg)
-	if actual ~= expected then
-		error((msg or "values differ") .. (": expected " .. tostring(expected) .. ", got " .. tostring(actual)), 2)
-	end
+	assert(actual == expected, (msg or "values differ") .. (": expected " .. tostring(expected) .. ", got " .. tostring(actual)))
 end
 
 local function assert_nil(val, msg)
-	if val ~= nil then
-		error(msg or ("expected nil, got " .. tostring(val)), 2)
-	end
+	assert(val == nil, msg or ("expected nil, got " .. tostring(val)))
 end
 
 -- Stubs required by functions.lua's top-level code (unrelated to what this
