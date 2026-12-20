@@ -193,3 +193,16 @@ def test_rotation_counts_only_consecutive_confirmed_visits():
     assert allowed_actions(expedition(), memory) == {"hunt:23", "hunt:37"}
     memory["episodes"] = [event, episode("hunt:23", 80, -1), event]
     assert allowed_actions(expedition(), memory) == {"hunt:14", "hunt:23", "hunt:37"}
+
+
+@pytest.mark.parametrize("stock", [19, 20, 39])
+async def test_idle_solo_keeps_native_resupply_without_a_hunt(stock):
+    data = observation()
+    data.update(autonomous=True, party=None, messages=[], nearby=[])
+    data["bot"].update(potions=stock, health=100, objective_running=False)
+    data["actions"] = []
+    add(data, "resupply", "Buy potions")
+    state = Observation.model_validate(data)
+    assert allowed_actions(state) == {"resupply"}
+    assert await decide(Provider(None, None), state, None) == "resupply"
+    assert not allowed_actions(state, context("Não compre poções."))

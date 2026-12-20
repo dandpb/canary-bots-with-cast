@@ -193,7 +193,14 @@ def allowed_actions(state: Observation, memory: Context | None = None) -> set[st
         if legacy:
             return legacy
     if not ready:
-        low = bool(eligible) or (not ids("hunt") and player.potions < rules.default)
+        # The server offers resupply below its own stock threshold.
+        low = bool(eligible) or (
+            not ids("hunt")
+            and (
+                player.potions < rules.default
+                or (state.autonomous and state.party is None)
+            )
+        )
         if low and not _NO_BUY.search(advice) and ids("resupply"):
             return ids("resupply")
         return ids("continue") or (

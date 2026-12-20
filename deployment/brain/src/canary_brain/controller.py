@@ -14,6 +14,7 @@ from . import prompts, tracing
 from .benchmark_stops import Stops
 from .combined import CombinedPolicy
 from .combined_actions import allowed_actions
+from .combined_dialogue import advisory_only
 from .decision2 import OrderRouter, eligible
 from .intent_routing import format_factual_outcome, planning_signals
 from .learning import Policy, episode_reward
@@ -443,7 +444,12 @@ class Controller:
                     (
                         key
                         for key, row in self.store.records("episode", 20)
-                        if row.get("bot") == bot and row.get("terminal")
+                        if row.get("bot") == bot
+                        and row.get("terminal")
+                        and (
+                            not isinstance(self.model, CombinedPolicy)
+                            or row.get("world") == snapshot.world
+                        )
                     ),
                     None,
                 )
@@ -915,6 +921,8 @@ class Controller:
         }
         allowed = eligible
         if isinstance(self.model, CombinedPolicy):
+            if (memory["strategy_hypothesis"] or {}).get("world") != snapshot.world:
+                memory["strategy_hypothesis"] = None
             memory["episodes"] = self._observed_episodes(snapshot, 6)
             allowed = allowed_actions(snapshot, memory) & eligible
             if not allowed:
@@ -1046,23 +1054,7 @@ class Controller:
 
     async def _autonomous_strategy(self, snapshot: Observation) -> None:
         snapshot = self.supervisor.offers(snapshot)
-        facts = [
-            {
-                "kind": "observed_episode",
-                "candidate": value["candidate"],
-                "status": value["status"],
-                "reason": value.get("reason", ""),
-                "factual_summary": format_factual_outcome(
-                    str(value["candidate"]),
-                    str(value["status"]),
-                    str(value.get("reason") or ""),
-                    value.get("metrics"),
-                ),
-                "metrics": value.get("metrics", {}),
-            }
-            for _, value in self.store.records("episode", 40)
-            if value.get("bot") == snapshot.bot.id and value.get("terminal")
-        ][:6]
+        facts = self._observed_episodes(snapshot, 6)
         proposal = await self.model.converse(
             snapshot,
             prompts.SoloStrategy("Recommend a safe solo hunt or restock."),
@@ -1082,6 +1074,7 @@ class Controller:
                 str(snapshot.bot.id),
                 {
                     "kind": "model_hypothesis",
+                    "world": snapshot.world,
                     "candidate": proposal.candidate_id,
                     "text": proposal.reply[:600],
                     "at": time.time(),
@@ -1193,7 +1186,10 @@ class Controller:
 
         route: DialogueRoute | None = None
         router = getattr(self.model, "route_dialogue", None)
-        immediate = authorized and not planning and not sequence
+        advisory = isinstance(self.model, CombinedPolicy) and advisory_only(
+            message.text
+        )
+        immediate = authorized and not planning and not sequence and not advisory
         orders = self.orders if immediate and eligible(message, snapshot) else None
         via_google = False
         if orders and orders.mode == "active":
@@ -1254,7 +1250,9 @@ class Controller:
             candidate_id = proposal.candidate_id
             reply_text = proposal.reply
             tool_call = proposal.tool_call
-            allow_plan = True
+            allow_plan = not advisory
+        if advisory:
+            candidate_id = None
 
         latest = self.latest.get(bot)
         if latest is None or latest.world != snapshot.world:

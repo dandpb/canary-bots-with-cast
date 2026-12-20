@@ -31,6 +31,10 @@ _READ_ONLY = (
 )
 
 
+def advisory_only(text: str) -> bool:
+    return "?" in text or bool(_ADVICE.search(_fold(text)))
+
+
 class _PlayerContext(provider.Provider):
     """Narrow the tool before gateway reservation while retaining all route data."""
 
@@ -123,7 +127,7 @@ async def converse(
             bot, observation, text, authorized, memory, deep
         )
     command = _fold(text)
-    advice = not authorized or "?" in text or bool(_ADVICE.search(command))
+    advice = not authorized or advisory_only(text)
     if (
         authorized
         and advice
@@ -148,6 +152,15 @@ async def converse(
                 r"\b(?:depois|em seguida|na sequencia|antes de)\b", command, maxsplit=1
             )[0]
             step = re.sub(r"\bcacar (?=em |na |no )", "", step)
+            if re.search(
+                r"\b(?:reabastec\w*|abastec\w*|compr\w*|recu\w*|espere|aguarde|siga|segue)\b",
+                step,
+            ):
+                if not any(a.id == "continue" for a in observation.actions):
+                    raise ValueError("out-of-order hunt and continue unavailable")
+                return provider.Proposal(
+                    "continue", "A caçada deve esperar a primeira etapa.", result.effort
+                )
         guard = validate_hunt(observation, step, result.candidate_id)
         if guard:
             if not any(a.id == "continue" for a in observation.actions):

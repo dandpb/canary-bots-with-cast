@@ -175,3 +175,13 @@ async def test_split_gateway_preserves_advisory_tool_and_accounts_for_call(tmp_p
     assert "reasoning" not in requests[0]
     assert result.candidate_id == "continue" and not result.tool_call
     assert store.budget()["spent"] == 14
+
+
+async def test_hunt_cannot_skip_first_resupply():
+    result = await dialogue.converse(
+        model("hunt:10"),
+        snapshot(),
+        "Reabasteça e depois me leve para Lower Market.",
+        True,
+    )
+    assert result.candidate_id == "continue"

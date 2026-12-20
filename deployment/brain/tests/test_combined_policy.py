@@ -139,3 +139,73 @@ async def test_controller_consumes_local_reply_without_remote_call(
     assert [p["candidate_id"] for p in sent if p["type"] == "intent"] == (
         [expected] if expected else []
     )
+
+
+async def test_advisory_skips_immediate_routers(tmp_path, monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from canary_brain.provider import Proposal
+
+    brain, sent = worker(tmp_path)
+    packet = observation()
+    packet.update(
+        mode="active",
+        messages=[
+            {
+                "id": "m",
+                "player_id": 9,
+                "text": "Me leva para Arch 2, não inicie a viagem.",
+            }
+        ],
+    )
+    packet["actions"].append(hunt(2))
+    packet["bot"]["potions"] = 40
+    monkeypatch.setattr(CombinedPolicy, "route_dialogue", AsyncMock())
+    monkeypatch.setattr(
+        CombinedPolicy,
+        "converse",
+        AsyncMock(return_value=Proposal("hunt:2", "Sugestão.", "low")),
+    )
+    await brain.handle(packet)
+    await brain.drain()
+    brain.model.route_dialogue.assert_not_awaited()
+    brain.model.converse.assert_awaited_once()
+    assert not any(p["type"] == "intent" for p in sent)
+
+
+async def test_strategy_separates_worlds(tmp_path, monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from canary_brain.provider import Proposal
+
+    brain, _ = worker(tmp_path)
+    data = observation()
+    data.update(autonomous=True, party=None)
+    snapshot = Observation.model_validate(data)
+    brain.latest[snapshot.bot.id] = snapshot
+    for world in [snapshot.world, "another"]:
+        brain.store.put(
+            "episode",
+            world,
+            {
+                "bot": snapshot.bot.id,
+                "world": world,
+                "terminal": True,
+                "candidate": "continue",
+                "status": "completed",
+                "metrics": {},
+            },
+        )
+    monkeypatch.setattr(
+        CombinedPolicy,
+        "converse",
+        AsyncMock(return_value=Proposal("continue", "Teste.", "low")),
+    )
+    await brain._autonomous_strategy(snapshot)
+    assert [f["source"] for f in brain.model.converse.await_args.args[3]] == [
+        snapshot.world
+    ]
+    assert (
+        brain.store.get("autonomous_strategy", str(snapshot.bot.id))["world"]
+        == snapshot.world
+    )
