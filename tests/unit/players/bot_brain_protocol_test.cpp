@@ -1,6 +1,12 @@
 #include <gtest/gtest.h>
 #include "creatures/players/bot/bot_brain_protocol.hpp"
 
+#ifndef USE_PRECOMPILED_HEADERS
+	#include <fstream>
+	#include <string>
+	#include <vector>
+#endif
+
 TEST(BotBrainProtocol, AwakeRolloutKeepsAStableCohort) {
 	size_t tenPercent = 0;
 	size_t thirtyPercent = 0;
@@ -610,4 +616,58 @@ TEST(BotBrainProtocol, InjuredSoloPilotCanRetreatUntilProtectedArrival) {
 	}
 	EXPECT_TRUE(botbrain::offerSoloRetreat(edge, home, false, 80, false));
 	EXPECT_FALSE(botbrain::offerSoloRetreat(edge, home, false, 80, true));
+}
+
+TEST(BotBrainWire, FixtureMatchesTheBuilders) {
+	std::ifstream golden(std::string(TESTS_SOURCE_DIR) + "/tests/contracts/brain-wire.jsonl");
+	ASSERT_TRUE(golden) << "Missing brain wire contract fixture";
+
+	std::vector<nlohmann::json> samples;
+	std::string protocolSha;
+	for (std::string line; std::getline(golden, line);) {
+		if (line.empty()) {
+			continue;
+		}
+		const auto parsed = nlohmann::json::parse(line);
+		if (parsed.contains("protocol_sha256")) {
+			protocolSha = parsed.at("protocol_sha256").get<std::string>();
+		} else {
+			samples.push_back(parsed);
+		}
+	}
+	ASSERT_FALSE(samples.empty());
+	EXPECT_EQ(protocolSha, BRAIN_WIRE_PROTOCOL_SHA256)
+		<< "protocol.py changed without regenerating tests/contracts/brain-wire.jsonl; see the fixture README";
+
+	nlohmann::json observation;
+	for (const auto &sample : samples) {
+		const auto type = sample.at("type").get<std::string>();
+		if (type == "observation") {
+			const auto &bot = sample.at("bot");
+			observation = botbrain::observation(sample.at("world").get<std::string>(), sample.at("sequence").get<uint64_t>(), sample.at("captured_ms").get<int64_t>(), sample.at("lease").get<std::string>(), sample.at("objective_generation").get<uint32_t>(), sample.at("mode").get<std::string>(), botbrain::observationBot(bot.at("id").get<uint32_t>(), bot.at("name").get<std::string>(), bot.at("level").get<uint32_t>(), bot.at("vocation").get<uint8_t>(), bot.at("state").get<std::string>(), bot.at("position"), bot.at("health").get<int>(), bot.at("mana").get<int>(), bot.at("potions").get<uint32_t>(), bot.at("xp").get<uint64_t>(), bot.at("alive").get<bool>(), bot.at("objective").get<std::string>(), bot.at("objective_running").get<bool>(), bot.at("objective_defeats").get<uint32_t>()), sample.at("party"), sample.at("autonomous").get<bool>(), sample.at("actions"), sample.at("nearby"), sample.at("messages"));
+			EXPECT_EQ(observation, sample) << type;
+		} else if (type == "telemetry") {
+			EXPECT_EQ(botbrain::telemetry(sample.at("world").get<std::string>(), sample.at("bot_id").get<uint32_t>(), sample.at("sequence").get<uint64_t>(), sample.at("captured_ms").get<int64_t>(), sample.at("deaths").get<uint64_t>(), sample.at("phase").get<std::string>(), sample.at("model_owned").get<bool>()), sample) << type;
+		} else if (type == "telemetry_status") {
+			EXPECT_EQ(botbrain::telemetryStatus(sample.at("world").get<std::string>(), sample.at("bot_id").get<uint32_t>(), sample.at("captured_ms").get<int64_t>(), sample.at("issued_sequence").get<uint64_t>(), sample.at("accepted_sequence").get<uint64_t>(), sample.at("pending_frames").get<uint64_t>(), sample.at("pending_bytes").get<uint64_t>(), sample.at("overflow_frames").get<uint64_t>(), sample.at("discarded_frames").get<uint64_t>()), sample) << type;
+		} else if (type == "outcome") {
+			EXPECT_EQ(botbrain::outcome(sample.at("world").get<std::string>(), sample.at("bot_id").get<uint32_t>(), sample.at("action_id").get<std::string>(), sample.at("status").get<std::string>(), sample.at("reason").get<std::string>(), sample.at("metrics")), sample) << type;
+		} else if (type == "intent") {
+			ASSERT_FALSE(observation.empty()) << "the intent sample must follow the observation sample";
+			EXPECT_EQ(botbrain::validate(sample, observation, observation, sample.at("expires_ms").get<int64_t>() - 1), "") << "the Python-produced intent must be accepted next to its observation";
+		} else {
+			FAIL() << "Unknown brain wire sample type " << type;
+		}
+	}
+}
+
+TEST(BotBrainProtocol, RecoveryPrefersHuntOverStaleNavigationAndRespawn) {
+	const auto available = [](uint32_t id) { return id != 99; };
+	EXPECT_EQ(botbrain::recoveryTown(7, 9, 23, available), 7U);
+	EXPECT_EQ(botbrain::recoveryTown(9, 7, 23, available), 9U);
+	EXPECT_EQ(botbrain::recoveryTown(0, 15, 23, available), 15U);
+	EXPECT_EQ(botbrain::recoveryTown(99, 15, 23, available), 15U);
+	EXPECT_EQ(botbrain::recoveryTown(0, 23, 8, available), 8U);
+	EXPECT_EQ(botbrain::recoveryTown(23, 23, 23, available), 0U);
+	EXPECT_EQ(botbrain::recoveryTown(99, 0, 23, available), 0U);
 }

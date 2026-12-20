@@ -56,3 +56,7 @@ docker/data/start.sh text eol=lf
 # M5 verifies the reviewed reference and decision fixture by SHA-256.
 deployment/brain/tools/m5_openai_none_reference.v2.json text eol=lf
 deployment/brain/tests/fixtures/m5-none-v3-decisions.json text eol=lf
+
+# Python and C++ compare the raw wire protocol digest.
+deployment/brain/src/canary_brain/protocol.py text eol=lf
+tests/contracts/brain-wire.jsonl text eol=lf

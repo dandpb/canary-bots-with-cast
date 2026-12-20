@@ -15,16 +15,13 @@ local function test(name, fn)
 	end
 end
 
+-- Route through the global assert so tools/qa/run_lua.lua counts every check.
 local function assertTrue(value, message)
-	if not value then
-		error(message or "expected true", 2)
-	end
+	assert(value, message or "expected true")
 end
 
 local function assertEqual(expected, actual, message)
-	if expected ~= actual then
-		error(message or string.format("expected %s, got %s", tostring(expected), tostring(actual)), 2)
-	end
+	assert(expected == actual, message or string.format("expected %s, got %s", tostring(expected), tostring(actual)))
 end
 
 package.loaded["gamestore.senders"] = {}

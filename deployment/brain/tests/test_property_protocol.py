@@ -24,7 +24,6 @@ ACTIONS = (
     "resupply",
     "target",
     "retreat",
-    "release",
 )
 TLV_MIN, TLV_MAX = 100, 30000
 

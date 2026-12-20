@@ -628,27 +628,21 @@ botStartup:register()
 -- channel, and a half-JSON reply parses as garbage rather than failing loudly.
 local BOT_CMD_RESULT_MAX = 32000
 
-local botManager = GlobalEvent("BotManager")
-
-function botManager.onThink(interval)
-	if Game.getGameState() == GAME_STATE_SHUTDOWN then return true end
-	-- Global command queue poll (so MySQL-based commands still work).
-	-- JITTER FIX 2026-06-10: async — the sync db.storeQuery blocked the dispatcher
-	-- for the full round-trip incl. databaseLock convoy behind worker-thread DB
-	-- bursts (measured 376ms and 643ms tonight via DB_SYNC_SLOW). Command
-	-- processing becomes eventually-consistent within the same 10s window.
-	db.botAsyncStoreQuery(
-		"SELECT `id`, `bot_name`, `command` FROM `bot_commands` WHERE `processed` = 0 ORDER BY `id` ASC LIMIT 10",
-		function(cmdResult)
-	if Game.getGameState() == GAME_STATE_SHUTDOWN then
-		if cmdResult then Result.free(cmdResult) end
-		return
-	end
-	if cmdResult then
-		repeat
-			local cmdId = Result.getNumber(cmdResult, "id")
-			local botName = Result.getString(cmdResult, "bot_name")
-			local cmd = Result.getString(cmdResult, "command")
+-- A claim prevents duplicate effects, but readers only see processed=1
+-- after the final reply is durable. A crash can leave an indeterminate
+-- command. Never replay it automatically, even across a server restart.
+local function claimBotCommand(cmdId, botName, cmd, token)
+	local claimToken = "claim " .. token .. " (no result)"
+	db.botAsyncQuery(string.format(
+		"UPDATE `bot_commands` SET `executed_at` = %d, `result` = %s WHERE `id` = %d AND `processed` = 0 AND `result` IS NULL",
+		os.time(), db.escapeString(claimToken), cmdId), function(success)
+		if not success then return end
+		db.botAsyncStoreQuery(string.format(
+			"SELECT `result` FROM `bot_commands` WHERE `id` = %d AND `processed` = 0", cmdId), function(claimResult)
+			if not claimResult then return end
+			local won = Result.getString(claimResult, "result") == claimToken
+			Result.free(claimResult)
+			if not won or Game.getGameState() == GAME_STATE_SHUTDOWN then return end
 
 			local resultText
 			-- Global reload: parse `reload [debug,N | debug off]`
@@ -675,10 +669,34 @@ function botManager.onThink(interval)
 				logger.info("[BotManager] Command '{}' for '{}': {}", cmd, botName, resultText)
 			end
 
-			-- Persist result + timestamp (mark processed in same statement)
+			-- Record the reply only while our claim token is still in place.
 			db.botAsyncQuery(string.format(
-				"UPDATE `bot_commands` SET `processed` = 1, `result` = %s, `executed_at` = %d WHERE `id` = %d",
-				db.escapeString(resultText:sub(1, BOT_CMD_RESULT_MAX)), os.time(), cmdId))
+				"UPDATE `bot_commands` SET `processed` = 1, `result` = %s WHERE `id` = %d AND `processed` = 0 AND `result` = %s",
+				db.escapeString(resultText:sub(1, BOT_CMD_RESULT_MAX)), cmdId, db.escapeString(claimToken)))
+		end)
+	end)
+end
+
+local botManager = GlobalEvent("BotManager")
+
+function botManager.onThink(interval)
+	if Game.getGameState() == GAME_STATE_SHUTDOWN then return true end
+	-- Global command queue poll (so MySQL-based commands still work).
+	-- JITTER FIX 2026-06-10: async — the sync db.storeQuery blocked the dispatcher
+	-- for the full round-trip incl. databaseLock convoy behind worker-thread DB
+	-- bursts (measured 376ms and 643ms tonight via DB_SYNC_SLOW). Command
+	-- processing becomes eventually-consistent within the same 10s window.
+	db.botAsyncStoreQuery(
+		"SELECT `id`, `bot_name`, `command`, UUID() AS claim_id FROM `bot_commands` WHERE `processed` = 0 AND `result` IS NULL ORDER BY `id` ASC LIMIT 10",
+		function(cmdResult)
+	if Game.getGameState() == GAME_STATE_SHUTDOWN then
+		if cmdResult then Result.free(cmdResult) end
+		return
+	end
+	if cmdResult then
+		repeat
+			claimBotCommand(Result.getNumber(cmdResult, "id"),
+				Result.getString(cmdResult, "bot_name"), Result.getString(cmdResult, "command"), Result.getString(cmdResult, "claim_id"))
 		until not Result.next(cmdResult)
 		Result.free(cmdResult)
 	end
