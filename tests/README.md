@@ -48,7 +48,8 @@ loaded/planned/failed count, stratified selection and end-of-load scheduling.
 - [contracts/](contracts/README.md) holds the golden wire fixtures. The Wheel
   payload pins the 15.25 client bytes; `brain-wire.jsonl` pairs the C++
   builders in `bot_brain_protocol.hpp` with the worker's `protocol.py`, so a
-  field renamed on one side fails the other side's CI job.
+  field renamed in one of those builders or in `protocol.py` fails both the
+  `cpp` job and the `python` job.
 
 ## Running tests
 

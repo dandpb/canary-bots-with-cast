@@ -45,10 +45,17 @@ game-to-worker sample with the same builders, feeds the intent sample to
 protocol.py digest against this checkout. The brain suite recompiles the
 probe, compares its output with the samples, validates each line with the
 pydantic models, asserts that the candidate verbs the samples show equal the
-verbs protocol.py accepts, and re-checks the recorded digest. Renaming a
-field of one of these packet types on either side fails one of the two
-suites. Two game-to-worker packets stay outside the fixture because the
-engine writes them inline: `hello` and the `telemetry_admitted` reply.
+verbs protocol.py accepts, and re-checks the recorded digest. Renaming a key
+that one of these builders writes, or a key of protocol.py, fails the server
+test and the brain suite. The fixture compares only the keys the builders
+write and the digest of protocol.py. It does not cover keys the engine
+adds afterwards (`run_nonce` on telemetry, `fence_nonce` and `fault` on
+telemetry_status, in `bot_brain_channel.hpp`), nor the keys of nested objects
+the engine assembles itself and passes in (the observation's candidates,
+party state, nearby creatures and messages, the outcome's metrics), which the
+probe writes out by hand. Two game-to-worker packets stay outside the fixture
+because the engine writes them inline: `hello` and the `telemetry_admitted`
+reply.
 
 For an intentional contract change, update both sides, then regenerate the
 sample lines from the repository root with the brain sources importable:
