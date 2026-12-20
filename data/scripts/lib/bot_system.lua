@@ -1309,7 +1309,7 @@ end
 -- Global command queue poll: ONE query for all bots (called from bot_manager every 10s)
 function BotSystem.pollGlobalCommandQueue()
 	local resultId = db.storeQuery(
-		"SELECT `id`, `bot_name`, `command` FROM `bot_commands` WHERE `processed` = 0 ORDER BY `id` ASC LIMIT 10")
+		"SELECT `id`, `bot_name`, `command` FROM `bot_commands` WHERE `processed` = 0 AND `result` IS NULL ORDER BY `id` ASC LIMIT 10")
 	if not resultId then return end
 	repeat
 		local cmdId = Result.getNumber(resultId, "id")
