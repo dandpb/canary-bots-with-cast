@@ -714,9 +714,12 @@ namespace botbrain {
 		         { "overflow_frames", overflowFrames }, { "discarded_frames", discardedFrames } };
 	}
 
-	// Every game-to-worker packet is written here and nowhere else, so the
-	// wire fixture (tests/contracts/brain-wire.jsonl) can rebuild each sample
-	// with the same builders the live engine calls.
+	// Every packet type the wire fixture covers (observation, telemetry,
+	// telemetry_status and outcome) is written here and nowhere else, so the
+	// fixture (tests/contracts/brain-wire.jsonl) can rebuild each sample with
+	// the same builders the live engine calls. The engine still writes two
+	// game-to-worker packets inline, hello and the telemetry_admitted reply;
+	// they are outside the fixture.
 	inline nlohmann::json observationBot(uint32_t guid, const std::string &name, uint32_t level, uint8_t vocation, const std::string &state, const nlohmann::json &position, int health, int mana, uint32_t potions, uint64_t xp, bool alive, const std::string &objective, bool objectiveRunning, uint32_t objectiveDefeats) {
 		return { { "id", guid }, { "name", name }, { "level", level }, { "vocation", vocation }, { "state", state }, { "position", position }, { "health", health }, { "mana", mana }, { "potions", potions }, { "xp", xp }, { "alive", alive }, { "objective", objective }, { "objective_running", objectiveRunning }, { "objective_defeats", objectiveDefeats } };
 	}

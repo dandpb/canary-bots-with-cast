@@ -46,13 +46,17 @@ protocol.py digest against this checkout. The brain suite recompiles the
 probe, compares its output with the samples, validates each line with the
 pydantic models, asserts that the candidate verbs the samples show equal the
 verbs protocol.py accepts, and re-checks the recorded digest. Renaming a
-field on either side fails one of the two suites.
+field of one of these packet types on either side fails one of the two
+suites. Two game-to-worker packets stay outside the fixture because the
+engine writes them inline: `hello` and the `telemetry_admitted` reply.
 
 For an intentional contract change, update both sides, then regenerate the
 sample lines from the repository root with the brain sources importable:
 
     PYTHONPATH=deployment/brain/src python deployment/brain/tests/gen_wire_fixture.py
 
-It prints the two digests to record here. Any change to protocol.py, even a
-comment, needs that regeneration. The samples cover every candidate verb the
-game produces; a new verb without a producer fails the verb parity assertion.
+It prints the fixture's byte count and digest, to record here, and the
+protocol.py digest, which it writes into the fixture's first line. Any
+change to protocol.py, even a comment, needs that regeneration. The samples
+cover every candidate verb the game produces; a new verb without a producer
+fails the verb parity assertion.

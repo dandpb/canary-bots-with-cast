@@ -1,7 +1,8 @@
 """Regenerate tests/contracts/brain-wire.jsonl after an intentional contract change.
 
 Run from the repository root with the brain sources importable and a C++ compiler that
-finds nlohmann/json, then record the two digests it prints in tests/contracts/README.md:
+finds nlohmann/json. The protocol.py digest goes into the fixture's first line. Record
+the fixture's byte count and digest that it prints in tests/contracts/README.md:
 
     PYTHONPATH=deployment/brain/src python deployment/brain/tests/gen_wire_fixture.py
 """
