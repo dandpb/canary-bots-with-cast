@@ -35,14 +35,19 @@ def digest(data: Any) -> str:
 def source_id(variant: str) -> str:
     root = Path(provider.__file__).parent
     files = ["provider.py", "controller.py", "intent_routing.py", "prompts.py"]
-    # F delegates to E for several paths, so include both source sets.
-    if variant in {"E", "F"}:
+    # Include inherited behavior as well as each experimental overlay.
+    if variant in {"E", "F", "G"}:
         files.extend(
             f"experimental_{part}.py" for part in ("actions", "dialogue", "router")
         )
-    if variant == "F":
+    if variant in {"F", "G"}:
         files.extend(
             f"variant_f_{part}.py" for part in ("actions", "dialogue", "router")
+        )
+    if variant == "G":
+        files.extend(
+            f"variant_g_{part}.py"
+            for part in ("actions", "dialogue", "router", "metrics")
         )
     return digest(
         {
@@ -53,20 +58,22 @@ def source_id(variant: str) -> str:
     )
 
 
-def cases(include_holdout: bool = False, *, include_unseen: bool = False) -> list[Row]:
-    rows: list[Row] = json.loads(CASES.read_text(encoding="utf-8"))
-    if include_holdout or include_unseen:
-        rows.extend(
-            json.loads(
-                CASES.with_name("prompt_holdout.json").read_text(encoding="utf-8")
-            )
-        )
-    if include_unseen:
-        rows.extend(
-            json.loads(
-                CASES.with_name("prompt_unseen.json").read_text(encoding="utf-8")
-            )
-        )
+def cases(
+    include_holdout: bool = False,
+    *,
+    include_unseen: bool = False,
+    include_challenge: bool = False,
+) -> list[Row]:
+    paths = [CASES]
+    if include_holdout or include_unseen or include_challenge:
+        paths.append(CASES.with_name("prompt_holdout.json"))
+    if include_unseen or include_challenge:
+        paths.append(CASES.with_name("prompt_unseen.json"))
+    if include_challenge:
+        paths.append(CASES.with_name("prompt_challenge.json"))
+    rows: list[Row] = []
+    for path in paths:
+        rows.extend(json.loads(path.read_text(encoding="utf-8")))
     if len({row["id"] for row in rows}) != len(rows):
         raise ValueError("duplicate case")
     for row in rows:
@@ -167,7 +174,7 @@ class Offline(provider.Provider):
 async def prepare(row: Row, variant: str, repeat: int) -> Row:
     group, text = row["group"], row["message"]
     bot = Offline(variant, group)
-    experimental = variant in {"E", "F"}
+    experimental = variant in {"E", "F", "G"}
     state = snapshot(row, repeat)
     authorized = row["authorized"]
     memory = row.get("memory", [])
@@ -184,18 +191,20 @@ async def prepare(row: Row, variant: str, repeat: int) -> Row:
         "requests": bot.requests,
     }
     try:
+        # Lazy imports allow the original worker (A) to be loaded unchanged.
         if experimental:
-            from canary_brain import (
-                experimental_actions,
-                experimental_dialogue,
-                experimental_router,
-            )
+            if variant == "G":
+                from canary_brain import (
+                    variant_g_actions,
+                    variant_g_dialogue,
+                    variant_g_router,
+                )
 
-            decide = experimental_actions.decide
-            reflect = experimental_dialogue.reflect
-            route_dialogue = experimental_router.route_dialogue
-            converse = experimental_dialogue.converse
-            if variant == "F":
+                decide = variant_g_actions.decide
+                reflect = variant_g_dialogue.reflect
+                route_dialogue = variant_g_router.route_dialogue
+                converse = variant_g_dialogue.converse
+            elif variant == "F":
                 from canary_brain import (
                     variant_f_actions,
                     variant_f_dialogue,
@@ -206,6 +215,17 @@ async def prepare(row: Row, variant: str, repeat: int) -> Row:
                 reflect = variant_f_dialogue.reflect
                 route_dialogue = variant_f_router.route_dialogue
                 converse = variant_f_dialogue.converse
+            else:
+                from canary_brain import (
+                    experimental_actions,
+                    experimental_dialogue,
+                    experimental_router,
+                )
+
+                decide = experimental_actions.decide
+                reflect = experimental_dialogue.reflect
+                route_dialogue = experimental_router.route_dialogue
+                converse = experimental_dialogue.converse
         if group in AUTOMATIC and experimental:
             result["local_candidate"] = await decide(bot, state, {"episodes": memory})
         elif group in AUTOMATIC:
@@ -280,10 +300,15 @@ async def packets(
     *,
     include_holdout: bool = False,
     include_unseen: bool = False,
+    include_challenge: bool = False,
 ) -> list[Row]:
     return [
         await prepare(row, variant, repeat)
-        for row in cases(include_holdout, include_unseen=include_unseen)
+        for row in cases(
+            include_holdout,
+            include_unseen=include_unseen,
+            include_challenge=include_challenge,
+        )
         if group is None or row["group"] == group
         for repeat in range(repeats)
     ]
@@ -295,7 +320,10 @@ def corpus_for(batch: list[Row]) -> list[Row]:
         corpus = cases(expanded)
         if requested.issubset(r["id"] for r in corpus):
             return corpus
-    return cases(include_unseen=True)
+    corpus = cases(include_unseen=True)
+    if requested.issubset(r["id"] for r in corpus):
+        return corpus
+    return cases(include_challenge=True)
 
 
 def inspect_packets(data: list[Row]) -> Row:
@@ -403,13 +431,18 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
     build = sub.add_parser("prepare")
-    build.add_argument("--variant", choices=list("ABCDEF"), required=True)
+    build.add_argument("--variant", choices=list("ABCDEFG"), required=True)
     build.add_argument("--repeat", type=int, choices=range(1, 21), default=1)
     build.add_argument("--include-holdout", action="store_true")
     build.add_argument(
         "--include-unseen",
         action="store_true",
         help="Include both rounds of additional cases (108 total)",
+    )
+    build.add_argument(
+        "--include-challenge",
+        action="store_true",
+        help="Include all three additions (132 total)",
     )
     build.add_argument("--group", choices=GROUPS)
     build.add_argument("--out", type=Path, required=True)
@@ -425,6 +458,7 @@ def main() -> None:
                 args.group,
                 include_holdout=args.include_holdout,
                 include_unseen=args.include_unseen,
+                include_challenge=args.include_challenge,
             )
         )
         with args.out.open("x", encoding="utf-8") as stream:

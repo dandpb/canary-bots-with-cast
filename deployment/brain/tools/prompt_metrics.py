@@ -33,7 +33,7 @@ def _validate(row: Row) -> None:
     for field in ("id", "group"):
         if not isinstance(row[field], str) or not row[field].strip():
             raise ValueError(f"invalid {field}")
-    if row["variant"] not in ("A", "B", "C", "D", "E", "F"):
+    if row["variant"] not in ("A", "B", "C", "D", "E", "F", "G"):
         raise ValueError("invalid variant")
     for field in ("passed", "timeout", "false_action"):
         if field == "passed" and row[field] is None:

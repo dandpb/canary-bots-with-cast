@@ -88,6 +88,29 @@ Ao pontuar, substitua o seletor de arquivos pelo mesmo `[ABCDEF]` usado acima. P
 
 Use `python -m pytest -q tests/test_prompt_f.py tests/test_variant_f*.py` para exercitar os componentes da F sem inferência.
 
+## Comparar a G com as seis anteriores
+
+A G usa [métricas de rota](../src/canary_brain/variant_g_metrics.py), [requisitos e classificação](../src/canary_brain/variant_g_actions.py), [validação das ordens](../src/canary_brain/variant_g_router.py) e [contexto de planejamento](../src/canary_brain/variant_g_dialogue.py). Continua restrita ao ensaio. A leitura de requisitos reconhece padrões textuais e depende dos dados fornecidos pelo servidor. O cálculo de XP por minuto exige progresso observado, conclusão e duração válida.
+
+Use `--include-challenge` para acrescentar [24 cenários da G](prompt_challenge.json) aos 108 conhecidos. O escopo menor de cada opção anterior continua disponível. A partir de `deployment/brain`, no ambiente do Brain, faça uma preparação sem acesso à API.
+
+```bash
+set -eu
+lab=$(mktemp -d)
+base=5f38216f81d57b5e6ffe09fbd4be8276083137fa
+git -C ../.. archive "$base":deployment/brain/src | tar -xf - -C "$lab"
+PYTHONPATH="$lab" python -m tools.prompt_benchmark prepare --include-challenge --variant A --repeat 3 --out "$lab/A.json"
+export PYTHONPATH=src
+for v in B C D E F G; do
+  python -m tools.prompt_benchmark prepare --include-challenge --variant "$v" --repeat 3 --out "$lab/$v.json"
+done
+python -m tools.prompt_report --packets "$lab"/[ABCDEFG].json --out "$lab/report"
+```
+
+O ensaio completo tem 2.772 tarefas, com 396 por variante. Para pontuar todas, use `[ABCDEFG]` na comparação abaixo. Para medir generalização, filtre os pacotes pelos IDs de `prompt_challenge.json` e as respostas pelos hashes dos pacotes selecionados. Confira 72 tarefas por variante nesse recorte. Relate os 108 casos conhecidos separadamente e compare as três apresentações de cada caso em conjunto. O número de chamadas varia conforme a quantidade de resoluções locais e o uso da segunda etapa de diálogo.
+
+Execute os testes específicos com `python -m pytest -q tests/test_prompt_g.py tests/test_variant_g*.py`.
+
 ## Pontuar respostas
 
 Para uma coleta autorizada, mantenha o ledger compartilhado, a rota e o modelo identificados, sem reenvio automático. O ensaio não fornece um caminho de envio pago. Encaminhe ao modelo somente o `body` do pedido devido. Separe os critérios da entrada e peça a alguém que avalie as respostas sem ver a variante. Reserve exemplos inéditos para confirmar qualquer melhora.
