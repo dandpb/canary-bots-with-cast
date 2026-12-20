@@ -169,4 +169,7 @@ test("non-interacting players cannot repair storage", function()
 end)
 
 print(string.format("%d passed, %d failed", passed, failed))
-os.exit(failed == 0 and 0 or 1)
+-- Return normally on success so tools/qa/run_lua.lua can print its receipt.
+if failed > 0 then
+	os.exit(1)
+end

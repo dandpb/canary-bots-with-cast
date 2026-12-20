@@ -77,6 +77,60 @@ TEST(BotBrainProtocol, PrudentHuntRequiresHealthyOnlineMembersOnTheSameFloor) {
 	EXPECT_FALSE(botbrain::partyReady(members, { 100, 100, 7 }));
 }
 
+TEST(BotBrainProtocol, ScriptedRetreatKeepsTheOriginalBudgetOnTheLastWalkHome) {
+	// Port Hope completed the authored prefix after 403 s. The independent
+	// home leg still belongs to that objective and uses the same start time.
+	EXPECT_GT(botbrain::objectiveTimeoutMs("retreat", 31), 403175);
+	EXPECT_EQ(botbrain::objectiveTimeoutMs("retreat", 31), 600000);
+	EXPECT_EQ(botbrain::objectiveTimeoutMs("retreat", 0), 300000);
+	EXPECT_EQ(botbrain::objectiveTimeoutMs("resupply", 31), 300000);
+	EXPECT_EQ(botbrain::objectiveTimeoutMs("hunt", 0), 1800000);
+}
+
+TEST(BotBrainProtocol, EnclosedTempleAndBlockedLegKeepTheAuthoredTarget) {
+	using Point = botbrain::RetreatWaypoint;
+	const Point temple { 32786, 31273, 7 };
+	const Point entry { 32765, 31250, 7 };
+	EXPECT_TRUE(botbrain::needsHuntApproach(temple, entry, 0, 0, true));
+	EXPECT_FALSE(botbrain::needsHuntApproach({ 32784, 31268, 6 }, entry, 0, 0, true));
+	EXPECT_FALSE(botbrain::needsHuntApproach({ 32766, 31250, 7 }, entry, 0, 0, true));
+
+	const Point bank { 32645, 32768, 7 };
+	const Point next { 32690, 32778, 7 };
+	EXPECT_FALSE(botbrain::needsHuntApproach(bank, next, 1, 0, true));
+	EXPECT_TRUE(botbrain::needsHuntApproach(bank, next, 1, 1, true));
+	EXPECT_FALSE(botbrain::needsHuntApproach(bank, { 32690, 32778, 7, true }, 1, 1, true));
+	EXPECT_TRUE(botbrain::needsHuntApproach({ 32689, 32778, 7 }, next, 2, 1, false));
+	EXPECT_FALSE(botbrain::needsHuntApproach(next, next, 2, 1, false));
+}
+
+TEST(BotBrainProtocol, PortHopeCaveKeepsItsAuthoredTempleAcrossTownBoundaries) {
+	using Point = botbrain::RetreatWaypoint;
+	const Point portHope { 32594, 32745, 7 };
+	const Point ankrahmun { 33194, 32853, 8 };
+	// Sampled from the Giant Spider Caverns return, preserving both floor changes.
+	const std::vector<Point> steps {
+		{ 32886, 32876, 9 }, { 32875, 32909, 9 }, { 32843, 32887, 9 },
+		{ 32837, 32890, 8 }, { 32851, 32870, 8 }, { 32811, 32865, 7 },
+		{ 32728, 32829, 7 }, { 32658, 32807, 7 }
+	};
+	const auto project = [](Point p) { return p; };
+	for (const auto at : { Point { 32912, 32925, 9 }, Point { 32909, 32929, 9 } }) {
+		ASSERT_LT(botbrain::routeDistance(at, ankrahmun), botbrain::routeDistance(at, portHope));
+		EXPECT_TRUE(botbrain::linkedHuntReturn(at, portHope, steps, project));
+		EXPECT_FALSE(botbrain::linkedHuntReturn(at, ankrahmun, steps, project));
+	}
+	EXPECT_FALSE(botbrain::linkedHuntReturn({ 32912, 32925, 10 }, portHope, steps, project));
+	EXPECT_FALSE(botbrain::linkedHuntReturn({ 32947, 32925, 9 }, portHope, steps, project));
+	EXPECT_FALSE(botbrain::linkedHuntReturn({ 32912, 32925, 9 }, {}, steps, project));
+	auto broken = steps;
+	broken[3].teleport = true;
+	EXPECT_FALSE(botbrain::linkedHuntReturn({ 32912, 32925, 9 }, portHope, broken, project));
+	// A destination after arriving home belongs to the next trip.
+	const std::vector<Point> onward { portHope, { 32695, 32745, 7, true } };
+	EXPECT_FALSE(botbrain::linkedHuntReturn({ 32695, 32745, 7 }, portHope, onward, project));
+}
+
 TEST(BotBrainProtocol, SelectRetreatRoutePrefersLastHuntAndRejectsNonTownLoops) {
 	const botbrain::RetreatWaypoint pos { 32704, 32282, 7 };
 	const botbrain::RetreatWaypoint home { 32958, 32077, 7 }; // Venore temple
@@ -422,7 +476,10 @@ TEST(BotBrainProtocol, RetreatCountsOnlyAdmittedSearchesWithoutRealDisplacement)
 	progress.recordSearch();
 	EXPECT_EQ(progress.observe(start, 60100), Step::Exhausted);
 	EXPECT_EQ(progress.observe({ 102, 100, 7 }, 60101), Step::Wait);
+	EXPECT_TRUE(progress.changedFloor(6));
+	EXPECT_FALSE(progress.changedFloor(7));
 	EXPECT_EQ(progress.observe({ 102, 100, 6 }, 72102), Step::Wait);
+	EXPECT_FALSE(progress.changedFloor(6));
 	EXPECT_EQ(progress.observe({ 102, 100, 6 }, 84102), Step::Search);
 }
 
@@ -496,12 +553,12 @@ TEST(BotBrainProtocol, RetreatExitNeedsPermissionAndAnObservedLanding) {
 TEST(BotBrainProtocol, SoloRetreatRequiresARealTempleAndLivingPlayerOnItsFloor) {
 	using Point = botbrain::RetreatWaypoint;
 	const Point temple { 32424, 32445, 7 };
-	EXPECT_FALSE(botbrain::atTemple({}, {}, true));
-	EXPECT_FALSE(botbrain::atTemple(temple, temple, false));
-	EXPECT_FALSE(botbrain::atTemple({ 32424, 32445, 8 }, temple, true));
-	EXPECT_FALSE(botbrain::atTemple({ 32420, 32445, 7 }, temple, true));
-	EXPECT_TRUE(botbrain::atTemple({ 32427, 32442, 7 }, temple, true));
-	EXPECT_TRUE(botbrain::atTemple(temple, temple, true));
+	EXPECT_FALSE(botbrain::atTemple({}, {}, true, true));
+	EXPECT_FALSE(botbrain::atTemple(temple, temple, false, true));
+	EXPECT_FALSE(botbrain::atTemple({ 32424, 32445, 8 }, temple, true, true));
+	EXPECT_FALSE(botbrain::atTemple({ 32420, 32445, 7 }, temple, true, true));
+	EXPECT_TRUE(botbrain::atTemple({ 32427, 32442, 7 }, temple, true, true));
+	EXPECT_TRUE(botbrain::atTemple(temple, temple, true, true));
 }
 
 TEST(BotBrainProtocol, RetreatChecksActualLandingEvenWhenTheNextMovementTickWasDelayed) {
@@ -514,4 +571,43 @@ TEST(BotBrainProtocol, RetreatChecksActualLandingEvenWhenTheNextMovementTickWasD
 	ASSERT_EQ(timeout.advance(adjacent, true, 1000), Exit::Step::Enter);
 	EXPECT_EQ(timeout.advance(adjacent, true, 4000), Exit::Step::Failed);
 	EXPECT_EQ(timeout.advance(Exit::landing, true, 4500), Exit::Step::Failed);
+}
+
+TEST(BotBrainProtocol, YalaharRetreatRequiresProtectionOnTheOccupiedTile) {
+	const botbrain::RetreatWaypoint temple { 32787, 31276, 7 };
+	EXPECT_FALSE(botbrain::atTemple({ 32786, 31273, 7 }, temple, true, false));
+	EXPECT_FALSE(botbrain::atTemple(temple, temple, true, false));
+	EXPECT_TRUE(botbrain::atTemple({ 32786, 31274, 7 }, temple, true, true));
+}
+
+TEST(BotBrainProtocol, RejoinAfterChangingFloorsRequiresANearbyNodeAndTempleBoundRoute) {
+	using Kind = botbrain::ReturnTile;
+	using Point = botbrain::RetreatWaypoint;
+	const Point home { 32957, 32076, 7 };
+	std::vector<Point> steps { { 33004, 32095, 7 }, { 33001, 32096, 6 }, { 32999, 32096, 6 }, home };
+	const auto choose = [&](Point at) {
+		return botbrain::nearbyReturnNode(steps, at, home, [](Point p) { return p; }, [](Point p) {
+			return p.x == 33001 ? Kind::Node : Kind::Blocked;
+		});
+	};
+	EXPECT_EQ(choose({ 33004, 32096, 6 }), 1U);
+	EXPECT_FALSE(choose({ 33004, 32096, 7 }));
+	EXPECT_FALSE(choose({ 33010, 32096, 6 }));
+	EXPECT_FALSE(choose({ 32998, 32096, 6 }));
+	EXPECT_FALSE(choose({ 33001, 32096, 6 }));
+	steps.back().x += 10;
+	EXPECT_FALSE(choose({ 33004, 32096, 6 }));
+}
+
+TEST(BotBrainProtocol, InjuredSoloPilotCanRetreatUntilProtectedArrival) {
+	const botbrain::RetreatWaypoint home { 32594, 32745, 7 };
+	const botbrain::RetreatWaypoint edge { 32597, 32748, 7 };
+	for (bool awake : { false, true }) {
+		EXPECT_TRUE(botbrain::offerSoloRetreat(edge, home, false, 77, awake));
+		EXPECT_FALSE(botbrain::offerSoloRetreat(edge, home, true, 77, awake));
+		EXPECT_TRUE(botbrain::offerSoloRetreat({ 32598, 32748, 7 }, home, true, 77, awake));
+		EXPECT_FALSE(botbrain::offerSoloRetreat(edge, {}, false, 77, awake));
+	}
+	EXPECT_TRUE(botbrain::offerSoloRetreat(edge, home, false, 80, false));
+	EXPECT_FALSE(botbrain::offerSoloRetreat(edge, home, false, 80, true));
 }

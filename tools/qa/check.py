@@ -13,20 +13,58 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 LUA = (
-    "tests/lua/test_starter_spell_identities.lua",
-    "tests/lua/bot_startup_test.lua",
+    "tests/lua/bot_house_reclaim_test.lua",
     "tests/lua/bot_population_test.lua",
-    "tests/lua/global_server_save_test.lua",
-    "tests/lua/npc_delayed_say_test.lua",
-    "tools/bot_brain/test_startup_batches.lua",
+    "tests/lua/bot_startup_test.lua",
     "tests/lua/gamestore_coin_payment_test.lua",
     "tests/lua/bot_command_claim_test.lua",
+    "tests/lua/gamestore_configured_purchase_test.lua",
+    "tests/lua/gamestore_fulfillment_test.lua",
+    "tests/lua/gamestore_order_test.lua",
+    "tests/lua/gamestore_purchase_routing_test.lua",
+    "tests/lua/gamestore_transfer_test.lua",
+    "tests/lua/global_server_save_test.lua",
+    "tests/lua/hireling_persistence_test.lua",
+    "tests/lua/npc_delayed_say_test.lua",
+    "tests/lua/test_advance_save_debounce.lua",
+    "tests/lua/test_auto_loot_command.lua",
+    "tests/lua/test_bot_startup.lua",
+    "tests/lua/test_encounter_auto_advance.lua",
+    "tests/lua/test_gamestore_bootstrap.lua",
+    "tests/lua/test_gamestore_consumable_deliveries.lua",
+    "tests/lua/test_gamestore_cosmetic_deliveries.lua",
+    "tests/lua/test_gamestore_furniture_deliveries.lua",
+    "tests/lua/test_gamestore_taskboard_expansion.lua",
+    "tests/lua/test_npc_messaging.lua",
+    "tests/lua/test_primal_pod_position.lua",
+    "tests/lua/test_starter_spell_identities.lua",
+    "tests/lua/test_taskboard_module.lua",
+    "tests/lua/test_taskboard_store_summary_wire.lua",
+    "tests/lua/test_wyrdin_keywords.lua",
+    "tools/bot_brain/test_startup_batches.lua",
 )
-# These regressions load real datapack files that use the LuaJIT \z escape.
+# These regressions load real datapack files written with LuaJIT syntax: the
+# \z escape (functions.lua) and the `continue` keyword (soul_war.lua).
 LUAJIT_ONLY = (
     "tests/lua/bank_transfer_outcome_test.lua",
     "tests/lua/test_bank_command_amounts.lua",
+    "tests/lua/test_soul_war_hatred_targets.lua",
+    "tests/lua/test_table_serialization.lua",
 )
+# tests/lua scripts that stay out of the `lua` suite on purpose, with the
+# reason. The in-server suites return their assertions for the lifecycle
+# harness (tests/lua/README.md); property_*.lua tests run under LuaJIT in the
+# `python` job through tests/fixture/test_datapack_properties.py, which
+# discovers them by the property_ prefix.
+LUA_EXCEPTIONS = {
+    "bench_table_serialization.lua": "timing benchmark without assertions; run it explicitly, never as a CI gate",
+    "bot_loadout_test.lua": "in-server suite: returns its assertions for the lifecycle harness",
+    "bot_persistence_no_xp_test.lua": "in-server suite: lifecycle-harness adapter needing Canary's native Lua bindings",
+    "bot_population_persistence_test.lua": "in-server suite: returns its assertions for the lifecycle harness",
+    "bot_progression_combat_test.lua": "in-server suite: returns its assertions for the lifecycle harness",
+    "bot_progression_lifecycle_test.lua": "in-server suite: returns its assertions for the lifecycle harness",
+    "bot_progression_test.lua": "in-server suite: returns its assertions for the lifecycle harness",
+}
 WSL = (
     "shutdown_order",
     "autostart",
@@ -49,6 +87,29 @@ FINISHED = {
     "test_startup_batches.lua": "PASS: bots receive quest access",
     "bot_population_test.lua": "PASS: population census",
     "bot_command_claim_test.lua": " bot command claim tests passed",
+    "bot_house_reclaim_test.lua": "PASS: house reclaim stops polling and mutating during shutdown",
+    "gamestore_configured_purchase_test.lua": "GameStore purchase handlers passed",
+    "gamestore_fulfillment_test.lua": "Purchase delivery checks the actual persisted product outcomes and amounts",
+    "gamestore_order_test.lua": "PASS: durable store orders do not deliver on failed funding/claim or repeat pending fulfillment",
+    "gamestore_purchase_routing_test.lua": "PASS: catalog variants preserve prices/IDs and rejected offers never reserve an order",
+    "gamestore_transfer_test.lua": "GameStore transfer outcomes passed",
+    "hireling_persistence_test.lua": "Hireling persistence uses only the confirmed INSERT id",
+    "test_advance_save_debounce.lua": " passed, 0 failed",
+    "test_auto_loot_command.lua": " passed, 0 failed",
+    "test_bot_startup.lua": " startup tests passed",
+    "test_encounter_auto_advance.lua": "Encounter auto-advance regression tests passed",
+    "test_gamestore_bootstrap.lua": " passed, 0 failed",
+    "test_gamestore_consumable_deliveries.lua": "consumable delivery regressions passed",
+    "test_gamestore_cosmetic_deliveries.lua": "cosmetic delivery regressions passed",
+    "test_gamestore_furniture_deliveries.lua": "furniture delivery regressions passed",
+    "test_gamestore_taskboard_expansion.lua": " passed, 0 failed",
+    "test_npc_messaging.lua": " passed, 0 failed",
+    "test_primal_pod_position.lua": " passed, 0 failed",
+    "test_soul_war_hatred_targets.lua": "Soul War Hatred target regression tests passed",
+    "test_table_serialization.lua": " passed, 0 failed",
+    "test_taskboard_module.lua": " passed, 0 failed",
+    "test_taskboard_store_summary_wire.lua": " passed, 0 failed",
+    "test_wyrdin_keywords.lua": " passed, 0 failed",
 }
 
 
@@ -68,6 +129,23 @@ def run_lua(interpreter: str, script: str) -> None:
         raise ValueError(f"no assertion receipt from {script}")
     if FINISHED[Path(script).name] not in run.stdout:
         raise ValueError(f"missing completion message from {script}")
+
+
+def check_lua_coverage() -> None:
+    """Every script under tests/lua must be scheduled or documented as excluded."""
+    scheduled = {Path(script).name for script in (*LUA, *LUAJIT_ONLY)}
+    unlisted = []
+    for path in sorted((ROOT / "tests/lua").glob("*.lua")):
+        if path.name in scheduled or path.name in LUA_EXCEPTIONS:
+            continue
+        if path.name.startswith("property_"):
+            continue
+        unlisted.append(path.name)
+    if unlisted:
+        raise ValueError(
+            "tests/lua scripts missing from the lua suites or exceptions: "
+            + ", ".join(unlisted)
+        )
 
 
 def passed_cases(report: Path, required: set[str]) -> int:
@@ -155,6 +233,7 @@ def main() -> None:
     )
     args = parser.parse_args()
     if args.suite in ("lua", "quick", "all"):
+        check_lua_coverage()
         for interpreter in ("lua5.1", "luajit"):
             for script in LUA:
                 run_lua(interpreter, script)
