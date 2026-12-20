@@ -14,7 +14,7 @@ class Packet(BaseModel):
 class Candidate(Packet):
     id: str = Field(min_length=1, max_length=80)
     action: Literal[
-        "continue", "follow", "hold", "hunt", "resupply", "target", "retreat", "release"
+        "continue", "follow", "hold", "hunt", "resupply", "target", "retreat"
     ]
     description: str = Field(max_length=400)
     ttl_ms: int = Field(ge=100, le=30000)
