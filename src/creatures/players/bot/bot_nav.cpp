@@ -139,7 +139,7 @@ static bool botGetPathMatchingCond(
 	const FrozenPathingConditionCall& pathCondition,
 	const FindPathParams& fpp,
 	int32_t maxNodes = BotAStarNodes::BOT_MAX_NODES,
-	const Position* startOverride = nullptr, std::string* searchNote = nullptr)
+	const Position* startOverride = nullptr, std::string* searchNote = nullptr, bool avoidSolid = false)
 {
 	Position pos = startOverride ? *startOverride : creature->getPosition();
 	Position endPos;
@@ -233,7 +233,9 @@ static bool botGetPathMatchingCond(
 				extraCost = neighborNode->c;
 			} else {
 				const auto& tile = g_game().map.canWalkTo(creature, pos);
-				if (!tile) continue;
+				// Normal bot searches allow pushing movable items. A stalled retreat
+				// needs a detour that does not require a successful push.
+				if (!tile || (avoidSolid && tile->hasFlag(TILESTATE_BLOCKSOLID))) continue;
 				extraCost = AStarNodes::getTileWalkCost(creature, tile);
 			}
 
@@ -759,7 +761,7 @@ bool BotEngine::goToWide(BotState& bot, const Position& target, int32_t maxDist,
 	std::vector<Direction> dirList;
 	const auto t0 = std::chrono::steady_clock::now();
 	const bool ok = botGetPathMatchingCond(player, target, dirList,
-		FrozenPathingConditionCall(target), fpp, BotAStarNodes::BOT_MAX_NODES);
+		FrozenPathingConditionCall(target), fpp, BotAStarNodes::BOT_MAX_NODES, nullptr, nullptr, site && std::string_view(site) == "BRAIN_RET");
 	const int64_t us = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - t0).count();
 	if (allowFc) player->clearBotAllowFcPos();
 	s_wide60sRuns++;
