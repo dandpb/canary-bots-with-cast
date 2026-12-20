@@ -181,7 +181,7 @@ bool BotEngine::rescueWatched(const Position& p, const Position& self, bool self
 }
 
 ReturnValue BotEngine::rescueTeleport(BotState& bot, const std::shared_ptr<Player>& player, const Position& dest,
-	bool push, const char* site) {
+	bool push, const char* site, uint32_t templeTown) {
 	if (!player) return RETURNVALUE_NOTPOSSIBLE;
 	auto jump = [&](const Position& to) {
 		botCountTeleport(site);
@@ -201,7 +201,7 @@ ReturnValue BotEngine::rescueTeleport(BotState& bot, const std::shared_ptr<Playe
 		rescueStats_.direct++;
 		return jump(dest);
 	}
-	if (!selfCam && !fromSeen) {
+	if (!templeTown && !selfCam && !fromSeen) {
 		// Only the far end is watched: arrive off-screen near it and let the AI walk the rest, the
 		// same staged walk-in a party recruit uses.
 		const Position alt = chooseAssemblyStagingPos(bot, dest);
@@ -219,6 +219,7 @@ ReturnValue BotEngine::rescueTeleport(BotState& bot, const std::shared_ptr<Playe
 	auto& pr = pendingRescues_[bot.guid];
 	const bool fresh = pr.startMs == 0;
 	pr.dest = dest;
+	pr.templeTown = templeTown;
 	pr.push = push;
 	pr.site = site;
 	if (fresh) {
@@ -244,8 +245,14 @@ void BotEngine::executePendingRescue(BotState& bot, const std::shared_ptr<Player
 	auto it = pendingRescues_.find(bot.guid);
 	if (it == pendingRescues_.end()) return;
 	// The hibernation and fallback paths pass a reference into this entry.
-	const Position landing = destination;
 	const PendingRescue pr = it->second;
+	// A watched temple may have filled up while we waited. Never stage a
+	// protected rescue off screen outside the temple.
+	const Position landing = pr.templeTown ? recoveryLanding(bot, pr.templeTown) : destination;
+	if (pr.templeTown && (!landing.x || !soloExplorer(bot))) {
+		dropPendingRescue(bot.guid, landing.x ? "explorer_changed" : "temple_blocked");
+		return;
+	}
 	pendingRescues_.erase(it);
 	if (!player->listWalkDir.empty()) {
 		player->listWalkDir.clear();
@@ -263,6 +270,13 @@ void BotEngine::executePendingRescue(BotState& bot, const std::shared_ptr<Player
 	}
 	bot.currentPos = player->getPosition();
 	bot.lastPos = bot.currentPos;
+	if (pr.templeTown) {
+		syncTownIdToPos(bot);
+		if (bot.currentPos != landing) {
+			g_logger().warn("[RESCUE_TP] landing failed guid={} town={}", bot.guid, pr.templeTown);
+			return;
+		}
+	}
 	if (fallback) rescueStats_.fallback++; else rescueStats_.hidden++;
 	g_logger().info("[RESCUE_TP] done bot='{}' site={} how={} waitedMs={} walks={} from=({},{},{}) landing=({},{},{}) seenNow={}",
 		bot.name, pr.site, how, OTSYS_TIME() - pr.startMs, pr.walks, from.x, from.y, from.z,
@@ -278,6 +292,10 @@ bool BotEngine::tickPendingRescue(BotState& bot) {
 		dropPendingRescue(bot.guid, "no_body");
 		return false;
 	}
+	if (it->second.templeTown && !soloExplorer(bot)) {
+		dropPendingRescue(bot.guid, "explorer_changed");
+		return false;
+	}
 	// Attacked while waiting: fighting back matters more than the rescue; the AI re-rescues later
 	// if it is still stuck.
 	if (bot.attackerId != 0) {
@@ -290,10 +308,15 @@ bool BotEngine::tickPendingRescue(BotState& bot) {
 	refreshAnchorsIfStale(250);
 	const bool selfCam = player->getCastViewerCount() > 0;
 
+	if (pr.templeTown && !recoveryLanding(bot, pr.templeTown).x) {
+		if (now >= pr.deadlineMs) dropPendingRescue(bot.guid, "temple_blocked");
+		return true;
+	}
+
 	if (!selfCam && !rescueWatched(bot.currentPos, bot.currentPos, false)) {
 		Position landing = pr.dest;
 		if (rescueWatched(landing, bot.currentPos, false)) {
-			const Position alt = chooseAssemblyStagingPos(bot, pr.dest);
+			const Position alt = pr.templeTown ? Position{} : chooseAssemblyStagingPos(bot, pr.dest);
 			if (alt.x != 0) {
 				landing = alt;
 			} else if (now < pr.deadlineMs) {
