@@ -1535,11 +1535,16 @@ bool BotEngine::brainPartyMove(BotState &bot, const Position &leaderPosition) {
 			return true;
 		}
 		const bool autonomous = !player->getParty() && brain_->isAutonomous(bot.guid);
-		// An entry on the same floor can still require stairs (Yalahar temple).
-		// Keep the authored step pending until the follower sees the arrival.
-		if (autonomous && outbound && index == 0 && waypoints[index].type == WaypointType::NODE
-		    && !waypoints[index].isWalkOnFc && Position::getDiagonalDistance(bot.currentPos, waypoints[index].pos) > 1
-		    && planScopedWalk(bot, waypoints[index].pos, 1)) {
+		// Even a same-floor leg can require stairs. Try the planner at a plain
+		// entry (Yalahar), or after a real path miss farther on (Port Hope).
+		// Leave interactions and arrival acknowledgement to the follower.
+		const auto &step = waypoints[index];
+		const bool node = step.type == WaypointType::NODE;
+		if (autonomous && outbound && (node || step.type == WaypointType::STAND)
+		    && !step.isWalkOnFc && !step.itemId && step.extraData.empty()
+		    && botbrain::needsHuntApproach({ bot.currentPos.x, bot.currentPos.y, bot.currentPos.z },
+		                                   routePoint(step), index, session.skipped, node)
+		    && planScopedWalk(bot, step.pos, node ? 1 : 0)) {
 			return true;
 		}
 		clearPlannerWalk(bot.guid);

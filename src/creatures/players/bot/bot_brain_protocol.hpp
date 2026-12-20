@@ -62,6 +62,11 @@ namespace botbrain {
 		return previous.z == home.z && routeDistance(previous, home) <= 120 ? steps.size() : 0;
 	}
 
+	inline bool needsHuntApproach(const RetreatWaypoint &at, const RetreatWaypoint &step, size_t index, uint32_t misses, bool node) {
+		if (step.teleport || step.z != at.z || (misses == 0 && (index != 0 || !node))) return false;
+		return routeDistance(at, step) > (node ? 1 : 0);
+	}
+
 	// A cave can be closer to another town across the water. Trust the
 	// authored temple only while the player can rejoin this hunt's return.
 	inline constexpr int32_t returnAttachDistance = 60;

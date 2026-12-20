@@ -77,6 +77,23 @@ TEST(BotBrainProtocol, PrudentHuntRequiresHealthyOnlineMembersOnTheSameFloor) {
 	EXPECT_FALSE(botbrain::partyReady(members, { 100, 100, 7 }));
 }
 
+TEST(BotBrainProtocol, EnclosedTempleAndBlockedLegKeepTheAuthoredTarget) {
+	using Point = botbrain::RetreatWaypoint;
+	const Point temple { 32786, 31273, 7 };
+	const Point entry { 32765, 31250, 7 };
+	EXPECT_TRUE(botbrain::needsHuntApproach(temple, entry, 0, 0, true));
+	EXPECT_FALSE(botbrain::needsHuntApproach({ 32784, 31268, 6 }, entry, 0, 0, true));
+	EXPECT_FALSE(botbrain::needsHuntApproach({ 32766, 31250, 7 }, entry, 0, 0, true));
+
+	const Point bank { 32645, 32768, 7 };
+	const Point next { 32690, 32778, 7 };
+	EXPECT_FALSE(botbrain::needsHuntApproach(bank, next, 1, 0, true));
+	EXPECT_TRUE(botbrain::needsHuntApproach(bank, next, 1, 1, true));
+	EXPECT_FALSE(botbrain::needsHuntApproach(bank, { 32690, 32778, 7, true }, 1, 1, true));
+	EXPECT_TRUE(botbrain::needsHuntApproach({ 32689, 32778, 7 }, next, 2, 1, false));
+	EXPECT_FALSE(botbrain::needsHuntApproach(next, next, 2, 1, false));
+}
+
 TEST(BotBrainProtocol, PortHopeCaveKeepsItsAuthoredTempleAcrossTownBoundaries) {
 	using Point = botbrain::RetreatWaypoint;
 	const Point portHope { 32594, 32745, 7 };
