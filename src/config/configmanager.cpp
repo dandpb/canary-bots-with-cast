@@ -29,6 +29,10 @@ ConfigManager &ConfigManager::getInstance() {
 }
 
 bool ConfigManager::load() {
+	return loadConfig(nullptr);
+}
+
+bool ConfigManager::loadConfig(const std::unordered_map<ConfigKey_t, ConfigValue>* previousConfigs) {
 	m_appliedKeys.clear();
 	lua_State* L = luaL_newstate();
 	if (!L) {
@@ -624,6 +628,9 @@ bool ConfigManager::load() {
 	for (auto &callback : callbacks) {
 		callback();
 	}
+	if (previousConfigs) {
+		reportReloadChanges(L, *previousConfigs);
+	}
 	lua_close(L);
 	return true;
 }
@@ -634,31 +641,14 @@ bool ConfigManager::reload() {
 	m_configInteger.clear();
 	m_configBoolean.clear();
 	m_configFloat.clear();
-	const bool result = load();
-	if (result) {
-		reportReloadChanges(previousConfigs);
-	}
+	const bool result = loadConfig(&previousConfigs);
 	if (transformToSHA1(getString(SERVER_MOTD)) != g_game().getMotdHash()) {
 		g_game().incrementMotdNum();
 	}
 	return result;
 }
 
-void ConfigManager::reportReloadChanges(const std::unordered_map<ConfigKey_t, ConfigValue> &previousConfigs) const {
-	// load() skips the boot-only block on a reload, so keys it keeps from boot never
-	// change in configs. Read the file again with a throwaway Lua state to see what
-	// the file now says about them.
-	lua_State* L = luaL_newstate();
-	if (!L) {
-		return;
-	}
-	luaL_openlibs(L);
-	if (luaL_dofile(L, configFileLua.c_str())) {
-		g_logger().error("[ConfigManager::reload] - {}", lua_tostring(L, -1));
-		lua_close(L);
-		return;
-	}
-
+void ConfigManager::reportReloadChanges(lua_State* L, const std::unordered_map<ConfigKey_t, ConfigValue> &previousConfigs) const {
 	auto joinKeys = [](const std::vector<std::string> &keys) {
 		std::string joined;
 		for (const auto &key : keys) {
@@ -684,13 +674,12 @@ void ConfigManager::reportReloadChanges(const std::unordered_map<ConfigKey_t, Co
 				reapplied.push_back(identifier);
 			}
 		} else {
-			const auto fileValue = readLuaConfigValue(L, identifier.c_str(), value);
+			const auto fileValue = readLuaConfigValue(L, identifier.c_str(), m_configDefaults.at(key));
 			if (fileValue != value) {
 				keptFromBoot.push_back(identifier);
 			}
 		}
 	}
-	lua_close(L);
 
 	// Sort so the logged order does not depend on the hash map iteration order.
 	std::sort(keptFromBoot.begin(), keptFromBoot.end());
@@ -759,6 +748,7 @@ std::string ConfigManager::loadStringConfig(lua_State* L, const ConfigKey_t &key
 	configs[key] = value;
 	m_appliedKeys.insert(key);
 	m_configIdentifiers[key] = identifier;
+	m_configDefaults.try_emplace(key, defaultValue);
 	lua_pop(L, 1);
 	return value;
 }
@@ -774,6 +764,7 @@ int32_t ConfigManager::loadIntConfig(lua_State* L, const ConfigKey_t &key, const
 	configs[key] = value;
 	m_appliedKeys.insert(key);
 	m_configIdentifiers[key] = identifier;
+	m_configDefaults.try_emplace(key, defaultValue);
 	lua_pop(L, 1);
 	return value;
 }
@@ -789,6 +780,7 @@ bool ConfigManager::loadBoolConfig(lua_State* L, const ConfigKey_t &key, const c
 	configs[key] = value;
 	m_appliedKeys.insert(key);
 	m_configIdentifiers[key] = identifier;
+	m_configDefaults.try_emplace(key, defaultValue);
 	lua_pop(L, 1);
 	return value;
 }
@@ -804,6 +796,7 @@ float ConfigManager::loadFloatConfig(lua_State* L, const ConfigKey_t &key, const
 	configs[key] = value;
 	m_appliedKeys.insert(key);
 	m_configIdentifiers[key] = identifier;
+	m_configDefaults.try_emplace(key, defaultValue);
 	lua_pop(L, 1);
 	return value;
 }

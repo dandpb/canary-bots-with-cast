@@ -66,6 +66,16 @@ namespace {
 		static constexpr auto reloadWarning = "[ConfigManager::reload] - 1 config key(s) changed in the file but kept from boot (startup-only keys are not reloaded): botPlayersOnline";
 		static constexpr auto reloadInfo = "[ConfigManager::reload] - 1 config key(s) reapplied from the file: botNavJitterMask";
 
+		void checkSingleLoad() {
+			const auto marker = tempDirectory / "runs";
+			writeConfigFile("local f = assert(io.open([[" + marker.generic_string() + "]], 'a'))\nf:write('x')\nf:close()\nbotNavJitterMask = 3\n");
+			logger->reset();
+			ASSERT_TRUE(g_configManager().reload());
+			EXPECT_EQ(1U, std::filesystem::file_size(marker));
+			EXPECT_EQ(250, g_configManager().getNumber(BOT_PLAYERS_ONLINE));
+			EXPECT_TRUE(logger->hasLogEntry("warning", std::string(reloadWarning)));
+		}
+
 		InMemoryLogger* logger = nullptr;
 
 	private:
@@ -96,5 +106,8 @@ namespace {
 
 		EXPECT_EQ(5, g_configManager().getNumber(BOT_NAV_JITTER_MASK));
 		EXPECT_TRUE(logger->hasLogEntry("info", std::string(reloadInfo)));
+	}
+	TEST_F(ConfigManagerReloadTest, RemovedStartupKeyIsReportedWithoutRunningLuaTwice) {
+		checkSingleLoad();
 	}
 } // namespace

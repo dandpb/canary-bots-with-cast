@@ -76,7 +76,9 @@ private:
 	OTCFeatures enabledFeaturesOTC = {};
 	OTCFeatures disabledFeaturesOTC = {};
 	void loadLuaOTCFeatures(lua_State* L);
-	void reportReloadChanges(const std::unordered_map<ConfigKey_t, ConfigValue> &previousConfigs) const;
+	bool loadConfig(const std::unordered_map<ConfigKey_t, ConfigValue>* previousConfigs);
+	std::unordered_map<ConfigKey_t, ConfigValue> m_configDefaults;
+	void reportReloadChanges(lua_State* L, const std::unordered_map<ConfigKey_t, ConfigValue> &previousConfigs) const;
 	[[nodiscard]] ConfigValue readLuaConfigValue(lua_State* L, const char* identifier, const ConfigValue &fallback) const;
 };
 
