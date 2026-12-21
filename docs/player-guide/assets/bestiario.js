@@ -161,6 +161,10 @@
       const item = element('li');
       const button = toggleButton(name, 'bestiary-row');
       button.replaceChildren(element('strong', name), element('small', routeCount(associatedHunts.get(name).length)));
+      const sequence = nativeMonsters[name]?.sequences?.[0];
+      if (sequence && window.canaryGuideNativeMedia?.thumbnail) {
+        button.prepend(window.canaryGuideNativeMedia.thumbnail(sequence));
+      }
       item.append(button);
       return item;
     });
