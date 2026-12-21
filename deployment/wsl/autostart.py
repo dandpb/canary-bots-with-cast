@@ -67,6 +67,16 @@ def inspect_project():
 
 
 GATEWAYS = {"litellm", "litellm-db", "litellm-redis", "litellm-decisions"}
+LENS_SERVICES = {"lens", "clickhouse"}
+
+
+def lens_enabled(services):
+    """Monitor the pair when either optional container is active."""
+    return any(
+        service["service"] in LENS_SERVICES
+        and service["state"] not in {"created", "exited"}
+        for service in services
+    )
 
 
 WORKER_ROUTE = (
