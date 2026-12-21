@@ -46,6 +46,13 @@ jobs:
       - name: Brain test suite
         working-directory: deployment/brain
         run: python -m pytest tests -q
+      - name: Check offline Rust shadow and compare local fallback proposals
+        working-directory: deployment/brain/v2
+        timeout-minutes: 8
+        run: |
+          cargo test --release --locked
+          python benchmark.py --rounds 2
+          python socket_check.py
       - name: Offline release and camera tests
         run: python tools/qa/check.py wsl
       - name: Fixture test suite (offline)
