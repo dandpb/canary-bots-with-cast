@@ -14,10 +14,11 @@ the deployment publishes its ports on 127.0.0.1 (WSL localhost forwarding).
     python deployment/windows/canary-status.py --json
     python deployment/windows/canary-status.py --open   # also open the world map
 
-Verdict semantics follow S1: a stopped or unhealthy service, an unanswered
+Verdict semantics follow S1: a stopped or unhealthy required service, an unanswered
 status request, or zero players is RED; a starting service, low population,
 an unreachable endpoint, or a stale/missing digest is AMBER. The historical
-digest verdict is shown but never changes the live verdict.
+digest verdict is shown but never changes the live verdict. Lens and ClickHouse
+are optional. Active telemetry failures are AMBER.
 
 Exit codes: 0 GREEN, 1 AMBER, 2 RED.
 """
@@ -37,7 +38,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "wsl"))
-from autostart import monitored_services
+from autostart import LENS_SERVICES, lens_enabled, monitored_services
 
 PROJECT = "canary-bots-wsl"
 STATUS_PORT = 7173
@@ -215,14 +216,26 @@ def evaluate(report):
     if report.get("services_error"):
         escalate("red")
         findings.append(f"docker collector failed: {report['services_error']}")
-    for service in report.get("services", []):
+    services = report.get("services", [])
+    report["lens_enabled"] = lens_enabled(services)
+    if report["lens_enabled"]:
+        present = {service["service"] for service in services}
+        for missing in sorted(LENS_SERVICES - present):
+            escalate("amber")
+            findings.append(f"optional service `{missing}` is missing")
+
+    for service in services:
+        optional = service["service"] in LENS_SERVICES
+        if optional and not report["lens_enabled"]:
+            continue
+        level = "amber" if optional else "red"
         if service["state"] != "running":
-            escalate("red")
+            escalate(level)
             findings.append(
                 f"service `{service['service']}` is {service['state']} "
                 f"({service['status']})")
         elif service["health"] == "unhealthy":
-            escalate("red")
+            escalate(level)
             findings.append(f"service `{service['service']}` reports unhealthy")
         elif service["health"] == "starting":
             escalate("amber")
@@ -292,6 +305,8 @@ def render(report):
     ]
     if report.get("services_error"):
         lines.append(f"  ERROR: {report['services_error']}")
+    elif not report["lens_enabled"]:
+        lines.append("  Lens and ClickHouse disabled (optional)")
     for service in report.get("services", []):
         lines.append(
             f"  {service['service']:<18} {service['state']:<9} "
