@@ -12,6 +12,30 @@ pub(super) fn close(a: &Value, b: &Value) -> bool {
     };
     z == r && x.abs_diff(p).max(y.abs_diff(q)) <= 3
 }
+// A completed retreat can hand control back to native movement at the
+// edge of a temple. A short walk or a single stair is not a new journey.
+const ARRIVAL_SECONDS: f64 = 45.0;
+const TEMPLE_RADIUS: u32 = 6;
+
+fn native_position(metrics: &Value, keys: [&str; 3]) -> Option<Value> {
+    let axes = keys.map(|k| metrics[k].as_f64().unwrap_or(-1.));
+    let [x, y, z] = axes;
+    ((1.0..=65535.).contains(&x)
+        && (1.0..=65535.).contains(&y)
+        && (0.0..16.).contains(&z)
+        && axes.iter().all(|v| v.fract() == 0.))
+    .then(|| json!(axes.map(|v| v as i32)))
+}
+
+fn protected_temple(metrics: &Value) -> Option<Value> {
+    if number(&metrics["retreat_arrived"]) != 1. || number(&metrics["retreat_protected"]) != 1. {
+        return None;
+    }
+    let at = native_position(metrics, ["retreat_x", "retreat_y", "retreat_z"])?;
+    let temple = native_position(metrics, ["temple_x", "temple_y", "temple_z"])?;
+    close(&at, &temple).then_some(temple)
+}
+
 fn unexpired(entries: &Value, at: f64, world: Option<&Value>) -> Map<String, Value> {
     entries
         .as_object()
@@ -32,6 +56,29 @@ impl Supervisor<'_> {
         avoided
     }
 
+    fn near_arrival(&self, s: &Value) -> Result<bool> {
+        let b = &s["bot"];
+        if b["objective_running"] != false
+            || !matches!(b["state"].as_str(), Some("IDLE" | "DWELLING"))
+            || !s["nearby"].as_array().is_some_and(Vec::is_empty)
+            || !offered(s, "retreat")
+        {
+            return Ok(false);
+        }
+        let Some(arrival) = recall::<Value>(self.db, "arrival", bot_id(s)?)? else {
+            return Ok(false);
+        };
+        let Ok([x, y, z]) = serde_json::from_value::<[i32; 3]>(b["position"].clone()) else {
+            return Ok(false);
+        };
+        let [tx, ty, tz]: [i32; 3] = serde_json::from_value(arrival["temple"].clone())?;
+        Ok(arrival["world"] == s["world"]
+            && arrival["generation"] == s["objective_generation"]
+            && (0.0..ARRIVAL_SECONDS).contains(&(self.at - number(&arrival["at"])))
+            && z.abs_diff(tz) <= 1
+            && x.abs_diff(tx).max(y.abs_diff(ty)) <= TEMPLE_RADIUS)
+    }
+
     pub fn offers(&self, s: &Value, retry_retreat: bool) -> Result<Value> {
         if !solo(s) {
             return Ok(s.clone());
@@ -43,8 +90,9 @@ impl Supervisor<'_> {
         // remains blocked even once its nominal deadline has elapsed.
         let blocked = !retry_retreat
             && number(&s["bot"]["health"]) >= 80.
-            && s["world"] == failed["world"]
-            && close(&s["bot"]["position"], &failed["position"]);
+            && ((s["world"] == failed["world"]
+                && close(&s["bot"]["position"], &failed["position"]))
+                || self.near_arrival(s)?);
         let mut result = s.clone();
         result["actions"]
             .as_array_mut()
@@ -57,18 +105,8 @@ impl Supervisor<'_> {
     }
 
     pub(super) fn block_retreat(&self, state: &mut Value, s: &Value, metrics: &Value) {
-        let axes =
-            ["retreat_x", "retreat_y", "retreat_z"].map(|k| metrics[k].as_f64().unwrap_or(-1.));
-        let [x, y, z] = axes;
-        let pos = if (1.0..=65535.).contains(&x)
-            && (1.0..=65535.).contains(&y)
-            && (0.0..16.).contains(&z)
-            && axes.iter().all(|v| v.fract() == 0.)
-        {
-            json!(axes.map(|v| v as i32))
-        } else {
-            s["bot"]["position"].clone()
-        };
+        let pos = native_position(metrics, ["retreat_x", "retreat_y", "retreat_z"])
+            .unwrap_or_else(|| s["bot"]["position"].clone());
         state["retreat_route_failure"] =
             json!({"world":s["world"],"position":pos,"until":self.at+300.});
     }
@@ -209,6 +247,21 @@ impl Supervisor<'_> {
             .live(bot)?
             .filter(|l| solo(&l.snapshot) && l.snapshot["world"] == out["world"])
         {
+            if candidate == "retreat"
+                && status == "completed"
+                && reason == "temple_reached"
+                && let Some(temple) = protected_temple(&out["metrics"])
+            {
+                remember(
+                    self.db,
+                    "arrival",
+                    &bot.to_string(),
+                    &json!({
+                        "world": out["world"], "generation": live.snapshot["objective_generation"],
+                        "temple": temple, "at": self.at
+                    }),
+                )?;
+            }
             if candidate == "retreat" && status == "failed" && reason == "return_route_unavailable"
             {
                 self.block_retreat(&mut state, &live.snapshot, &out["metrics"]);

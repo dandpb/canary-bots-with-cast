@@ -83,8 +83,7 @@ impl Worker {
         if self.tasks.contains_key(&(b, "strategy")) {
             return Ok(());
         }
-        let snapshot = self.supervisor().offers(o, false)?;
-        let mut actions = list(&snapshot["actions"])
+        let mut actions = list(&o["actions"])
             .iter()
             .filter(|a| !matches!(text(&a["action"]), "continue" | "hold"))
             .map(|a| text(&a["id"]))
@@ -113,12 +112,12 @@ impl Worker {
         if now - profile["last_autonomous_plan"].as_f64().unwrap_or_default() < cooldown {
             return Ok(());
         }
-        let mut memory = self.facts(&snapshot, 6)?;
+        let mut memory = self.facts(o, 6)?;
         memory.extend(self.supervisor().advice(b)?);
         profile["last_autonomous_plan"] = json!(now);
         profile["last_autonomous_strategy_key"] = json!(fingerprint);
         put(&self.db, "profile", &key, &profile)?;
-        self.submit(b, "strategy", snapshot, json!({"memory":memory}), None)?;
+        self.submit(b, "strategy", o.clone(), json!({"memory":memory}), None)?;
         Ok(())
     }
 

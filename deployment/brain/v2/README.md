@@ -21,6 +21,21 @@ Direct providers use Rust HTTP clients for OpenAI Decisions and Responses and Go
 
 Dead bots and running objectives are skipped. Below 20 potions the fallback prefers resupply, then hunt, then retreat. Otherwise hunt comes first. It selects the first matching offer with its original expiry. The library can simulate delay via `step_after`. The Python fallback benchmark uses fixed synthetic leases and measures proposal generation before learning.
 
+## Solo retreat after arrival
+
+The Rust worker filters a repeated automatic retreat after a completed
+`temple_reached` receipt confirms a protected arrival within three tiles on
+the temple floor. For up to 45 seconds, the same solo bot in the same world
+and objective generation can leave via nearby stairs without being pulled
+back. The filter covers at most six tiles in either horizontal direction and
+one floor. It requires an idle or dwelling bot with at least 80% health, no
+running objective and an empty nearby list. Explicit operator retreat can
+still use an eligible server offer. No new action is synthesized.
+
+The arrival is connection-local and expires on worker restart. The Python
+reference retains its previous behavior. Failed routes use their separate
+displacement check.
+
 ## Learning and receipt replay
 
 `brain-replay` consumes one NDJSON event per line, with a 32 KiB cap. It defaults to an in-memory session. Use `--new FILE` to create a private SQLite replay and `--resume FILE` to reopen it. Use a dedicated private directory. One transaction covers each event. Invalid input returns an invalid verdict. Storage errors terminate the process.

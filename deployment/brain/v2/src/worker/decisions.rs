@@ -77,25 +77,21 @@ fn fallback<'a>(o: &'a Value, allowed: &HashSet<&str>) -> Option<&'a str> {
 }
 
 impl Worker {
-    pub(super) fn automatic(&self, o: &Value, awake: bool) -> Result<Value> {
+    pub(super) fn automatic(&self, o: Value, awake: bool) -> Value {
         if awake && o["bot"]["objective_running"] == true {
-            return Ok(Value::Null);
+            return Value::Null;
         }
         let now = mono();
         let guide = o["party"].is_null()
             || !self.live.iter().any(|(b, l)| {
-                *b < bot(o)
+                *b < bot(&o)
                     && !l.snapshot["party"].is_null()
-                    && leader(&l.snapshot) == leader(o)
+                    && leader(&l.snapshot) == leader(&o)
                     && (self.cfg["dynamic_human_party"] != true
                         || self.roster.contains(b)
                         || now - l.seen <= 10.)
             });
-        Ok(automatic_offers(
-            self.supervisor().offers(o, false)?,
-            awake,
-            guide,
-        ))
+        automatic_offers(o, awake, guide)
     }
 
     pub(super) fn schedule(&mut self, o: Value, awake: bool) -> Result<()> {
@@ -118,11 +114,14 @@ impl Worker {
         if (solo && o["autonomous"] != true) || o["bot"]["alive"] != true {
             return Ok(());
         }
+        // Deduplicate the admitted actions: the native list can remain
+        // unchanged when a safe arrival guard expires or danger returns.
+        let offers = self.supervisor().offers(&o, false)?;
         if !awake && solo && o["bot"]["objective_running"] != true && !self.frozen() {
-            self.strategy(&o)?;
+            self.strategy(&offers)?;
         }
         self.schedule_plan(&o)?;
-        let current = fingerprint(&o, awake);
+        let current = fingerprint(&offers, awake);
         let now = mono();
         let live = self.live.get_mut(&b).ok_or("missing live bot")?;
         if self.tasks.contains_key(&(b, "decision"))
@@ -133,7 +132,7 @@ impl Worker {
             return Ok(());
         }
         live.decision = Some((current, now));
-        let snapshot = self.automatic(&o, awake)?;
+        let snapshot = self.automatic(offers, awake);
         if snapshot.is_null() {
             return Ok(());
         }

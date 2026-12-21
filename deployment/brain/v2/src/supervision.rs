@@ -281,7 +281,7 @@ impl Supervisor<'_> {
     pub fn forget_bot(&self, bot: u64) -> Result<()> {
         ensure_live(self.db)?;
         self.db.execute(
-            "DELETE FROM temp.supervisor WHERE (kind IN ('live','chat','revision') AND key=?)
+            "DELETE FROM temp.supervisor WHERE (kind IN ('live','chat','revision','arrival') AND key=?)
              OR (kind='sample' AND key GLOB ?)",
             params![bot.to_string(), format!("{bot}:*")],
         )?;
