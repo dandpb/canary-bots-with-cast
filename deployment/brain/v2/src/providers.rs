@@ -142,10 +142,27 @@ pub trait Transport: Send + Sync {
 }
 
 pub struct Context<'a> {
+    /// Recheck worker ownership at the last cancellable boundary.
+    pub cancelled: Option<&'a dyn Fn() -> bool>,
+    pub deadline: Option<Instant>,
     pub db: &'a mut Connection,
     pub run_id: &'a str,
     pub decision_id: &'a str,
     pub record: Option<&'a mut dyn FnMut(Value) -> Result<()>>,
+}
+
+#[derive(Clone, Copy)]
+struct Gate<'a> {
+    deadline: Instant,
+    cancelled: Option<&'a dyn Fn() -> bool>,
+}
+impl Gate<'_> {
+    fn check(self) -> Result<Duration> {
+        if self.cancelled.is_some_and(|cancelled| cancelled()) {
+            return Err("provider cancelled".into());
+        }
+        remaining(self.deadline)
+    }
 }
 
 struct Slots {
@@ -160,17 +177,23 @@ impl Slots {
             ready: Condvar::new(),
         }
     }
-    fn acquire(&self, deadline: Instant) -> Result<Permit<'_>> {
+    fn acquire(&self, gate: Gate<'_>) -> Result<Permit<'_>> {
         let mut n = self.free.lock().unwrap_or_else(|e| e.into_inner());
         while *n == 0 {
-            let wait = remaining(deadline)?;
+            // Waiting for a long planning call must not retain a cancelled job.
+            let wait = gate.check()?;
+            let wait = if gate.cancelled.is_some() {
+                wait.min(Duration::from_millis(25))
+            } else {
+                wait
+            };
             n = self
                 .ready
                 .wait_timeout(n, wait)
                 .unwrap_or_else(|e| e.into_inner())
                 .0;
         }
-        remaining(deadline)?;
+        remaining(gate.deadline)?;
         *n -= 1;
         Ok(Permit(self))
     }
@@ -302,6 +325,8 @@ impl Provider {
     ) -> Result<Value> {
         self.send(
             &mut Context {
+                cancelled: None,
+                deadline: None,
                 db,
                 run_id,
                 decision_id: "",
@@ -346,15 +371,22 @@ impl Provider {
             }
             Ok(())
         };
-        let deadline = Instant::now()
-            .checked_add(timeout)
-            .ok_or("invalid provider timeout")?;
+        let now = Instant::now();
+        let deadline = now.checked_add(timeout).ok_or("invalid provider timeout")?;
+        let deadline = ctx.deadline.map_or(deadline, |outer| outer.min(deadline));
+        let timeout = deadline.saturating_duration_since(now);
+        let gate = Gate {
+            deadline,
+            cancelled: ctx.cancelled,
+        };
+        gate.check()?;
         let slots = if endpoint == "decisions" || fast {
             &self.fast
         } else {
             &self.planning
         };
-        let _permit = slots.acquire(deadline)?;
+        let _permit = slots.acquire(gate)?;
+        gate.check()?;
         let key = format!("{endpoint}:tactical");
         let lock = || self.backoff.lock().unwrap_or_else(|e| e.into_inner());
         let blocked = {
@@ -389,26 +421,46 @@ impl Provider {
             {
                 return Err("budget_exceeded".into());
             }
+            gate.check()?;
             let result = ledger::reserve(&tx, &id, upper, &month, endpoint, ctx.run_id, run_cap)?;
             if let Some(reason) = result["reason"].as_str() {
                 return Err(reason.into());
             }
-            remaining(deadline)?;
+            gate.check()?;
             tx.commit()?;
         }
         let started = Instant::now();
         let elapsed = || started.elapsed().as_millis();
         let route = self.transport.route_label(&self.model);
+        let recorded = record(
+            json!({"phase":"reserved","reserved_nanousd":upper,"deadline_ms":timeout.as_millis()}),
+        );
         let mut stage = "provider.record";
         let mut settled = None;
+        // A committed reservation can be released only while this function
+        // still owns the request and no transport has seen it. Once transmit
+        // starts a late cancellation cannot establish that the charge is zero.
+        let dispatch_timeout = match gate.check() {
+            Ok(wait) => wait,
+            Err(error) => {
+                let tx = ctx
+                    .db
+                    .transaction_with_behavior(TransactionBehavior::Immediate)?;
+                ledger::settle(&tx, &id, 0)?;
+                tx.commit()?;
+                let _ = record(
+                    json!({"phase":"skipped","reason":if error.to_string()=="provider cancelled"{"cancelled"}else{"deadline"},
+                    "deadline_ms":timeout.as_millis(),"reserved_nanousd":0,"spent_nanousd":0}),
+                );
+                return Err(error);
+            }
+        };
         let result = (|| -> Result<Value> {
-            record(
-                json!({"phase":"reserved","reserved_nanousd":upper,"deadline_ms":timeout.as_millis()}),
-            )?;
+            recorded?;
             stage = "provider.transmit";
             let data = self
                 .transport
-                .transmit(endpoint, &body, &id, remaining(deadline)?)?;
+                .transmit(endpoint, &body, &id, dispatch_timeout)?;
             remaining(deadline)?;
             stage = "provider.usage";
             let usage = &data["usage"];
@@ -478,6 +530,8 @@ impl Provider {
             diagnostic["failure_elapsed_ms"] = diagnostic["elapsed_ms"].clone();
             let _ = record(diagnostic);
         } else {
+            // Suppress a stale reply after settling its verified usage.
+            gate.check()?;
             let mut guard = lock();
             guard.remove(endpoint);
             if tactical {

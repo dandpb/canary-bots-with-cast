@@ -176,7 +176,7 @@ struct Worker {
     offset: f64,
     next_model: f64,
     rng: StdRng,
-    tasks: HashMap<(u64, &'static str), String>,
+    tasks: HashMap<(u64, &'static str), model::Ticket>,
     models: model::Pool,
     recorder: Option<Recorder>,
     traces: tracing::Tracer,
@@ -414,6 +414,12 @@ impl Worker {
         let draw = self.draw();
         if let Some(req) = self.supervisor().observe_with(&o, self.epsilon(), draw)? {
             self.intervene(req)?;
+            self.emit(
+                b,
+                "operator",
+                json!({"operation":"recover","automatic":true}),
+                None,
+            );
         }
         if self.supervisor().managed(b)? && o["autonomous"] == true && o["party"].is_null() {
             return Ok(());

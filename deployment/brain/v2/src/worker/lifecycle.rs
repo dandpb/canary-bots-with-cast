@@ -73,7 +73,13 @@ pub(super) fn serve(cfg: Value, stop: Arc<AtomicBool>) -> Result<()> {
     let result = drive(&mut w, ledger.as_ref(), &mut native, &mut tail, &stop);
     w.closed = true;
     w.operator.take();
-    w.models.shutdown();
+    w.tasks.clear();
+    if !w.models.shutdown()
+        && let Some(n) = native.as_mut()
+    {
+        n.abort("model_shutdown_timeout", &mut w);
+    }
+    w.record_requests();
     while let Some(done) = w.models.take() {
         w.finish(done)?;
     }
@@ -148,6 +154,7 @@ fn drive(
                 }
             }
         }
+        w.record_requests();
         while let Some(c) = w.models.take() {
             w.finish(c)?;
             busy = true;

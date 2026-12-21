@@ -178,6 +178,8 @@ fn live_decisions(rows: &[Value], bots: BTreeSet<u64>, cfg: Value, hash: String)
             }
         };
         let mut ctx = crate::providers::Context {
+            cancelled: None,
+            deadline: None,
             db: &mut db,
             run_id: &ids[&bot],
             decision_id: &decision,

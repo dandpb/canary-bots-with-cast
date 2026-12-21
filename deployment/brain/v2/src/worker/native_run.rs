@@ -102,6 +102,7 @@ impl NativeHost for Worker {
         self.closed = false
     }
     fn close_admission(&mut self) {
+        self.tasks.clear();
         self.closed = true
     }
     fn freeze_horizon(&mut self, o: &Value) -> bool {

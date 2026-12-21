@@ -31,6 +31,8 @@ fn totals(db: &Connection) -> Value {
 }
 fn context(db: &mut Connection) -> Context<'_> {
     Context {
+        cancelled: None,
+        deadline: None,
         db,
         run_id: "",
         decision_id: "id1",
@@ -230,6 +232,8 @@ fn direct_openai_and_google_share_budget() {
     let mut events = vec![];
     p.send(
         &mut Context {
+            cancelled: None,
+            deadline: None,
             db: &mut db,
             run_id: "lab",
             decision_id: "d1",
@@ -315,6 +319,8 @@ fn redirects_http_errors_absent_usage_and_identity_mismatch() {
         let error = p
             .send(
                 &mut Context {
+                    cancelled: None,
+                    deadline: None,
                     db: &mut db,
                     run_id: "",
                     decision_id: "",
@@ -379,7 +385,10 @@ fn denied_budgets_and_slot_deadlines_precede_dispatch() {
     {
         let _permit = p
             .fast
-            .acquire(Instant::now() + Duration::from_secs(1))
+            .acquire(Gate {
+                deadline: Instant::now() + Duration::from_secs(1),
+                cancelled: None,
+            })
             .unwrap();
         r.timeout = Duration::from_millis(5);
         assert_eq!(
@@ -388,7 +397,10 @@ fn denied_budgets_and_slot_deadlines_precede_dispatch() {
         );
         let _other = p
             .planning
-            .acquire(Instant::now() + Duration::from_secs(1))
+            .acquire(Gate {
+                deadline: Instant::now() + Duration::from_secs(1),
+                cancelled: None,
+            })
             .unwrap();
     }
     let p = p.with_monthly_cap(1_000_000).unwrap();
@@ -406,6 +418,8 @@ fn recording_failure_never_transmits() {
     let p = Provider::new(Deny, MODEL, Prices::luna(), 1, 1).unwrap();
     let result = p.send(
         &mut Context {
+            cancelled: None,
+            deadline: None,
             db: &mut db,
             run_id: "",
             decision_id: "",
@@ -850,6 +864,152 @@ fn sdk_failure_classes_redact_provider_errors() -> Result<()> {
         assert_eq!(meta["http_status"], status);
         assert_eq!(meta["unsettled"], true);
         assert_ne!(totals(&db)["reserved"], 0);
+    }
+    Ok(())
+}
+
+#[test]
+fn worker_cancels_committed_reservation_before_transmission() -> Result<()> {
+    use std::cell::Cell;
+    let mut db = database();
+    let p = Provider::new(Deny, MODEL, Prices::luna(), 1, 1)?;
+    let stop = Cell::new(false);
+    let mut events = vec![];
+    let cancelled = || stop.get();
+    let mut record = |v: Value| {
+        if v["phase"] == "reserved" {
+            stop.set(true);
+        }
+        events.push(v);
+        Ok(())
+    };
+    let mut ctx = context(&mut db);
+    ctx.cancelled = Some(&cancelled);
+    ctx.record = Some(&mut record);
+    assert_eq!(
+        p.send(&mut ctx, request(), None).unwrap_err().to_string(),
+        "provider cancelled"
+    );
+    assert_eq!(events[0]["phase"], "reserved");
+    assert_eq!(events[1]["phase"], "skipped");
+    assert_eq!(events[1]["reason"], "cancelled");
+    assert_eq!(events[1]["reserved_nanousd"], 0);
+    assert_eq!(
+        db.query_row("SELECT spent FROM requests", [], |r| r.get::<_, i64>(0))?,
+        0
+    );
+    assert_eq!(totals(&db)["reserved"], 0);
+    assert!(p.backoff.lock().unwrap().is_empty());
+    Ok(())
+}
+
+#[test]
+fn expired_or_cancelled_worker_never_reserves() -> Result<()> {
+    let mut db = database();
+    let p = Provider::new(Deny, MODEL, Prices::luna(), 1, 1)?;
+    let mut ctx = context(&mut db);
+    ctx.deadline = Some(Instant::now());
+    assert_eq!(
+        p.send(&mut ctx, request(), None).unwrap_err().to_string(),
+        "provider deadline"
+    );
+    ctx.deadline = None;
+    ctx.cancelled = Some(&|| true);
+    assert_eq!(
+        p.send(&mut ctx, request(), None).unwrap_err().to_string(),
+        "provider cancelled"
+    );
+    assert_eq!(
+        db.query_row("SELECT count(*) FROM requests", [], |r| r.get::<_, i64>(0))?,
+        0
+    );
+    assert!(p.backoff.lock().unwrap().is_empty());
+    Ok(())
+}
+
+#[test]
+fn cancellation_during_sql_insert_rolls_back_before_commit() -> Result<()> {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
+    let mut db = database();
+    let p = Provider::new(Deny, MODEL, Prices::luna(), 1, 1)?;
+    let stop = Arc::new(AtomicBool::new(false));
+    let signal = stop.clone();
+    db.update_hook(Some(
+        move |_: rusqlite::hooks::Action, _: &str, table: &str, _: i64| {
+            if table == "requests" {
+                signal.store(true, Ordering::Release)
+            }
+        },
+    ));
+    let cancelled = || stop.load(Ordering::Acquire);
+    let mut ctx = context(&mut db);
+    ctx.cancelled = Some(&cancelled);
+    assert_eq!(
+        p.send(&mut ctx, request(), None).unwrap_err().to_string(),
+        "provider cancelled"
+    );
+    assert!(cancelled());
+    assert_eq!(
+        db.query_row("SELECT count(*) FROM requests", [], |r| r.get::<_, i64>(0))?,
+        0
+    );
+    assert_eq!(totals(&db)["reserved"], 0);
+    Ok(())
+}
+
+#[test]
+fn cancellation_after_dispatch_keeps_unknown_charge_and_settles_valid_usage() -> Result<()> {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
+    struct InFlight {
+        stop: Arc<AtomicBool>,
+        known: bool,
+    }
+    impl Transport for InFlight {
+        fn transmit(&self, _: &str, _: &Value, _: &str, timeout: Duration) -> Result<Value> {
+            assert!(timeout <= Duration::from_millis(500));
+            self.stop.store(true, Ordering::Release);
+            if self.known {
+                Ok(json!({"model":MODEL,"usage":{"input_tokens":10}}))
+            } else {
+                Err("provider unavailable".into())
+            }
+        }
+    }
+    for known in [false, true] {
+        let mut db = database();
+        let stop = Arc::new(AtomicBool::new(false));
+        let p = Provider::new(
+            InFlight {
+                stop: stop.clone(),
+                known,
+            },
+            MODEL,
+            Prices::luna(),
+            1,
+            1,
+        )?;
+        let cancelled = || stop.load(Ordering::Acquire);
+        let mut ctx = context(&mut db);
+        ctx.cancelled = Some(&cancelled);
+        ctx.deadline = Some(Instant::now() + Duration::from_millis(500));
+        let err = p.send(&mut ctx, request(), None).unwrap_err();
+        assert!(cancelled());
+        let budget = totals(&db);
+        if known {
+            assert_eq!(err.to_string(), "provider cancelled");
+            assert_eq!(budget["spent"], 1000);
+            assert_eq!(budget["reserved"], 0);
+            assert!(p.backoff.lock().unwrap().is_empty());
+        } else {
+            assert_eq!(budget["spent"], 0);
+            assert_ne!(budget["reserved"], 0);
+        }
     }
     Ok(())
 }
