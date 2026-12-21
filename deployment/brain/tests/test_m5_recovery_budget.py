@@ -274,6 +274,9 @@ def test_recovery_does_not_let_sql_sum_coerce_invalid_prior_money(
 ):
     assert column in {"reserved", "spent"}
     with closing(sqlite3.connect(recovery.canonical_ledger_file)) as db, db:
+        # Inject pre-existing corruption on this disposable connection only.
+        # Preflight must still reject the raw row independently of summary checks.
+        db.execute("PRAGMA ignore_check_constraints=ON")
         db.execute(
             f"UPDATE requests SET {column}=? WHERE id=?",
             (amount, "prior-openai-unknown"),
