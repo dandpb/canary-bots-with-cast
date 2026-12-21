@@ -310,6 +310,9 @@ def test_none_rejects_prior_money_before_sql_sum_can_coerce_it(
     none_plan, column, amount
 ):
     with closing(sqlite3.connect(none_plan.canonical_ledger_file)) as db, db:
+        # Inject pre-existing corruption on this disposable connection only.
+        # Preflight must still reject the raw row independently of summary checks.
+        db.execute("PRAGMA ignore_check_constraints=ON")
         db.execute(
             f"UPDATE requests SET {column}=? WHERE id=?",
             (amount, "847b421069fc4e19aeab9a1a3385c8d8"),
