@@ -8,6 +8,7 @@ Provides a read-only Windows host status check (`canary-status.py`) and its unit
 - CLI modes (`[canary-status.py]`): Supports default terminal panel output, `--json`, and `--open` (opens the world map in a browser).
 
 ## Invariants
+- Lens and ClickHouse are optional and disabled by default. Absent, created or exited containers leave the verdict unchanged while both services are inactive. The panel keeps Docker evidence in `services` and exposes `lens_enabled` in JSON. When either service is active, a missing, stopped or unhealthy peer raises `AMBER`. A concurrent failure of a required service still raises `RED`.
 - Strictly read-only: performs no writes, restarts, or bot commands (`[canary-status.py]`).
 - Deterministic exit-code contract: `0` (`GREEN`), `1` (`AMBER`), `2` (`RED`), where historical S1 digest verdicts (`deployment/wsl/runtime/digests`) are displayed without overriding live health (`[canary-status.py:EXIT_CODES]`).
 

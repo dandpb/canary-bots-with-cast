@@ -43,7 +43,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "brain/src"))
 from canary_brain.population_census import COUNTERS, MAX_AGE, choose_census
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from autostart import monitored_services
+from autostart import LENS_SERVICES, lens_enabled, monitored_services
 
 PROJECT = "canary-bots-wsl"
 GRIZZLE_ID = 65001
@@ -58,7 +58,6 @@ DEFAULT_HISTORY = (
     "/home/daniel/canary-bots-wsl/deployment/wsl/runtime/monitor-grizzle.jsonl"
 )
 MIN_PLAYERS_ONLINE = 10
-LENS_SERVICES = {"lens", "clickhouse"}
 
 # Canary 15.25 uses year-month-day; older images logged year-day-month.
 APP_TIME_PATTERN = re.compile(r"\[(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}:\d{2})")
@@ -817,14 +816,6 @@ def latest_history_state(rows):
         if row.get("xp") is not None:
             return row
     return None
-
-
-def lens_enabled(services):
-    return any(
-        service["service"] in LENS_SERVICES
-        and service["state"] not in {"created", "exited"}
-        for service in services
-    )
 
 
 def build_digest(args):

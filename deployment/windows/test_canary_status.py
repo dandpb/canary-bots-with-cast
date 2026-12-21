@@ -54,12 +54,59 @@ class EvaluateVerdict(unittest.TestCase):
     def test_exited_service_is_red(self):
         report = healthy_report()
         report["services"].append(
-            {"service": "clickhouse", "state": "exited", "health": "none",
+            {"service": "brain", "state": "exited", "health": "none",
              "status": "Exited (0) 6 days ago"})
         report = cs.evaluate(report)
         self.assertEqual(report["verdict"], "RED")
         self.assertEqual(report["exit_code"], 2)
-        self.assertTrue(any("clickhouse" in f for f in report["findings"]))
+        self.assertTrue(any("brain" in f for f in report["findings"]))
+
+    def test_optional_telemetry_off_keeps_docker_evidence_without_alerts(self):
+        for names in ((), ("lens",), ("clickhouse",), ("lens", "clickhouse")):
+            for state in ("created", "exited"):
+                with self.subTest(names=names, state=state):
+                    report = healthy_report()
+                    report["host"] = "localhost"
+                    for name in names:
+                        report["services"].append({
+                            "service": name, "state": state, "health": "none",
+                            "status": "Exited (0)" if state == "exited" else "Created",
+                        })
+                    cs.evaluate(report)
+                    self.assertFalse(report["lens_enabled"])
+                    self.assertEqual(report["exit_code"], 0)
+                    self.assertEqual(report["findings"], [])
+                    self.assertIn("Lens and ClickHouse disabled", cs.render(report))
+                    self.assertEqual(len(report["services"]), 3 + len(names))
+
+    def test_active_telemetry_needs_both_services_healthy(self):
+        for name, peer in (("lens", "clickhouse"), ("clickhouse", "lens")):
+            for state, health in ((None, None), ("exited", "none"),
+                                  ("running", "unhealthy"), ("running", "starting"),
+                                  ("running", "healthy")):
+                with self.subTest(name=name, state=state, health=health):
+                    report = healthy_report()
+                    report["services"].append(
+                        {"service": name, "state": "running", "health": "healthy"})
+                    if state:
+                        report["services"].append(
+                            {"service": peer, "state": state, "health": health,
+                             "status": state})
+                    cs.evaluate(report)
+                    self.assertTrue(report["lens_enabled"])
+                    if health == "healthy":
+                        self.assertEqual(report["verdict"], "GREEN")
+                    else:
+                        self.assertEqual(report["verdict"], "AMBER")
+                        self.assertEqual(report["exit_code"], 1)
+                        self.assertTrue(any(peer in f for f in report["findings"]))
+
+    def test_telemetry_warning_does_not_mask_game_failure(self):
+        report = healthy_report()
+        report["services"][1]["health"] = "unhealthy"
+        report["services"].append(
+            {"service": "lens", "state": "running", "health": "unhealthy"})
+        self.assertEqual(cs.evaluate(report)["verdict"], "RED")
 
     def test_unhealthy_service_is_red(self):
         report = healthy_report()
