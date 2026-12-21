@@ -1,12 +1,34 @@
 # Brain v2 offline shadow
 
-This Linux experiment runs beside the Python reference on synthetic data. It has no active mode, provider credentials, game writer, budget access or Compose service. It accepts one world and one lease per bot per process. Start a new process after either changes. The optional private journal records proposals only and is never used for recovery.
+Two Linux binaries exercise synthetic inputs against the Python reference. Neither has an active mode, game writer, credentials, provider connection or Compose service. Treat stdout as private. It can contain leases. Never forward a proposal, retry or heartbeat to the game.
 
-## Scope
+## Local fallback
 
-Feed protocol v1 solo autonomous shadow observations with already eligible offers, empty messages and no party. The Rust worker validates a bounded subset of the Python schema (32 KiB, at most 32 unique candidates, 24 nearby objects, 4096 bots, native integer widths). It rejects stale sequences and regressing timestamps or generations. It skips dead bots and running objectives. Below 20 potions it prefers resupply, then hunt, then retreat. Otherwise hunt comes first. It picks the first matching offer and keeps the original expiry. Library callers can simulate delay via `step_after`. CLI replay assumes zero simulated delay.
+`brain-v2` accepts protocol v1 solo autonomous shadow observations with eligible offers, empty messages and no party. The worker validates a bounded subset of the Python schema (32 KiB, 32 unique candidates, 24 nearby objects, 4096 bots, native integer widths). One process owns one world. Opaque leases stay pinned. Native leases have the form `world:bot:generation[:awake_epoch]`. A generation change needs a higher sequence. A new positive awake epoch can reset the sequence and generation of a previous positive epoch. Captured time cannot regress.
 
-The output is a shadow envelope with a reason and an optional deterministic proposal. Do not forward these receipts to the game. Standard output includes the simulated lease. Use synthetic input only. The experiment stops before learned hunt selection, supervision, model calls, dialogue, tactical combat, execution and outcomes. Its Python reference shares the worker's protocol, local fallback and intent builder. Neither benchmark exercises an entire running Brain.
+Dead bots and running objectives are skipped. Below 20 potions the fallback prefers resupply, then hunt, then retreat. Otherwise hunt comes first. It selects the first matching offer with its original expiry. The library can simulate delay via `step_after`. The Python fallback benchmark uses fixed synthetic leases and measures proposal generation before learning.
+
+## Learning and receipt replay
+
+`brain-replay` consumes one NDJSON event per line, with a 32 KiB cap. It defaults to an in-memory session. Use `--new FILE` to create a private SQLite replay and `--resume FILE` to reopen it. Use a dedicated private directory. One transaction covers each event. Invalid input returns an invalid verdict. Storage errors terminate the process.
+
+| Event | Contract |
+| --- | --- |
+| observe | Supply a solo awake shadow observation, nondecreasing virtual seconds in `at`, and uniform draws `draw.explore` and `draw.pick` in [0,1). Optional `preferred` replays a model suggestion. `frozen` disables learning. `delay_ms` simulates latency. Use native hunt IDs such as `hunt:1`. |
+| receipt | Match a protocol outcome against the synthetic world, bot and action ID at time `at`. Confirmation changes recency once. Terminal rewards, route guards and pending cleanup commit together. Repeated terminal receipts are ignored. |
+| tick | At virtual time `at`, return a simulated heartbeat and due retries. Up to three sends use the same ID before status queries. The pending limit models a ten-bot pilot. |
+| inspect | Return the statistics for `bot` and `context` plus recent confirmed hunts. |
+| checkpoint, rollback | Save or restore all learning records by `name`. Commands, receipts, supervision and money stay outside the rollback. |
+| admit | Independently check a recorded Decisions answer or Responses tool call with `snapshot`, `latest`, `game_ms`, `response` and optional `message_id`. This checks eligibility only. |
+| reserve, settle, usage, budget | Simulate integer nanodollars, a fixed USD 50 cap, optional run limits and the existing Luna price fixture. Months are explicit. Unknown usage leaves the reservation open. |
+
+See [the differential runner](parity.py) for executable inputs. It drives Python Controller.handle with a list sink, a scripted model, virtual clocks and shared random draws. It compares intents except generated action IDs, veto reasons, context, selection probabilities, exploration, terminal effects, recent actions and learned statistics. Timings cover different layers and cannot estimate whole-worker speedup.
+
+`--from-v1 SOURCE NEW_FILE` reads a **closed, private synthetic Python Store snapshot** and imports its bandit-v1 policies, recent hunts and raw requests into a new replay. It checks monthly totals if present and audits the new ledger. An interrupted or failed import can leave an unusable destination. Use a fresh filename. This rehearsal assumes a single state and budget file. It does not transfer pending commands, active episodes, conversations, operator state, checkpoints or separate recording databases.
+
+## Remaining migration
+
+Live providers and gateway authorization, dialogue and plans, party and tactical decisions, operator supervision and monitoring, production IPC and native admission, telemetry, recording and visual replay, complete state transfer, packaging and pilot validation remain on Python. Keep deployment unchanged until the whole Rust worker is verified and a rollback is rehearsed.
 
 ## Reproduce on Linux
 
@@ -15,11 +37,13 @@ From deployment/brain, use the locked Python development dependencies in a virtu
 ```sh
 cargo test --release --locked --manifest-path v2/Cargo.toml
 python v2/socket_check.py
+TMPDIR=/dev/shm python v2/migration_check.py
+TMPDIR=/dev/shm python v2/parity.py --bots 10 --rounds 240
 python v2/benchmark.py --rounds 100
 python -c 'import sys; sys.path.insert(0,"v2"); from benchmark import batch; sys.stdout.buffer.write(batch(10,1))' | v2/target/release/brain-v2
 ```
 
-The CLI reads one JSON object per line. Optional `--journal NEW_FILE` exclusively creates a SQLite file. Optional `--socket-dir NEW_DIR` creates a private directory and receives Unix datagrams on shadow.sock until stopped. Results still go to stdout. Drain stdout continuously to avoid backpressure. The socket check uses a temporary directory and compares first deliveries and duplicates.
+The brain-v2 CLI reads one JSON object per line. Optional `--journal NEW_FILE` exclusively creates a SQLite file. Optional `--socket-dir NEW_DIR` creates a private directory and receives Unix datagrams on shadow.sock until stopped. Results still go to stdout. Drain stdout continuously to avoid backpressure. The socket check uses a temporary directory and compares first deliveries and duplicates.
 
 To compare ledger versions, run these commands from **the repository root** with the same virtual environment. Inspect the selected base before running its Python code.
 

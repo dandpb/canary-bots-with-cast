@@ -1,4 +1,10 @@
 //! Offline, single-world shadow of the autonomous awake fallback. No game writer.
+mod admission;
+mod import;
+pub mod learning;
+mod ledger;
+mod pending;
+pub mod session;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 
@@ -22,12 +28,12 @@ struct Observation {
     #[serde(default)]
     autonomous: bool,
     bot: Bot,
-    party: Option<serde_json::Value>,
+    party: Option<admission::Party>,
     actions: Vec<Candidate>,
     #[serde(default)]
     nearby: Vec<serde_json::Map<String, serde_json::Value>>,
     #[serde(default)]
-    messages: Vec<serde_json::Value>,
+    messages: Vec<admission::Message>,
 }
 fn one() -> u8 {
     1
@@ -45,11 +51,9 @@ struct Bot {
     id: u64,
     name: String,
     level: u32,
-    #[serde(rename = "vocation")]
-    _vocation: u32,
+    vocation: u32,
     state: String,
-    #[serde(rename = "position")]
-    _position: [i32; 3],
+    position: [i32; 3],
     health: u8,
     mana: u8,
     potions: u32,
@@ -106,14 +110,17 @@ fn identifier(s: &str) -> bool {
 
 impl Observation {
     fn validate(&self) -> bool {
+        self.party.is_none() && self.messages.is_empty() && self.autonomous && self.valid_shadow()
+    }
+    fn valid_shadow(&self) -> bool {
         let bot = &self.bot;
         let mut ids = HashSet::new();
         self.version == 1
             && self.kind == "observation"
             && self.mode == "shadow"
-            && self.party.is_none()
-            && self.messages.is_empty()
-            && self.autonomous
+            && self.party.as_ref().is_none_or(|p| p.valid())
+            && self.messages.len() <= 8
+            && self.messages.iter().all(|m| m.valid())
             && identifier(&self.world)
             && identifier(&self.lease)
             && bot.id > 0
@@ -149,10 +156,73 @@ impl Observation {
     }
 }
 
+#[derive(Debug, Serialize, Deserialize)]
+struct Cursor {
+    sequence: u64,
+    captured_ms: u64,
+    generation: u64,
+    lease: String,
+    // Native awake sessions start a fresh sequence on each admission.
+    epoch: Option<u64>,
+}
+impl Cursor {
+    fn from_packet(o: &Observation) -> Result<Self, &'static str> {
+        let prefix = format!("{}:", o.world);
+        let epoch = if let Some(rest) = o.lease.strip_prefix(&prefix) {
+            let mut parts = rest.split(':');
+            if parts.next() != Some(o.bot.id.to_string().as_str())
+                || parts.next() != Some(o.objective_generation.to_string().as_str())
+            {
+                return Err("invalid_lease");
+            }
+            let epoch = parts
+                .next()
+                .map(str::parse::<u64>)
+                .transpose()
+                .map_err(|_| "invalid_lease")?
+                .unwrap_or(0);
+            if parts.next().is_some() {
+                return Err("invalid_lease");
+            }
+            Some(epoch)
+        } else {
+            None
+        };
+        Ok(Self {
+            sequence: o.sequence,
+            captured_ms: o.captured_ms,
+            generation: o.objective_generation,
+            lease: o.lease.clone(),
+            epoch,
+        })
+    }
+
+    fn advances(&self, prev: &Self) -> Result<bool, &'static str> {
+        if self.captured_ms < prev.captured_ms {
+            return Ok(false);
+        }
+        if self.lease != prev.lease {
+            match (prev.epoch, self.epoch) {
+                (Some(old), Some(new)) if new > old && old > 0 => return Ok(true),
+                (Some(old), Some(new)) if old == new && self.generation > prev.generation => {}
+                _ => return Err("lease_changed"),
+            }
+        }
+        Ok(self.sequence > prev.sequence && self.generation >= prev.generation)
+    }
+
+    fn action_id(&self, bot: u64) -> String {
+        match self.epoch {
+            Some(epoch) => format!("shadow-{bot}-{epoch}-{}", self.sequence),
+            None => format!("shadow-{bot}-{}", self.sequence),
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct Brain {
     world: Option<String>,
-    last: HashMap<u64, (u64, u64, u64, String)>,
+    last: HashMap<u64, Cursor>,
 }
 
 impl Brain {
@@ -169,29 +239,20 @@ impl Brain {
         if !o.validate() {
             return Err("unsupported");
         }
+        let next = Cursor::from_packet(&o)?;
         if self.world.get_or_insert_with(|| o.world.clone()) != &o.world {
             return Err("world_changed");
         }
         let id = o.bot.id;
-        if let Some((seq, at, generation, lease)) = self.last.get(&id) {
-            if *lease != o.lease {
-                return Err("lease_changed");
-            }
-            if *seq >= o.sequence || *at > o.captured_ms || *generation > o.objective_generation {
+        if let Some(prev) = self.last.get(&id) {
+            if !next.advances(prev)? {
                 return Ok(skip("stale"));
             }
         } else if self.last.len() >= MAX_BOTS {
             return Err("roster_full");
         }
-        self.last.insert(
-            id,
-            (
-                o.sequence,
-                o.captured_ms,
-                o.objective_generation,
-                o.lease.clone(),
-            ),
-        );
+        let action_id = next.action_id(id);
+        self.last.insert(id, next);
         if !o.bot.alive || o.bot.objective_running {
             return Ok(skip("unavailable"));
         }
@@ -209,7 +270,7 @@ impl Brain {
                 version: 1,
                 kind: "intent",
                 world: o.world,
-                action_id: format!("shadow-{id}-{}", o.sequence),
+                action_id,
                 bot_id: id,
                 lease: o.lease,
                 objective_generation: o.objective_generation,
