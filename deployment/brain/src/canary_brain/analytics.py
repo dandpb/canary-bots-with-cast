@@ -178,6 +178,7 @@ def _unavailable_usage() -> dict[str, Any]:
         "available": False,
         "totals": dict.fromkeys(_usage_totals(Counter())),
         "endpoints": [],
+        "models": [],
         "buckets": [],
         "budget": {
             "month": None,
@@ -210,12 +211,16 @@ def _usage(
                 WHEN q.endpoint = 'responses' OR q.endpoint LIKE '%:responses%' THEN 'responses'
                 ELSE 'other'
             END AS endpoint,
+            CASE WHEN json_extract(r.data,'$.route') IN (
+                'gpt-6-luna · SDK', 'gemini-decision-2 · SDK',
+                'gpt-6-luna · LiteLLM', 'gemini-decision-2 · LiteLLM'
+            ) THEN json_extract(r.data,'$.route') ELSE 'Outros ou sem identificação' END AS route,
             q.spent, q.reserved, r.data AS diagnostic,
             json_extract(r.data, '$.error') AS error
           FROM requests q LEFT JOIN records r ON r.kind='request' AND r.key=q.id
           WHERE q.month BETWEEN :first AND :last AND q.created >= :start AND q.created <= :now
         )
-        SELECT bucket, endpoint, count(*) AS attempts, count(spent) AS settled,
+        SELECT bucket, endpoint, route, count(*) AS attempts, count(spent) AS settled,
             count(*)-count(spent) AS unsettled, count(error) AS recorded_errors,
             sum(CASE WHEN lower(error) LIKE '%timeout%' THEN 1 ELSE 0 END) AS timeouts,
             coalesce(sum(spent),0) AS spent_nanousd,
@@ -227,11 +232,12 @@ def _usage(
             sum(CASE WHEN json_type(diagnostic,'$.elapsed_ms')='integer'
                 THEN json_extract(diagnostic,'$.elapsed_ms') ELSE 0 END) AS elapsed_total,
             count(CASE WHEN json_type(diagnostic,'$.elapsed_ms')='integer' THEN 1 END) AS elapsed_samples
-        FROM requests_in_window GROUP BY bucket,endpoint
+        FROM requests_in_window GROUP BY bucket,endpoint,route
         """,
         params,
     )
     total: Counter[str] = Counter()
+    by_model: dict[str, Counter[str]] = defaultdict(Counter)
     by_endpoint: dict[str, Counter[str]] = {
         endpoint: Counter() for endpoint in ("decisions", "responses", "other")
     }
@@ -242,6 +248,7 @@ def _usage(
         # A request exactly on the right edge belongs to the last bucket.
         counts = Counter({name: row[name] for name in USAGE_COLUMNS})
         total.update(counts)
+        by_model[row["route"]].update(counts)
         by_endpoint[row["endpoint"]].update(counts)
         buckets[min(row["bucket"], len(buckets) - 1)].setdefault(
             row["endpoint"], Counter()
@@ -257,6 +264,10 @@ def _usage(
     return {
         "available": True,
         "totals": _usage_totals(total),
+        "models": [
+            {"route": route, **_usage_totals(counts)}
+            for route, counts in sorted(by_model.items())
+        ],
         "endpoints": [
             {"endpoint": endpoint, **_usage_totals(counts)}
             for endpoint, counts in by_endpoint.items()

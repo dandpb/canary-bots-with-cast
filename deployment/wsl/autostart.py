@@ -66,6 +66,38 @@ def inspect_project():
     return containers
 
 
+GATEWAYS = {"litellm", "litellm-db", "litellm-redis", "litellm-decisions"}
+
+
+def required_services(containers):
+    required = set(DEPENDENCIES)
+    if "brain" not in containers:
+        return required
+    identifier, _, state = containers["brain"]
+    if state["Status"] != "running":
+        return required - GATEWAYS
+    # The worker may use a cutover override. Inspect its actual mounted config
+    # without copying credentials, bot rosters or endpoint URLs into the logs.
+    result = docker(
+        "exec",
+        identifier,
+        "python",
+        "-c",
+        "import json; w=json.load(open('/etc/canary-brain/worker.json')); "
+        "print(w.get('provider','openai'), int(bool(w.get('decision2')) or "
+        "any('litellm-decisions' in (w.get(k) or {}).get('base_url','') "
+        "for k in ('gateway','responses_gateway'))))",
+    )
+    if result.returncode:
+        raise ValueError("Worker configuration unavailable")
+    provider, decisions = result.stdout.split()
+    if provider in ("openai", "native", "fake"):
+        return required - GATEWAYS
+    if provider != "litellm":
+        raise ValueError("Unknown worker provider")
+    return required if decisions == "1" else required - {"litellm-decisions"}
+
+
 def recover_boot_failure(identifier, policy, state):
     # Docker records a start error for failed mounts and runtime setup. A clean
     # manual stop has no start error and stays stopped under unless-stopped.
@@ -108,9 +140,10 @@ def wait_until_ready(timeout=30 * 60):
     while time.monotonic() < deadline:
         try:
             containers = inspect_project()
+            required = required_services(containers)
             ready = set()
             for service, dependencies in DEPENDENCIES.items():
-                if service not in containers:
+                if service not in containers or service not in required:
                     continue
                 identifier, policy, state = containers[service]
                 healthy = state["Health"]["Status"] if "Health" in state else "ready"
@@ -127,10 +160,10 @@ def wait_until_ready(timeout=30 * 60):
                 for service, container in containers.items()
             }
             if previous != states:
-                missing = sorted(DEPENDENCIES.keys() - ready)
+                missing = sorted(required - ready)
                 log.info("Waiting for %s", missing or "protocol checks")
                 previous = states
-            if ready == DEPENDENCIES.keys() and endpoints_ready():
+            if ready == required and endpoints_ready():
                 with urlopen("http://127.0.0.1:8091/", timeout=5) as response:
                     if response.status == 200:
                         log.info(

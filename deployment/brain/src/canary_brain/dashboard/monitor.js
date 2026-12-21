@@ -355,6 +355,17 @@ function renderBrain() {
     ? `Rodízio de ${configuration.awake_autonomy_percent}% · ${fmt(configuration.max_awake_bots)} vagas simultâneas`
     : "");
   renderChart($("brain-chart"), available ? usage.buckets : null);
+  renderList("brain-models", (available ? usage.models ?? [] : []).map((item) => listRow(
+    item.route,
+    cents(item.spent_nanousd),
+    [
+      plural(item.attempts, "chamada", "chamadas"),
+      `${fmt(item.input_tokens)} tokens de entrada · ${fmt(item.output_tokens)} de saída`,
+      item.avg_latency_ms != null ? `${fmt(item.avg_latency_ms)} ms em média` : null,
+      plural(item.recorded_errors, "erro", "erros"),
+      item.unsettled ? `${fmt(item.unsettled)} sem liquidação` : null,
+    ].filter(Boolean).join(" · "),
+  )), available ? "Sem dados por modelo no período." : "Gasto indisponível");
   renderList("brain-endpoints", (available ? usage.endpoints : []).map((item) => listRow(
     label(item.endpoint, { decisions: "Decisions", responses: "Responses", other: "Outros" }),
     `${fmt(item.attempts)} · ${cents(item.spent_nanousd)}`,

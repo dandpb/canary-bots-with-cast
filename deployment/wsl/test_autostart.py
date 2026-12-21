@@ -41,6 +41,7 @@ def test_slow_desktop_then_delayed_login_and_brain(clock, monkeypatch):
         return healthy()
 
     monkeypatch.setattr(boot, "inspect_project", inventory)
+    monkeypatch.setattr(boot, "required_services", lambda _: set(boot.DEPENDENCIES))
     boot.endpoints_ready.side_effect = [False, True, True]
     from unittest.mock import MagicMock
 
@@ -54,6 +55,7 @@ def test_slow_desktop_then_delayed_login_and_brain(clock, monkeypatch):
 
 @pytest.mark.parametrize("role", ["monitor", "monitor-snapshot", "eve", "database"])
 def test_missing_service_is_not_ready(clock, monkeypatch, role):
+    monkeypatch.setattr(boot, "required_services", lambda _: set(boot.DEPENDENCIES))
     services = healthy()
     del services[role]
     monkeypatch.setattr(boot, "inspect_project", lambda: services)
@@ -63,6 +65,7 @@ def test_missing_service_is_not_ready(clock, monkeypatch, role):
 
 
 def test_respect_manual_stop_and_order(clock, monkeypatch):
+    monkeypatch.setattr(boot, "required_services", lambda _: set(boot.DEPENDENCIES))
     services = healthy()
     services["database"][2].update(Status="exited")
     services["game"][2].update(Status="exited", Error="mount unavailable")
@@ -101,3 +104,29 @@ def test_ambiguous_service_rejected(clock):
     ]
     with pytest.raises(ValueError, match="Ambiguous"):
         boot.inspect_project()
+
+
+@pytest.mark.parametrize(
+    "worker,optional",
+    [
+        ("openai 1", boot.GATEWAYS),
+        ("native 0", boot.GATEWAYS),
+        ("litellm 0", {"litellm-decisions"}),
+        ("litellm 1", set()),
+    ],
+)
+def test_gateway_requirements_follow_worker(clock, monkeypatch, worker, optional):
+    from unittest.mock import MagicMock
+
+    services = healthy()
+    for role in optional:
+        services[role][2].update(Status="exited", Error="mount failure")
+    monkeypatch.setattr(boot, "inspect_project", lambda: services)
+    boot.docker.side_effect = None
+    boot.docker.return_value = SimpleNamespace(returncode=0, stdout=worker)
+    response = MagicMock()
+    response.__enter__.return_value.status = 200
+    boot.urlopen.side_effect = [response]
+    assert boot.required_services(services) == set(boot.DEPENDENCIES) - optional
+    assert boot.wait_until_ready(10) == 0
+    assert all(call.args[0] == "exec" for call in boot.docker.call_args_list)

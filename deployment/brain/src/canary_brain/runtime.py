@@ -10,10 +10,10 @@ import socket
 import sqlite3
 import stat
 import time
+from contextlib import AsyncExitStack
 from pathlib import Path
 from typing import Any, Literal
 
-from openai import AsyncOpenAI
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from . import tracing
@@ -21,8 +21,9 @@ from .analytics import Analytics
 from .benchmark_stops import Stops, TelemetryTail
 from .combined import CombinedPolicy
 from .controller import Controller
-from .decision2 import Decision2, Decision2Config, OrderRouter
-from .gateway import GatewayConfiguration, GatewayProvider
+from .decision2 import Decision2Config
+from .gateway import GatewayConfiguration
+from .llm.router import build_routes
 from .operator_http import OperatorServer, monitor_details
 from .provider import Provider
 from .recording import (
@@ -35,7 +36,6 @@ from .recording import (
 )
 from .store import USD, Store
 from .supervised_native import SupervisedNative
-from .testing import FakeProvider
 
 
 class MonitorSources(BaseModel):
@@ -134,14 +134,23 @@ class Configuration(BaseModel):
             raise ValueError(
                 "LiteLLM participant requires an explicit gateway configuration"
             )
-        if self.decision2 and (
-            self.provider != "litellm"
-            or self.gateway is None
-            or self.gateway.decision_api != "decisions"
-            or self.recording is not None
-            or self.benchmark_supervision
-        ):
-            raise ValueError("Decision 2 requires a normal LiteLLM Decisions worker")
+        if self.provider == "openai" and self.gateway is not None:
+            raise ValueError("direct OpenAI cannot use a gateway mapping")
+        if self.decision2:
+            direct = (
+                self.provider == "openai"
+                and self.decision2.configuration_sha256 is None
+            )
+            proxy = (
+                self.provider == "litellm"
+                and self.gateway is not None
+                and self.gateway.decision_api == "decisions"
+                and self.decision2.configuration_sha256 is not None
+            )
+            if not (direct or proxy) or self.recording or self.benchmark_supervision:
+                raise ValueError(
+                    "Decision 2 requires direct SDKs or a pinned LiteLLM Decisions worker outside benchmarks"
+                )
         if self.responses_gateway is not None and (
             self.provider != "litellm"
             or self.gateway is None
@@ -261,10 +270,7 @@ async def run(configuration: Configuration, stop: asyncio.Event | None = None) -
     )
     transport: asyncio.DatagramTransport | None = None
     controller: Controller | None = None
-    client: AsyncOpenAI | None = None
-    responses_client: AsyncOpenAI | None = None
-    order_client: AsyncOpenAI | None = None
-    orders: OrderRouter | None = None
+    clients = AsyncExitStack()
     operator: OperatorServer | None = None
     recorder: Recorder | None = None
     benchmark_stops: Stops | None = None
@@ -336,81 +342,15 @@ async def run(configuration: Configuration, stop: asyncio.Event | None = None) -
         )
         fast_slots = min(max(3, max_active_bots), 10)
         planning_slots = 3 if configuration.dynamic_human_party else 1
-        if configuration.provider == "openai":
-            if configuration.credential_file is None:
-                raise ValueError("OpenAI provider requires a private credential file")
-            client = AsyncOpenAI(
-                api_key=read_credential(configuration.credential_file),
-                max_retries=0,
-                base_url="https://api.openai.com/v1",
-                timeout=45,
-            )
-            provider: Provider | FakeProvider = Provider(
-                ledger,
-                client,
-                configuration.decision_timeout,
-                recorder=recorder,
-                run_cap=configuration.run_cap_nanousd,
-                fast_slots=fast_slots,
-                planning_slots=planning_slots,
-            )
-        elif configuration.provider == "litellm":
-            if configuration.credential_file is None or configuration.gateway is None:
-                raise ValueError(
-                    "LiteLLM requires a private gateway credential and model mapping"
-                )
-            key = read_credential(configuration.credential_file, "LITELLM_API_KEY")
-            client = AsyncOpenAI(
-                api_key=key,
-                base_url=configuration.gateway.base_url,
-                max_retries=0,
-                timeout=45,
-            )
-            if configuration.decision2:
-                mapping = configuration.decision2.gateway()
-                order_client = AsyncOpenAI(
-                    api_key=key, base_url=mapping.base_url, max_retries=0, timeout=2
-                )
-                orders = OrderRouter(
-                    configuration.decision2,
-                    Decision2(
-                        ledger,
-                        order_client,
-                        gateway=mapping,
-                        fast_slots=1,
-                    ),
-                )
-            responses = None
-            if configuration.responses_gateway is not None:
-                responses_client = AsyncOpenAI(
-                    api_key=key,
-                    base_url=configuration.responses_gateway.base_url,
-                    max_retries=0,
-                    timeout=45,
-                )
-                responses = GatewayProvider(
-                    ledger,
-                    responses_client,
-                    configuration.decision_timeout,
-                    gateway=configuration.responses_gateway,
-                    recorder=recorder,
-                    run_cap=configuration.run_cap_nanousd,
-                    fast_slots=fast_slots,
-                    planning_slots=planning_slots,
-                )
-            provider = GatewayProvider(
-                ledger,
-                client,
-                configuration.decision_timeout,
-                gateway=configuration.gateway,
-                responses=responses,
-                recorder=recorder,
-                run_cap=configuration.run_cap_nanousd,
-                fast_slots=fast_slots,
-                planning_slots=planning_slots,
-            )
-        else:
-            provider = FakeProvider()
+        provider, orders = build_routes(
+            configuration,
+            ledger,
+            recorder,
+            clients,
+            read_credential,
+            fast_slots=fast_slots,
+            planning_slots=planning_slots,
+        )
 
         def send(packet: dict[str, Any]) -> None:
             encoded = json.dumps(
@@ -695,12 +635,7 @@ async def run(configuration: Configuration, stop: asyncio.Event | None = None) -
         if transport is not None:
             transport.close()
             endpoint.unlink(missing_ok=True)
-        if client is not None:
-            await client.close()
-        if responses_client is not None:
-            await responses_client.close()
-        if order_client is not None:
-            await order_client.close()
+        await clients.aclose()
         await asyncio.to_thread(tracing.shutdown_bounded)
         if recorder is not None:
             close_failed = await asyncio.to_thread(recorder.close) is False

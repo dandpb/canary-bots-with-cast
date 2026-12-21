@@ -21,8 +21,10 @@ a partir de uma cópia local. Ela abre o Docker Desktop se necessário e executa
 [autostart.py](autostart.py), instalado como
 `~/.local/share/canary-autostart/start.py` no Ubuntu WSL. Use limite de 35 minutos
 na tarefa, duas repetições com intervalo de três minutos e apenas uma instância.
-O verificador aguarda até 30 minutos, confere os 11 serviços da instalação com
-Eve e Observatório, depois o login, a porta do jogo e a API do Brain. Consulte
+O verificador aguarda até 30 minutos e confere os serviços com Eve e Observatório.
+Ele consulta o worker em execução para incluir apenas os gateways necessários.
+Atualize também a cópia de `start.py` ao migrar. Por fim confere o login, a porta
+do jogo e a API do Brain. Consulte
 `startup.log` ao lado do script no Ubuntu. Apenas falhas de partida com erro do
 Docker e política de reinício são repetidas. Uma parada manual limpa permanece
 válida. O logon depende da máquina ligada e da sessão do usuário.
@@ -324,6 +326,13 @@ docker compose -p canary-bots-wsl --env-file "$lens_dir/.env" \
   -f "$lens_dir/compose.yaml" -f "$lens_override" --profile lens \
   stop lens clickhouse
 ```
+
+## Brain com SDKs diretos
+
+Para uma instalação nova com modelos, use `python3 setup.py --llm`.
+O [guia dos SDKs diretos](../brain/SETUP.pt-BR.md#sdks-diretos) descreve
+as chaves, o perfil `ai`, a validação e a reversão. Sem a opção, uma instalação
+nova continua em `native`, sem chamadas pagas. O setup preserva workers existentes.
 
 ## Gateway LiteLLM no mesmo projeto
 

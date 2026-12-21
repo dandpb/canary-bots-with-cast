@@ -180,7 +180,7 @@ services:
     volumes:
       - gateway-grants:/run/canary-grants
       - /home/daniel/canary-bots-wsl/deployment/wsl/runtime/config/worker.json:/etc/canary-brain/worker.json:ro
-      - /home/daniel/canary-bots-wsl/deployment/wsl/runtime/secrets/litellm-client.env:/etc/canary-brain/litellm-client.env:ro
+      - /home/daniel/canary-bots-wsl/deployment/wsl/runtime/secrets/${CANARY_BRAIN_KEY_FILE:-litellm-client.env}:/etc/canary-brain/${CANARY_BRAIN_KEY_FILE:-litellm-client.env}:ro
       - brain-socket:/run/canary-brain-wsl
       - brain-state:/var/lib/canary-brain
   web:
