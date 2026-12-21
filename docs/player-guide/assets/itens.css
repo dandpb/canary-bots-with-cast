@@ -1,6 +1,6 @@
 .item-filters {
   display: grid;
-  grid-template-columns: 2fr repeat(3, minmax(0, 1fr));
+  grid-template-columns: 2fr repeat(4, minmax(0, 1fr));
   gap: 1rem;
 }
 .item-filters label { display: grid; gap: .25rem; font-weight: 650; }
