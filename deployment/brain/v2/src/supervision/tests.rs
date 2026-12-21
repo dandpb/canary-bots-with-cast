@@ -661,3 +661,127 @@ fn observing_alone_writes_no_persistent_state_and_reset_invalidates_tokens() {
     sup.observe(&s).unwrap();
     assert!(sup.end_chat(&chat, "hold", "Resposta antiga.").is_err());
 }
+
+fn pending_retreat(db: &Connection, action: &str) {
+    episode(db, action, "retreat");
+    put(db,"pending",action,&json!({"intent":{"action_id":action,"world":"A","bot_id":7,"candidate_id":"retreat","objective_generation":1}})).unwrap();
+}
+
+fn arrival_metrics() -> Value {
+    json!({"retreat_arrived":1.0,"retreat_protected":1.0,
+           "retreat_x":102.0,"retreat_y":97.0,"retreat_z":7.0,
+           "temple_x":100.0,"temple_y":100.0,"temple_z":7.0})
+}
+
+#[test]
+fn delayed_arrival_cannot_block_a_later_objective() {
+    let db = database();
+    let (sup, mut s) = fixture(&db);
+    pending_retreat(&db, "home");
+    s["objective_generation"] = json!(3);
+    s["bot"]["state"] = json!("IDLE");
+    s["bot"]["objective_running"] = json!(false);
+    s["nearby"] = json!([]);
+    sup.observe(&s).unwrap();
+    receipt(
+        &sup,
+        "home",
+        "completed",
+        "temple_reached",
+        arrival_metrics(),
+    );
+    assert!(offered(&sup.offers(&s, false).unwrap(), "retreat"));
+}
+
+#[test]
+fn protected_arrival_does_not_restart_retreat_on_the_temple_stairs() {
+    let db = database();
+    let (mut sup, mut s) = fixture(&db);
+    s["bot"]["objective"] = json!("retreat");
+    s["bot"]["state"] = json!("IDLE");
+    s["bot"]["position"] = json!([102, 97, 7]);
+    s["nearby"] = json!([]);
+    sup.observe(&s).unwrap();
+    pending_retreat(&db, "home");
+    receipt(
+        &sup,
+        "home",
+        "completed",
+        "temple_reached",
+        arrival_metrics(),
+    );
+    s["bot"]["objective"] = json!("follow");
+    s["bot"]["objective_running"] = json!(false);
+    for (seconds, position) in [
+        (1., json!([103, 98, 8])),
+        (8., json!([104, 98, 7])),
+        (15., json!([100, 100, 7])),
+        (22., json!([103, 98, 8])),
+    ] {
+        sup.at = 10_000. + seconds;
+        s["bot"]["position"] = position;
+        sup.observe(&s).unwrap();
+        let offers = sup.offers(&s, false).unwrap();
+        assert!(
+            !offered(&offers, "retreat"),
+            "redundant retreat at {seconds}s"
+        );
+        assert!(offered(&offers, "hunt:1") && offered(&offers, "resupply"));
+    }
+    // Retry by explicit operator request still requires a real native offer.
+    assert!(request(sup.command(7, "retreat", &Value::Null).unwrap()).retry_retreat);
+    assert!(offered(&sup.offers(&s, true).unwrap(), "retreat"));
+    for (pointer, value) in [
+        ("/bot/health", json!(79)),
+        ("/bot/state", json!("COMBAT")),
+        ("/bot/objective_running", json!(true)),
+        ("/nearby", json!([{"id":11}])),
+        ("/bot/position", json!([107, 100, 7])),
+        ("/bot/position", json!([100, 100, 9])),
+        ("/objective_generation", json!(3)),
+        ("/world", json!("other")),
+    ] {
+        let mut changed = s.clone();
+        *changed.pointer_mut(pointer).unwrap() = value;
+        assert!(
+            offered(&sup.offers(&changed, false).unwrap(), "retreat"),
+            "{pointer}"
+        );
+    }
+    let mut party = s.clone();
+    party["party"] = json!({"leader_id":9});
+    assert!(offered(&sup.offers(&party, false).unwrap(), "retreat"));
+    sup.at = 10_045.;
+    assert!(offered(&sup.offers(&s, false).unwrap(), "retreat"));
+}
+
+#[test]
+fn retreat_guard_needs_a_correlated_protected_arrival() {
+    for (status, reason, field, value) in [
+        ("accepted", "temple_reached", "retreat_arrived", json!(1)),
+        ("failed", "objective_timeout", "retreat_arrived", json!(1)),
+        ("completed", "party_rejoined", "retreat_arrived", json!(1)),
+        ("completed", "temple_reached", "retreat_arrived", json!(0)),
+        ("completed", "temple_reached", "retreat_protected", json!(0)),
+        ("completed", "temple_reached", "temple_y", Value::Null),
+        ("completed", "temple_reached", "temple_x", json!(100.5)),
+        ("completed", "temple_reached", "retreat_z", json!(8)),
+        ("completed", "temple_reached", "retreat_y", json!(104)),
+    ] {
+        let db = database();
+        let (sup, mut s) = fixture(&db);
+        pending_retreat(&db, "home");
+        let mut m = json!({"retreat_arrived":1,"retreat_protected":1,
+            "retreat_x":100,"retreat_y":100,"retreat_z":7,
+            "temple_x":100,"temple_y":100,"temple_z":7});
+        m[field] = value;
+        receipt(&sup, "home", status, reason, m);
+        s["bot"]["state"] = json!("IDLE");
+        s["bot"]["objective_running"] = json!(false);
+        s["nearby"] = json!([]);
+        assert!(
+            offered(&sup.offers(&s, false).unwrap(), "retreat"),
+            "{status} {reason} {field}"
+        );
+    }
+}

@@ -145,19 +145,18 @@ impl Worker {
         if self.game_now().max(number(&latest["captured_ms"]) as f64) > expires as f64 {
             return Ok(Err("expired"));
         }
-        if latest["autonomous"] == true && leader(latest) == 0 {
-            if q.operator.is_none() && self.supervisor().managed(b)? {
-                return Ok(Err("blocked_by_supervision"));
-            }
-            let offers = self
-                .supervisor()
-                .offers(latest, q.operator.is_some_and(|r| r.retry_retreat))?;
-            if !offered(&offers, q.candidate) {
-                return Ok(Err("blocked_by_supervision"));
-            }
+        let offers = self
+            .supervisor()
+            .offers(latest, q.operator.is_some_and(|r| r.retry_retreat))?;
+        if latest["autonomous"] == true
+            && leader(latest) == 0
+            && ((q.operator.is_none() && self.supervisor().managed(b)?)
+                || !offered(&offers, q.candidate))
+        {
+            return Ok(Err("blocked_by_supervision"));
         }
         if let Some(awake) = q.awake
-            && !offered(&self.automatic(latest, awake)?, q.candidate)
+            && !offered(&self.automatic(offers, awake), q.candidate)
         {
             return Ok(Err("candidate_no_longer_eligible"));
         }
@@ -445,6 +444,60 @@ mod tests {
             bridge: true,
             operator: None,
         })
+    }
+
+    #[test]
+    fn retreat_reopens_as_soon_as_the_bot_leaves_the_temple() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let mut w = fixture(root.path())?;
+        let peer = UnixDatagram::bind(&w.endpoint.peer)?;
+        peer.set_nonblocking(true)?;
+        let mut o = json!({
+            "version":1, "type":"observation", "world":"local","mode":"active",
+            "autonomous":true,"party":null,"lease":"solo","sequence":1,"objective_generation":1,
+            "captured_ms":1000,"nearby":[],"messages":[],
+            "bot":{"id":7,"name":"Test","level":80,"vocation":1,"state":"IDLE",
+                "position":[120,100,7],"health":80,"mana":70,"xp":100,"potions":40,
+                "alive":true,"objective":"follow","objective_running":false,"objective_defeats":0},
+            "actions":[{"id":"continue","action":"continue","description":"wait","ttl_ms":1500},
+                       {"id":"hold","action":"hold","description":"hold","ttl_ms":1500},
+                       {"id":"retreat","action":"retreat","description":"home","ttl_ms":1500}]
+        });
+        let mut buf = [0; MAX_PACKET];
+        w.observe(o.clone())?;
+        let n = peer.recv(&mut buf)?;
+        let first: Value = serde_json::from_slice(&buf[..n])?;
+        assert_eq!(first["candidate_id"], "retreat");
+        o["objective_generation"] = json!(2);
+        o["lease"] = json!("solo2");
+        o["bot"]["objective_running"] = json!(true);
+        o["bot"]["objective"] = json!("retreat");
+        o["bot"]["position"] = json!([103, 100, 7]);
+        o["sequence"] = json!(2);
+        w.observe(o.clone())?;
+        w.outcome(json!({"bot_id":7,"world":"local","action_id":first["action_id"],"status":"completed",
+            "reason":"temple_reached","metrics":{"retreat_arrived":1,"retreat_protected":1,
+            "retreat_x":103,"retreat_y":100,"retreat_z":7,"temple_x":100,"temple_y":100,"temple_z":7}}))?;
+        o["bot"]["objective_running"] = json!(false);
+        o["bot"]["objective"] = json!("follow");
+        o["bot"]["position"] = json!([104, 100, 7]);
+        o["sequence"] = json!(3);
+        w.live.get_mut(&7).unwrap().decision.as_mut().unwrap().1 -= 6.;
+        w.observe(o.clone())?;
+        assert_eq!(
+            peer.recv(&mut buf).unwrap_err().kind(),
+            std::io::ErrorKind::WouldBlock
+        );
+        // Same native offers and health bucket, well inside the 60s dedup interval.
+        w.live.get_mut(&7).unwrap().decision.as_mut().unwrap().1 -= 2.;
+        o["bot"]["position"] = json!([108, 100, 7]);
+        o["sequence"] = json!(4);
+        w.observe(o)?;
+        let n = peer.recv(&mut buf)?;
+        let away: Value = serde_json::from_slice(&buf[..n])?;
+        assert_eq!(away["candidate_id"], "retreat");
+        assert_eq!(away["observation_sequence"], 4);
+        Ok(())
     }
 
     #[test]
