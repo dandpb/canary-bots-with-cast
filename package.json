@@ -1,6 +1,17 @@
 {
   "name": "opentibiabr-canary",
   "version": "1.4.1",
+  "scripts": {
+    "test": "sh .github/scripts/agent-tests.sh",
+    "test:brain": "cd deployment/brain && python3 -m pytest -q tests",
+    "test:voxel": "npm --prefix deployment/web/voxel-explorer run check",
+    "lint": "ruff check tools/qa .github/scripts/canary_hook.py tests/fixture/test_agent_hooks.py",
+    "format:check": "ruff format --check tools/qa .github/scripts/canary_hook.py tests/fixture/test_agent_hooks.py",
+    "harness": "harness-score"
+  },
+  "devDependencies": {
+    "harness-score": "1.12.5"
+  },
   "repository": {
     "type": "git",
     "url": "git+https://github.com/opentibiabr/canary.git"
