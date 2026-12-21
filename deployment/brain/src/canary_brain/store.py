@@ -23,6 +23,74 @@ def month_now() -> str:
     return datetime.now(ZoneInfo("America/Sao_Paulo")).strftime("%Y-%m")
 
 
+def _prepare_totals(db: sqlite3.Connection) -> None:
+    """Migrate inside the caller's writer transaction, including the backfill."""
+    names = {
+        "brain_monthly",
+        "brain_charge_insert",
+        "brain_charge_update",
+        "brain_charge_delete",
+    }
+    installed = {
+        row[0]
+        for row in db.execute(
+            "SELECT name FROM sqlite_master WHERE type IN ('table','trigger')"
+        )
+    }
+    if names <= installed:
+        return
+    db.execute("""
+        CREATE TABLE IF NOT EXISTS brain_monthly (
+            month TEXT PRIMARY KEY,
+            spent INTEGER NOT NULL CHECK(typeof(spent)='integer' AND spent>=0),
+            reserved INTEGER NOT NULL CHECK(typeof(reserved)='integer' AND reserved>=0)
+        )
+    """)
+    if db.execute("""
+        SELECT 1 FROM requests WHERE typeof(reserved) != 'integer' OR reserved <= 0
+        OR (spent IS NOT NULL AND (typeof(spent) != 'integer' OR spent < 0)) LIMIT 1
+    """).fetchone():
+        raise sqlite3.IntegrityError("invalid charge in legacy ledger")
+    db.execute("DELETE FROM brain_monthly")
+    db.execute("""
+        INSERT INTO brain_monthly
+        SELECT month, COALESCE(SUM(spent),0),
+               SUM(CASE WHEN spent IS NULL THEN reserved ELSE 0 END)
+        FROM requests GROUP BY month
+    """)
+    # Old workers can still insert and settle on the shared ledger.
+    add = """
+        INSERT INTO brain_monthly VALUES (
+            NEW.month, COALESCE(NEW.spent,0),
+            CASE WHEN NEW.spent IS NULL THEN NEW.reserved ELSE 0 END
+        ) ON CONFLICT(month) DO UPDATE SET
+            spent=spent+excluded.spent, reserved=reserved+excluded.reserved;
+    """
+    remove = """
+        UPDATE brain_monthly SET spent=spent-COALESCE(OLD.spent,0),
+            reserved=reserved-CASE WHEN OLD.spent IS NULL THEN OLD.reserved ELSE 0 END
+        WHERE month=OLD.month;
+    """
+    for name, event, body in (
+        ("insert", "INSERT", add),
+        ("delete", "DELETE", remove),
+        ("update", "UPDATE OF month, reserved, spent", remove + add),
+    ):
+        db.execute(
+            f"CREATE TRIGGER IF NOT EXISTS brain_charge_{name} AFTER {event} ON requests BEGIN {body} END"
+        )
+
+
+def _balance(db: sqlite3.Connection, month: str) -> tuple[int, int]:
+    # All unsettled reservations count, even those from earlier months.
+    spent, reserved = db.execute(
+        "SELECT COALESCE(SUM(CASE WHEN month=? THEN spent ELSE 0 END),0),"
+        "COALESCE(SUM(reserved),0) FROM brain_monthly",
+        (month,),
+    ).fetchone()
+    return spent, reserved
+
+
 class Store:
     def __init__(self, path: Path, cap: int = 50 * USD) -> None:
         self.path, self.cap = path, cap
@@ -51,6 +119,7 @@ class Store:
                     "ALTER TABLE requests ADD COLUMN run_id TEXT NOT NULL DEFAULT ''"
                 )
             db.execute("CREATE INDEX IF NOT EXISTS requests_run ON requests(run_id)")
+            _prepare_totals(db)
 
     @contextmanager
     def connection(
@@ -96,12 +165,8 @@ class Store:
             raise ValueError("reservation must be positive")
         with self.connection(stage="store.reserve") as db:
             db.execute("BEGIN IMMEDIATE")
-            # Unsettled requests from previous months remain liabilities.
-            used = db.execute(
-                "SELECT COALESCE(SUM(CASE WHEN spent IS NULL THEN reserved ELSE spent END),0) "
-                "FROM requests WHERE month=? OR spent IS NULL",
-                (month,),
-            ).fetchone()[0]
+            spent, reserved = _balance(db, month)
+            used = spent + reserved
             if used + amount > self.cap:
                 raise BudgetExceeded("monthly application budget exhausted")
             if run_cap is not None:
@@ -136,11 +201,7 @@ class Store:
 
     def budget(self, month: str | None = None) -> dict[str, int]:
         with self.connection() as db:
-            spent, reserved = db.execute(
-                "SELECT COALESCE(SUM(CASE WHEN month=? THEN spent ELSE 0 END),0),"
-                "COALESCE(SUM(CASE WHEN spent IS NULL THEN reserved ELSE 0 END),0) FROM requests",
-                (month or month_now(),),
-            ).fetchone()
+            spent, reserved = _balance(db, month or month_now())
         return {
             "cap": self.cap,
             "spent": spent,

@@ -117,6 +117,10 @@ a duração em `duration_ms` e um resultado em `outcome`.
 
 ## Operação
 
+Se o jogo engasgar localmente, confira se o relógio do WSL está oscilando. O
+[guia de diagnóstico da lentidão](clock-jitter.md) mostra como identificar a
+disputa entre sincronizadores, aplicar a correção e validar dentro do jogo.
+
 No Ubuntu/WSL:
 
 ```bash
