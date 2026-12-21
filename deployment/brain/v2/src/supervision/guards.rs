@@ -36,6 +36,20 @@ fn protected_temple(metrics: &Value) -> Option<Value> {
     close(&at, &temple).then_some(temple)
 }
 
+// Native admission increments the proposed generation exactly once.
+// A queried receipt can arrive after another objective has taken over.
+fn accepted_retreat(pending: &Value, out: &Value) -> Option<u64> {
+    let intent = &pending["intent"];
+    if intent["candidate_id"] != "retreat"
+        || ["world", "bot_id", "action_id"]
+            .iter()
+            .any(|k| intent[*k] != out[*k])
+    {
+        return None;
+    }
+    intent["objective_generation"].as_u64()?.checked_add(1)
+}
+
 fn unexpired(entries: &Value, at: f64, world: Option<&Value>) -> Map<String, Value> {
     entries
         .as_object()
@@ -251,13 +265,16 @@ impl Supervisor<'_> {
                 && status == "completed"
                 && reason == "temple_reached"
                 && let Some(temple) = protected_temple(&out["metrics"])
+                && let Some(pending) = get::<Value>(self.db, "pending", action)?
+                && let Some(generation) = accepted_retreat(&pending, out)
+                && live.snapshot["objective_generation"] == generation
             {
                 remember(
                     self.db,
                     "arrival",
                     &bot.to_string(),
                     &json!({
-                        "world": out["world"], "generation": live.snapshot["objective_generation"],
+                        "world": out["world"], "generation": generation,
                         "temple": temple, "at": self.at
                     }),
                 )?;
