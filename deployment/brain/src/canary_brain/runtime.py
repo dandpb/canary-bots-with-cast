@@ -36,7 +36,7 @@ from .recording import (
 )
 from .store import USD, Store
 from .supervised_native import SupervisedNative
-from .testing import FakeProvider as FakeProvider
+from .testing import FakeProvider
 
 
 class MonitorSources(BaseModel):
@@ -343,6 +343,7 @@ async def run(configuration: Configuration, stop: asyncio.Event | None = None) -
         )
         fast_slots = min(max(3, max_active_bots), 10)
         planning_slots = 3 if configuration.dynamic_human_party else 1
+        provider: Provider | FakeProvider
         provider, orders = build_routes(
             configuration,
             ledger,
