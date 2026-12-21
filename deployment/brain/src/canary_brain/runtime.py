@@ -36,6 +36,7 @@ from .recording import (
 )
 from .store import USD, Store
 from .supervised_native import SupervisedNative
+from .testing import FakeProvider as FakeProvider
 
 
 class MonitorSources(BaseModel):
