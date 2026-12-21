@@ -23,7 +23,10 @@ a partir de uma cópia local. Ela abre o Docker Desktop se necessário e executa
 na tarefa, duas repetições com intervalo de três minutos e apenas uma instância.
 O verificador aguarda até 30 minutos e confere os serviços com Eve e Observatório.
 Ele consulta o worker em execução para incluir apenas os gateways necessários.
-Atualize também a cópia de `start.py` ao migrar. Por fim confere o login, a porta
+Atualize também a cópia de `start.py` ao migrar e publique o coletor do Eve
+com `ops-digest.py` e `autostart.py` da mesma revisão. O digest e o painel do
+Windows dispensam as sondas de proxies inativos quando a rota direta é
+confirmada. Se a consulta ao worker falhar, as verificações permanecem ativas. Por fim confere o login, a porta
 do jogo e a API do Brain. Consulte
 `startup.log` ao lado do script no Ubuntu. Apenas falhas de partida com erro do
 Docker e política de reinício são repetidas. Uma parada manual limpa permanece

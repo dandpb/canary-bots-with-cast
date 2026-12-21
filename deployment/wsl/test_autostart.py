@@ -130,3 +130,33 @@ def test_gateway_requirements_follow_worker(clock, monkeypatch, worker, optional
     assert boot.required_services(services) == set(boot.DEPENDENCIES) - optional
     assert boot.wait_until_ready(10) == 0
     assert all(call.args[0] == "exec" for call in boot.docker.call_args_list)
+
+
+@pytest.mark.parametrize(
+    "worker,code,optional,probe",
+    [
+        ("openai 1", 0, boot.GATEWAYS, False),
+        ("openai 0", 0, boot.GATEWAYS, False),
+        ("native 0", 0, boot.GATEWAYS, False),
+        ("litellm 0", 0, {"litellm-decisions"}, True),
+        ("litellm 1", 0, set(), True),
+        ("unknown", 0, set(), True),
+        ("openai 1", 1, set(), True),
+    ],
+)
+def test_monitors_preserve_required_services(worker, code, optional, probe):
+    services = [{"service": "brain", "container": "active-worker", "state": "running"}]
+    services += [
+        {"service": name, "state": "exited"} for name in boot.GATEWAYS | {"game"}
+    ]
+    run = Mock(return_value=(worker + "\n", "", code))
+    visible, enabled = boot.monitored_services(services, run)
+    assert enabled is probe
+    assert {s["service"] for s in visible} == (set(boot.GATEWAYS) - optional) | {
+        "game",
+        "brain",
+    }
+    assert run.call_args.args[0][2] == "active-worker"
+    services[1].update(state="running", health="unhealthy")
+    assert services[1] in boot.monitored_services(services, run)[0]
+    assert boot.monitored_services(services[1:], run) == (services[1:], True)

@@ -69,6 +69,42 @@ def inspect_project():
 GATEWAYS = {"litellm", "litellm-db", "litellm-redis", "litellm-decisions"}
 
 
+WORKER_ROUTE = (
+    "import json; w=json.load(open('/etc/canary-brain/worker.json')); "
+    "print(w.get('provider','openai'), int(bool(w.get('decision2')) or "
+    "any('litellm-decisions' in (w.get(k) or {}).get('base_url','') "
+    "for k in ('gateway','responses_gateway'))))"
+)
+
+
+def monitored_services(services, run):
+    """Leave unknown routes under supervision. Only omit inactive optional proxies."""
+    brains = [
+        s for s in services if s["service"] == "brain" and s["state"] == "running"
+    ]
+    if len(brains) != 1:
+        return services, True
+    out, _, code = run(
+        ["docker", "exec", brains[0]["container"], "python", "-c", WORKER_ROUTE],
+        timeout=5,
+    )
+    if code or out.strip() not in {
+        "openai 0",
+        "openai 1",
+        "native 0",
+        "fake 0",
+        "litellm 0",
+    }:
+        return services, True
+    probe = out.strip() == "litellm 0"
+    optional = {"litellm-decisions"} if probe else GATEWAYS
+    return [
+        s
+        for s in services
+        if s["service"] not in optional or s["state"] not in {"created", "exited"}
+    ], probe
+
+
 def required_services(containers):
     required = set(DEPENDENCIES)
     if "brain" not in containers:
@@ -78,16 +114,7 @@ def required_services(containers):
         return required - GATEWAYS
     # The worker may use a cutover override. Inspect its actual mounted config
     # without copying credentials, bot rosters or endpoint URLs into the logs.
-    result = docker(
-        "exec",
-        identifier,
-        "python",
-        "-c",
-        "import json; w=json.load(open('/etc/canary-brain/worker.json')); "
-        "print(w.get('provider','openai'), int(bool(w.get('decision2')) or "
-        "any('litellm-decisions' in (w.get(k) or {}).get('base_url','') "
-        "for k in ('gateway','responses_gateway'))))",
-    )
+    result = docker("exec", identifier, "python", "-c", WORKER_ROUTE)
     if result.returncode:
         raise ValueError("Worker configuration unavailable")
     provider, decisions = result.stdout.split()
