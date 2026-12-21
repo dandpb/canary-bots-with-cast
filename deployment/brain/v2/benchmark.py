@@ -1,13 +1,13 @@
 """Linux subprocess comparison. No game, sockets, provider or private fixtures."""
 
 import argparse
+import asyncio
 import json
 import math
 import os
 import subprocess
 import sys
 import time
-from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -65,7 +65,7 @@ def stats(samples):
     }
 
 
-def measure(size, rounds):
+async def measure(size, rounds):
     workers = {}
     timings = {"python": [], "rust": []}
     commands = {
@@ -78,53 +78,56 @@ def measure(size, rounds):
         fields = Path(f"/proc/{p.pid}/stat").read_text().split()
         return int(fields[13]) + int(fields[14])
 
-    def send(p, data):
-        p.stdin.write(data)
-        p.stdin.flush()
-
     try:
-        with ThreadPoolExecutor(max_workers=1) as pool:
-            for name, cmd in commands.items():
-                workers[name] = subprocess.Popen(
-                    cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE
-                )
-            for seq in range(rounds + 5):
-                data = batch(size, seq)
-                results = {}
-                order = list(workers)
-                if seq % 2:
-                    order.reverse()
-                for name in order:
-                    p = workers[name]
-                    start = time.perf_counter_ns()
-                    task = pool.submit(send, p, data)
-                    rows = [p.stdout.readline() for _ in range(size)]
-                    task.result()
-                    elapsed = (time.perf_counter_ns() - start) / 1e6
-                    if seq >= 5:
-                        timings[name].append(elapsed)
-                    if seq == 4:
-                        cpu[name] = ticks(p)
-                    results[name] = [json.loads(line) for line in rows]
-                if results["python"] != results["rust"]:
-                    raise RuntimeError(f"parity failed at {size=} {seq=}")
-            result = {"bots": size, "matched": size * rounds}
-            for name, p in workers.items():
-                status = Path(f"/proc/{p.pid}/status").read_text()
-                rss = int(status.split("VmHWM:")[1].split()[0])
-                result[name] = {
-                    **stats(timings[name]),
-                    "cpu_ms": round(
-                        (ticks(p) - cpu[name]) * 1000 / os.sysconf("SC_CLK_TCK")
-                    ),
-                    "peak_kib": rss,
-                }
-            return result
+        for name, cmd in commands.items():
+            workers[name] = await asyncio.create_subprocess_exec(
+                *cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE
+            )
+        for seq in range(rounds + 5):
+            data = batch(size, seq)
+            results = {}
+            order = list(workers)
+            if seq % 2:
+                order.reverse()
+            for name in order:
+                p = workers[name]
+                start = time.perf_counter_ns()
+                async with asyncio.timeout(10):
+                    p.stdin.write(data)
+                    rows = [await p.stdout.readline() for _ in range(size)]
+                    await p.stdin.drain()
+                elapsed = (time.perf_counter_ns() - start) / 1e6
+                if seq >= 5:
+                    timings[name].append(elapsed)
+                if seq == 4:
+                    cpu[name] = ticks(p)
+                results[name] = [json.loads(line) for line in rows]
+            if results["python"] != results["rust"]:
+                raise RuntimeError(f"parity failed at {size=} {seq=}")
+        result = {"bots": size, "matched": size * rounds}
+        for name, p in workers.items():
+            status = Path(f"/proc/{p.pid}/status").read_text()
+            rss = int(status.split("VmHWM:")[1].split()[0])
+            result[name] = {
+                **stats(timings[name]),
+                "cpu_ms": round(
+                    (ticks(p) - cpu[name]) * 1000 / os.sysconf("SC_CLK_TCK")
+                ),
+                "peak_kib": rss,
+            }
+        return result
     finally:
+        failed = False
         for p in workers.values():
             p.stdin.close()
-            if p.wait(timeout=10):
-                raise RuntimeError("worker failed")
+            try:
+                await asyncio.wait_for(p.wait(), timeout=5)
+            except TimeoutError:
+                p.kill()
+                await p.communicate()
+            failed |= p.returncode != 0
+        if failed and sys.exc_info()[0] is None:
+            raise RuntimeError("worker failed")
 
 
 if __name__ == "__main__":
@@ -134,4 +137,4 @@ if __name__ == "__main__":
     if args.rounds < 1:
         parser.error("rounds must be positive")
     for n in (10, 50, 100, 500, 1000):
-        print(json.dumps(measure(n, args.rounds)), flush=True)
+        print(json.dumps(asyncio.run(measure(n, args.rounds))), flush=True)

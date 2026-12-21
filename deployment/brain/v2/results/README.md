@@ -27,3 +27,11 @@ At 1000 bots the reference and Rust processes peaked at 31,072 and 3,032 KiB res
 | 290,510 | 32.51 / 0.48 | 30.74 / 11.85 | 34.78 / 23.74 |
 
 At 290,510 rows the first open took 214.54 ms including migration versus 28.89 ms on the base. Settlement alone rose from 4.06 to 11.79 ms. Balance p95 fell from 45.15 to 0.59 ms. Storage contention and run order affect commit times considerably. Earlier trials during development also saw slower small-ledger writes. Treat the bounded balance query as the reliable gain and remeasure write latency on representative storage. The timings exclude model latency. Compare [base](ledger-base.jsonl) and [candidate](ledger-src.jsonl).
+
+## Policy replay follow-up on Linux
+
+Python 3.12.3, Rust 1.100.1 release, reference fd111ee3f. Use the [reproduction commands](../README.md#reproduce-on-linux). All data is synthetic.
+
+* [Policy replay](policy.json) used 240 rounds with 10 bots and SQLite files on tmpfs. All 2,400 decisions matched, including 334 vetoes. There were 5,532 receipt deliveries with intentional duplicates, 1,252 reward updates and 2,066 state comparisons. Both sides consumed controlled draws. The timing samples omit the first two rounds and cover observations only. Python runs the actual controller with a list sink and extra bookkeeping. Rust runs a narrower transaction with subprocess I/O. Do not infer an end-to-end speedup from these numbers.
+* [Fallback only](fallback-policy.jsonl) used 100 rounds per size after five warmups with alternate execution order. All 166,000 measured results matched. At 1,000 synthetic offers per batch, median latency was 42.4052 ms in Python and 4.9694 ms in Rust. These figures include asynchronous pipe I/O in the new bounded harness. Compare the two processes within this run. Scheduling and the changed harness limit comparisons with earlier measurements.
+* A fresh single-file Python Store fixture passed 586 budget comparisons after import, including open liabilities across months. The file was unchanged. Missing summary rows and unknown policy versions prevented import. No production backup was used.
