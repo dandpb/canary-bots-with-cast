@@ -4,7 +4,9 @@ import json
 import re
 import xml.etree.ElementTree as ET
 from collections import defaultdict
+from math import hypot
 
+from build_map_data import map_locations
 from build_monster_data import (
     DATAPACK,
     MONSTER_NAME,
@@ -133,17 +135,23 @@ def loot_entries(body):
 
 
 def item_sources(items, names):
-    shops, drops = defaultdict(set), defaultdict(set)
+    shops, buyers, drops = defaultdict(set), defaultdict(set), defaultdict(set)
     for path in sorted((DATAPACK / "npc").glob("*.lua")):
         source = without_comments(path.read_text(encoding="utf-8-sig"))
         name = NPC_NAME.search(source)
         shop = literal(source, r"\bnpcConfig\.shop")
         if name and shop and scalar(name[1]) != "Test Server":
+            npc = scalar(name[1])
+            currency = re.search(r"^\s*npcConfig\.currency\s*=\s*(\d+)", source, re.M)
+            currency_id = int(currency[1]) if currency else None
             for entry in array_records(shop):
                 item_id = scalar(entry.get("clientId", entry.get("clientid", "")))
-                price = scalar(entry.get("buy", ""))
-                if item_id in items and type(price) is int and price > 0:
-                    shops[item_id].add((scalar(name[1]), price))
+                if item_id not in items:
+                    continue
+                for field, offers in (("buy", shops), ("sell", buyers)):
+                    price = scalar(entry.get(field, ""))
+                    if type(price) is int and price > 0:
+                        offers[item_id].add((npc, price, currency_id))
 
     for path in sorted((DATAPACK / "monster").rglob("*.lua")):
         source = without_comments(path.read_text(encoding="utf-8-sig"))
@@ -160,8 +168,11 @@ def item_sources(items, names):
                 if item_id in items:
                     drops[item_id].add(scalar(name[1]))
 
-    for item_id, offers in shops.items():
-        items[item_id]["shops"] = sorted(offers, key=lambda offer: (offer[1], offer[0].casefold()))
+    for key, offers_by_id, direction in (("shops", shops, 1), ("buyers", buyers, -1)):
+        for item_id, offers in offers_by_id.items():
+            items[item_id][key] = sorted(offers, key=lambda offer: (
+                offer[2] or 0, direction * offer[1], offer[0].casefold(),
+            ))
     for item_id, sources in drops.items():
         items[item_id]["drops"] = sorted(sources, key=str.casefold)
 
@@ -174,10 +185,27 @@ def main():
                         not (item.get("shops") or item.get("drops")), item["name"].casefold(), item["id"])),
         "shops": spawn_positions("npc"),
         "drops": spawn_positions("monster"),
+        "currency": {offer[2]: items[offer[2]]["name"] for item in items.values()
+                     for key in ("shops", "buyers") for offer in item.get(key, ())
+                     if offer[2] in items},
     }
+    _, landmarks = map_locations()
+    anchors = [(mark["town"], mark["position"]) for mark in landmarks
+               if mark["type"] in {"temple", "depot", "shop"}]
+    cities = {}
+    for name, points in payload["shops"].items():
+        locations = []
+        for x, y, z in points:
+            nearby = [(hypot(x - ax, y - ay), city) for city, (ax, ay, az) in anchors
+                      if abs(z - az) <= 4 and hypot(x - ax, y - ay) <= 72]
+            locations.append(min(nearby)[1] if nearby else None)
+        if any(locations):
+            cities[name] = locations
+    payload["shopCities"] = cities
     OUTPUT.write_text("window.CanaryItemCatalog = " + json.dumps(payload, ensure_ascii=False, separators=(",", ":")) + ";\n",
                       encoding="utf-8", newline="\n")
     print(f"{len(items)} itens, {sum('shops' in item for item in items.values())} à venda, "
+          f"{sum('buyers' in item for item in items.values())} com compradores, "
           f"{sum('drops' in item for item in items.values())} em listas de saque")
 
 

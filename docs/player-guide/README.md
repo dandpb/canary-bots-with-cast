@@ -4,7 +4,9 @@ Abra [o guia interativo](index.html) no navegador a partir de uma cópia do repo
 
 O [passo a passo do Monk](index.html#rota-monk) mostra a criação no MyAAC, o santuário em Dawnport e a chegada a Blue Valley. Use os atalhos do atlas para localizar Manop, Enpa Rudra e Enpa-Deia Pema.
 
-O [catálogo de itens e equipamentos](index.html#itens) permite buscar pelo nome em inglês ou pelo ID no Canary. As fichas mostram atributos, vocações, níveis, NPCs que vendem, preços em gp e criaturas que deixam o item. Coordenadas de spawns confirmados abrem no atlas quando cobertas pelo minimapa.
+O [catálogo de itens e equipamentos](index.html#itens) permite buscar pelo nome em inglês ou pelo ID no Canary. As fichas mostram atributos, vocações, níveis, NPCs que vendem ou compram, preços e moedas e criaturas que deixam o item. Coordenadas de spawns confirmados abrem no atlas quando cobertas pelo minimapa.
+
+Para planejar uma venda, selecione **Vender para NPCs** e uma região. A ficha informa quais NPCs compram o item, o valor que pagam, a moeda e a posição conhecida. As regiões são estimadas pela proximidade de templos, depósitos e lojas do atlas.
 
 Para ler em outra máquina, gere o ZIP a partir da raiz do repositório e extraia todo o conteúdo no destino.
 

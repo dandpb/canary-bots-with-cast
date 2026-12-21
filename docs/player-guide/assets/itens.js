@@ -48,6 +48,7 @@
   const category = byId("item-type");
   const vocation = byId("item-vocation");
   const source = byId("item-source");
+  const city = byId("item-city");
   const detail = byId("item-detail");
   const list = byId("item-list");
   const more = byId("item-more");
@@ -92,6 +93,13 @@
   const categories = [...new Set(data.items.map((item) => item.type))];
   categories.sort((a, b) => typeName(a).localeCompare(typeName(b), "pt-BR"));
   for (const type of categories) category.add(new Option(typeName(type), type));
+  const shopCities = data.shopCities ?? {};
+  const cities = new Set(data.items.flatMap(item => (item.buyers ?? []).flatMap(([name]) =>
+    shopCities[name.toLowerCase()] || [])));
+  cities.delete(null);
+  for (const region of [...cities].sort((a, b) => a.localeCompare(b, "pt-BR"))) {
+    city.add(new Option(region, region));
+  }
 
   function statText(key, value) {
     if (key === "weight") return [stats[key], `${format.format(Number(value) / 100)} oz`];
@@ -129,15 +137,24 @@
     section.append(node("summary", `${title} (${format.format(sources.length)})`));
     const entries = node("ul");
     for (const sourceEntry of sources) {
-      const [name, price] = kind === "shops" ? sourceEntry : [sourceEntry];
-      const locations = positions[name.toLowerCase()];
+      const [name, price, currency] = kind === "drops" ? [sourceEntry] : sourceEntry;
+      const key = name.toLowerCase();
+      const locations = positions[key];
+      const regions = kind === "drops" ? [] : (shopCities[key] || []);
       const entry = node("li");
       entry.append(node("strong", name));
-      if (price) entry.append(` · ${format.format(price)} gp`);
+      const unit = currency ? (data.currency?.[currency] || `moeda #${currency}`) : "gp";
+      if (price) entry.append(` · ${format.format(price)} ${unit}`);
       if (locations?.length) {
         const points = node("div");
         points.className = "item-coordinates";
-        for (const position of locations) points.append(mapLink(name, position));
+        for (const [index, position] of locations.entries()) {
+          if (kind === "buyers" && city.value && city.value !== regions[index]) continue;
+          const point = node("span");
+          if (regions[index]) point.append(`Perto de ${regions[index]} · `);
+          point.append(mapLink(name, position));
+          points.append(point);
+        }
         entry.append(points);
       } else {
         entry.append(node("small", "Spawn fixo sem coordenadas confirmadas."));
@@ -203,6 +220,12 @@
     if (!item.shops && !item.drops) {
       detail.append(node("p", "Fonte de obtenção não identificada nas listas de comércio e saque consultadas."));
     }
+    detail.append(node("h4", "Onde vender"));
+    const buyers = item.buyers?.filter(([name]) => !city.value || shopCities[name.toLowerCase()]?.includes(city.value));
+    sourceList("NPCs que compram e quanto pagam", buyers, data.shops, "buyers");
+    if (!buyers?.length) {
+      detail.append(node("p", "Nenhum comprador encontrado nas ofertas consultadas."));
+    }
   }
 
   function select(item, focus = false) {
@@ -245,6 +268,7 @@
       (!query || (exactId ? item.id === Number(query) : item.name.toLowerCase().includes(query)))
       && (!category.value || (category.value === "gear" ? item.gear : item.type === category.value))
       && (!source.value || item[source.value]?.length)
+      && (!city.value || item.buyers?.some(([name]) => shopCities[name.toLowerCase()]?.includes(city.value)))
       && (!vocation.value || !item.rules || item.rules.some((rule) =>
         !rule.vocations.length || rule.vocations.some((name) => name.split(" ").at(-1).toLowerCase() === vocation.value.toLowerCase())))
     );
@@ -256,7 +280,15 @@
 
   form.addEventListener("submit", (event) => event.preventDefault());
   search.addEventListener("input", filter);
-  for (const field of [category, vocation, source]) field.addEventListener("change", filter);
+  for (const field of [category, vocation]) field.addEventListener("change", filter);
+  source.addEventListener("change", () => {
+    if (source.value !== "buyers") city.value = "";
+    filter();
+  });
+  city.addEventListener("change", () => {
+    if (city.value) source.value = "buyers";
+    filter();
+  });
   more.addEventListener("click", () => {
     const firstNew = visible;
     visible += batchSize;
