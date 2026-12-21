@@ -266,6 +266,76 @@ def test_desktop_rewritten_bind_must_match_exact_hash():
     assert qa.mount_source(mount, {destination: source + ".other"}) != source + ".other"
 
 
+def volume_fixture(pilot, suffix="mysql"):
+    name = pilot.prefix + "-" + suffix
+    return {
+        "Name": name,
+        "Labels": {
+            "canary.qa.pilot": pilot.state["token"],
+            "com.docker.compose.project": qa.PROJECT,
+            "com.docker.compose.volume": name,
+        },
+        "Driver": "local",
+        "Scope": "local",
+        "Options": pilot.spec["volumes"][name].get("driver_opts"),
+    }
+
+
+def test_final_clean_removes_only_owned_volumes(tmp_path, monkeypatch):
+    pilot = make_pilot(tmp_path)
+    pilot.ids = Mock(return_value={})
+    rows = [volume_fixture(pilot, role) for role in ("mysql", "snapshot")]
+    names = [r["Name"] for r in rows]
+    listing = "\n".join(names)
+    fake = Mock(side_effect=["", listing, qa.json.dumps(rows), listing + "\nother", listing, ""])
+    monkeypatch.setattr(qa, "docker", fake)
+    pilot.stop(clean=True)
+    assert fake.call_args_list[4].args == ("volume", "rm", *names)
+    assert fake.call_args_list[-1].args[0:2] == ("volume", "ls")
+
+
+@pytest.mark.parametrize(
+    "case", ["foreign", "project", "token", "label", "bind", "driver", "missing", "used", "active"]
+)
+def test_no_partial_cleanup_on_untrusted_volume(tmp_path, monkeypatch, case):
+    pilot = make_pilot(tmp_path)
+    pilot.ids = Mock(return_value={"game": "active"} if case == "active" else {})
+    rows = [volume_fixture(pilot), volume_fixture(pilot, "logs")]
+    second = rows[1]
+    if case == "foreign":
+        second["Name"] = pilot.prefix + "-unknown"
+        second["Labels"]["com.docker.compose.volume"] = second["Name"]
+    elif case == "project":
+        second["Labels"]["com.docker.compose.project"] = "other"
+    elif case == "token":
+        second["Labels"]["canary.qa.pilot"] = "0" * 16
+    elif case == "label":
+        second["Labels"].pop("com.docker.compose.volume")
+    elif case == "bind":
+        second["Options"] = {"type": "none", "device": "/home", "o": "bind"}
+    elif case == "driver":
+        second["Driver"] = "external"
+    listing = "\n".join(r["Name"] for r in rows)
+    inspected = rows[:1] if case == "missing" else rows
+    fake = Mock(side_effect=["", listing, qa.json.dumps(inspected), rows[0]["Name"]])
+    monkeypatch.setattr(qa, "docker", fake)
+    with pytest.raises(ValueError):
+        pilot.check_resources(remove_volumes=True)
+    assert all("rm" not in call.args for call in fake.call_args_list)
+
+
+def test_stop_and_startup_failure_preserve_volumes(tmp_path, monkeypatch):
+    pilot = make_pilot(tmp_path)
+    pilot.ids = Mock(return_value={})
+    row = volume_fixture(pilot)
+    fake = Mock(side_effect=["", row["Name"], qa.json.dumps([row])])
+    monkeypatch.setattr(qa, "docker", fake)
+    pilot.stop()
+    fake.assert_not_called()
+    pilot.stop(clean=True, check_save=False)
+    assert all("rm" not in call.args for call in fake.call_args_list)
+
+
 def test_rejects_foreign_container_before_stop(tmp_path, monkeypatch):
     pilot = make_pilot(tmp_path)
     inspect = [
