@@ -41,7 +41,9 @@ Use `python3 deployment/wsl/release_guard.py` para gerar localmente a imagem aux
 
 Sob trava exclusiva, confira identidade, jogadores, espectadores, transações e progresso. Dentro de `release_guard.barrier`, exija `guard.assert_drained()`, registre o instante e espere um novo censo. Passe a `release_checks.quiet_world` o log com carimbos UTC, a contagem pública e a soma de espectadores de livestream. Confira o progresso do Grizzle e as conexões novamente imediatamente antes do SIGTERM. Mantenha o banco ativo, preserve o log e confira a saída e o progresso persistido com `release_checks.final_save`. Um erro exige diagnóstico antes de trocar imagens. Não restaure um dump antigo sobre progresso recente.
 
-Ao encerrar, inclusive se houver erro, execute `pilot clean` e confira `docker ps -a` com o rótulo exato da execução. Os serviços externos, imagens, volumes e dados ficam preservados. Os logs privados de cada contêiner ficam em `$LAB/logs`. O piloto não publica em produção.
+Durante o ensaio, use `pilot stop` para manter o banco e os volumes entre rodadas. Ao terminar, preserve os resultados necessários e execute `pilot clean`. O comando apaga o banco descartável e os volumes exclusivos do piloto depois de validar os rótulos, o manifesto, as opções de montagem e a ausência de referências. Os logs privados de cada contêiner ficam em `$LAB/logs`. Os serviços externos e as imagens permanecem intactos.
+
+Confira `docker ps -a` e `docker volume ls` com o filtro `--filter "label=canary.qa.pilot=$TOKEN"` da execução. Se houver falha de salvamento ou recurso inesperado, investigue antes de repetir a limpeza. O piloto não publica em produção.
 
 ### Catálogo de cidades
 
