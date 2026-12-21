@@ -41,8 +41,10 @@ def capture(config):
     return stamp(300), "\n".join(
         (
             f"{stamp(6)} [ProgressSave] guid=65001 level=50 xp=900",
-            f"{stamp(5)} [BotPopulation] v2 registered=5 active=4 awake=1 "
-            "hibernated=3 materialized=1 humans=0 watched_bots=0 viewers=0 anchors=0",
+            (
+                f"{stamp(5)} [BotPopulation] v2 registered=5 active=4 awake=1 "
+                "hibernated=3 materialized=1 humans=0 watched_bots=0 viewers=0 anchors=0"
+            ),
             f"{stamp(4)} [BotHibernation] 2 bots: hibernated=1 awake=1",
             f"{stamp(3)} unrelated",
         )
