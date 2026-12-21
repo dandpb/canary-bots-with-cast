@@ -2,7 +2,9 @@
 
 import re
 from argparse import ArgumentParser
+from collections.abc import Collection
 from pathlib import Path
+import xml.etree.ElementTree as ET
 from zipfile import ZIP_DEFLATED, ZipFile
 
 
@@ -25,33 +27,42 @@ GUIDE_FILES = (
     'assets/spell-visuals.css',
     'assets/spell-visuals.js',
 )
-NATIVE_MANIFESTS = ('assets/native-monsters.js', 'assets/native-spells.js')
+NATIVE_MANIFESTS = ('assets/native-items.js', 'assets/native-monsters.js', 'assets/native-spells.js')
 PUBLIC_PDF = 'guia-de-iniciantes-publico.pdf'
 LOCAL_PDF = 'guia-de-iniciantes.pdf'
 MAP_LICENSE = 'deployment/web/voxel-explorer/public/data/LICENSE-map.txt'
-NATIVE_SPRITE = re.compile(r'"src"\s*:\s*"(assets/native/(?:monsters|spells)/[\w/-]+\.png)"')
+NATIVE_SPRITE = re.compile(r'assets/native/(?:items|monsters|spells)/[\w/-]+\.png')
 
 
-def entry(with_client_assets: bool) -> str:
+def vocation_avatars() -> dict[str, int]:
+    """The client outfit that each base vocation uses for its avatar."""
+    return {
+        row.get('name').lower(): int(row.get('avatarlooktype'))
+        for row in ET.parse(REPOSITORY / 'data/XML/vocations.xml').getroot().findall('vocation')
+        if row.get('name') and row.get('avatarlooktype') and row.get('id') == row.get('baseid')
+    }
+
+
+def entry(client_manifests: Collection[str], pdf: str = PUBLIC_PDF) -> str:
     page = (GUIDE / 'index.html').read_text(encoding='utf-8')
-    if with_client_assets:
-        marker = '<!-- Local client catalogs -->'
-        if page.count(marker) != 1:
-            raise ValueError('Local catalog insertion point is missing')
-        tags = '\n  '.join(f'<script defer src="{name}"></script>' for name in NATIVE_MANIFESTS)
-        page = page.replace(marker, tags).replace(PUBLIC_PDF, LOCAL_PDF)
-    return page
+    marker = '<!-- Local client catalogs -->'
+    if page.count(marker) != 1:
+        raise ValueError('Local catalog insertion point is missing')
+    tags = '\n  '.join(f'<script defer src="{name}"></script>'
+                       for name in NATIVE_MANIFESTS if name in client_manifests)
+    return page.replace(marker, tags).replace(PUBLIC_PDF, pdf)
+
+
+def client_media(name: str) -> set[str]:
+    manifest = (GUIDE / name).read_text(encoding='utf-8')
+    images = set(NATIVE_SPRITE.findall(manifest))
+    if not images:
+        raise ValueError(f'No original client media in {name}')
+    return {name, *images}
 
 
 def client_files() -> set[str]:
-    names = set(NATIVE_MANIFESTS)
-    for name in NATIVE_MANIFESTS:
-        manifest = (GUIDE / name).read_text(encoding='utf-8')
-        images = NATIVE_SPRITE.findall(manifest)
-        if not images:
-            raise ValueError(f'No original client media in {name}')
-        names.update(images)
-    return names
+    return set().union(*(client_media(name) for name in NATIVE_MANIFESTS))
 
 
 def package(output: Path, with_client_assets: bool) -> None:
@@ -64,7 +75,8 @@ def package(output: Path, with_client_assets: bool) -> None:
     if data.count(prefix) != len(floor_files):
         raise ValueError('Map data must include a legacy World Map path for each floor')
     pdf = LOCAL_PDF if with_client_assets else PUBLIC_PDF
-    extra = sorted(client_files()) if with_client_assets else []
+    manifests = NATIVE_MANIFESTS if with_client_assets else ()
+    extra = sorted(client_files()) if manifests else []
     required_files = [GUIDE / name for name in (*GUIDE_FILES, pdf, *extra)]
     item_icons = sorted((GUIDE / 'assets/item-icons').glob('*.png'))
     if not item_icons:
@@ -78,6 +90,7 @@ def package(output: Path, with_client_assets: bool) -> None:
         if not path.is_file():
             raise FileNotFoundError(path)
 
+    index = entry(manifests, pdf).replace(f'../../{MAP_LICENSE}', 'assets/mapa/LICENSE-map.txt')
     with ZipFile(output, 'w', compression=ZIP_DEFLATED, compresslevel=6) as archive:
         for path in required_files + video_files + item_icons:
             archive.write(path, path.relative_to(GUIDE).as_posix())
@@ -86,7 +99,7 @@ def package(output: Path, with_client_assets: bool) -> None:
         archive.write(license_file, 'assets/mapa/LICENSE-map.txt')
         archive.write(REPOSITORY / 'LICENSE', 'LICENSE')
         archive.write(REPOSITORY / 'THIRD_PARTY_NOTICES.md', 'THIRD_PARTY_NOTICES.md')
-        archive.writestr('index.html', entry(with_client_assets).replace(f'../../{MAP_LICENSE}', 'assets/mapa/LICENSE-map.txt'))
+        archive.writestr('index.html', index)
         archive.writestr('assets/map-data.js', data.replace(prefix, 'assets/mapa/'))
         archive.writestr(
             'LEIA-ME.txt',
@@ -94,29 +107,34 @@ def package(output: Path, with_client_assets: bool) -> None:
             f'{pdf} é a edição A4. Os vídeos também estão em assets/video.\n'
             'Cartografia: TibiaMaps.io / tibia-map-data, Copyright Mathias Bynens (MIT).\n'
             'Leia assets/mapa/LICENSE-map.txt para os termos da cartografia.\n'
-            + ('Esta cópia contém visuais da instalação particular do cliente. Uso local.\n' if with_client_assets else ''),
+            + ('Sprites de itens, vocações, monstros e magias: quadros originais do cliente 15.25.\n' if with_client_assets else ''),
         )
 
 
 def main() -> None:
     parser = ArgumentParser(description=__doc__)
     parser.add_argument('output', type=Path, nargs='?', help='Destination ZIP file')
-    parser.add_argument('--with-client-assets', action='store_true', help='Include generated client visuals for private local use')
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--with-client-assets', dest='client_assets', action='store_true',
+                      help='Include locally generated sprites and the illustrated PDF for private use')
+    mode.add_argument('--without-client-assets', dest='client_assets', action='store_false',
+                        help='Leave out the generated client visuals and keep the category icons')
     parser.add_argument('--local-html', action='store_true', help='Write index-local.html for reading local client visuals in the checkout')
+    parser.set_defaults(client_assets=None)
     args = parser.parse_args()
     if args.local_html:
-        if args.output or args.with_client_assets:
-            parser.error('--local-html writes a local entry only; use a separate command to create a ZIP')
+        if args.output or args.client_assets is not None:
+            parser.error('--local-html writes the local entry with the client visuals; use a separate command to create a ZIP')
         for name in (*NATIVE_MANIFESTS, LOCAL_PDF):
             if not (GUIDE / name).is_file():
                 raise FileNotFoundError(GUIDE / name)
         output = GUIDE / 'index-local.html'
-        output.write_text(entry(True), encoding='utf-8')
+        output.write_text(entry(NATIVE_MANIFESTS, LOCAL_PDF), encoding='utf-8')
     else:
         if not args.output:
             parser.error('provide the destination ZIP file')
         output = args.output
-        package(output, args.with_client_assets)
+        package(output, bool(args.client_assets))
     print(output.resolve())
 
 

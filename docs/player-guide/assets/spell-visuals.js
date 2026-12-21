@@ -323,7 +323,8 @@
   });
 
   for (const spell of spells) {
-    const icon = nativeSpells[spell.words.split(' "')[0]]?.sequences.find(sequence => sequence.kind === 'icon');
+    const sequences = nativeSpells[spell.words.split(' "')[0]]?.sequences ?? [];
+    const icon = sequences.find(sequence => sequence.kind === 'icon');
     if (icon) {
       const thumbnail = document.createElement('img');
       thumbnail.className = 'spell-original-icon';
@@ -332,6 +333,10 @@
       thumbnail.width = icon.width;
       thumbnail.height = icon.height;
       thumbnail.loading = 'lazy';
+      spell.title.prepend(thumbnail);
+    } else if (sequences.length && window.canaryGuideNativeMedia?.thumbnail) {
+      const thumbnail = window.canaryGuideNativeMedia.thumbnail(sequences[0]);
+      thumbnail.classList.add('spell-original-icon');
       spell.title.prepend(thumbnail);
     }
     const button = document.createElement('button');

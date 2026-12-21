@@ -68,6 +68,12 @@ the world-map "Overview" background `map_big.jpg` is **CipSoft artwork** from
 tibia.com. It is self-hosted on the private server only and is not redistributed
 here.
 
+Generated for the player guide and likewise excluded from this repository
+(`docs/player-guide/.gitignore`): the item, outfit, monster and spell frames in
+`docs/player-guide/assets/native/` are **CipSoft artwork** read from a local
+OTClient 15.25 installation. The default public ZIP omits them. Use
+`--with-client-assets` for a private copy with the locally generated frames.
+
 ## Acknowledgements
 
 Some bot routes and ideas were adapted from community forum posts, including the

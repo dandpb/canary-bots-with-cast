@@ -133,6 +133,21 @@ spellFilters.addEventListener('submit', event => {
 });
 spellFilters.addEventListener('reset', () => setTimeout(filterSpells, 0));
 document.querySelectorAll('[data-spell-vocation]').forEach(link => {
+  const nativeItems = window.canaryGuideNativeItems;
+  const rect = nativeItems?.vocations?.[link.dataset.spellVocation];
+  if (rect && window.canaryGuideNativeMedia) {
+    const avatar = window.canaryGuideNativeMedia.crop(nativeItems, rect);
+    avatar.classList.add('vocation-avatar');
+    link.closest('article').querySelector('h3').prepend(avatar);
+  } else if (document.documentElement.dataset.vocationSprites) {
+    const avatar = document.createElement('img');
+    avatar.className = 'vocation-avatar';
+    avatar.alt = '';
+    avatar.loading = 'lazy';
+    avatar.src = `${document.documentElement.dataset.vocationSprites}${link.dataset.spellVocation}.png`;
+    avatar.addEventListener('error', () => { avatar.hidden = true; }, { once: true });
+    link.closest('article').querySelector('h3').prepend(avatar);
+  }
   link.addEventListener('click', () => {
     spellFilters.reset();
     spellVocation.value = link.dataset.spellVocation;

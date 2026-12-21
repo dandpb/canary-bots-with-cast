@@ -23,3 +23,4 @@
 .native-media-controls button:hover { background: #f5daac; }
 .native-media-status:empty { display: none; }
 .spell-original-icon { display: inline-block; vertical-align: middle; margin-inline-end: .4rem; image-rendering: pixelated; }
+.spell-original-icon.native-thumbnail { width: 2rem; height: 2rem; object-fit: contain; }

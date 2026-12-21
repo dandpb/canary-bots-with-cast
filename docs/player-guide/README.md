@@ -12,11 +12,11 @@ Para ler em outra máquina, gere o ZIP a partir da raiz do repositório e extrai
 python docs/player-guide/tools/package_guide.py guia-canary-offline.zip
 ```
 
-Abra `index.html` na pasta extraída. O ZIP público inclui o PDF, os vídeos e os 16 andares do mapa. Os esquemas de magias e monstros indicam alvo, direção e área. O jogo determina o alcance e o tempo em combate.
+Abra `index.html` na pasta extraída. O ZIP público inclui o PDF, os vídeos, os 16 andares do mapa e os ícones de categoria. Os quadros extraídos do OTClient ficam de fora por padrão.
 
 ## Imagens, vídeos e impressão
 
-A capa foi gerada para este guia. As demonstrações táticas são desenhadas no navegador. Os vídeos combinam telas explicativas, diagramas e áudio sintetizado. O vídeo da primeira caça e a página de Thais no PDF usam o minimapa [tibia-map-data](https://github.com/tibiamaps/tibia-map-data), de Mathias Bynens e colaboradores. A [licença MIT da cartografia](../../deployment/web/voxel-explorer/public/data/LICENSE-map.txt) acompanha os mapas do ZIP e o PDF traz os termos na página de créditos. Os [avisos do repositório](../../THIRD_PARTY_NOTICES.md) documentam também as fontes do catálogo das caças.
+A capa foi gerada para este guia. As demonstrações táticas são desenhadas no navegador. Os sprites de itens, vocações, monstros e magias são quadros dos assets do cliente 15.25, a arte de Tibia da CipSoft. Os vídeos combinam telas explicativas, diagramas e áudio sintetizado. O vídeo da primeira caça e a página de Thais no PDF usam o minimapa [tibia-map-data](https://github.com/tibiamaps/tibia-map-data), de Mathias Bynens e colaboradores. A [licença MIT da cartografia](../../deployment/web/voxel-explorer/public/data/LICENSE-map.txt) acompanha os mapas do ZIP e o PDF traz os termos na página de créditos. Os [avisos do repositório](../../THIRD_PARTY_NOTICES.md) documentam também as fontes do catálogo das caças.
 
 Para refazer a edição A4 pública, execute `python docs/player-guide/tools/build_pdf.py` com Pillow e ReportLab. Para refazer os vídeos e suas capas, use `python docs/player-guide/tools/render_videos.py` com Pillow e imageio-ffmpeg. O gerador usa as fontes presentes no Windows ou DejaVu no Linux.
 
@@ -33,25 +33,34 @@ Use `python docs/player-guide/tools/build_map_data.py` depois de mudar os CSVs o
 
 ## Visuais da sua instalação do OTClient
 
-Para ver os sprites dos itens na lista e na ficha, execute o servidor local com Python e Pillow a partir da raiz do Canary.
+O catálogo, as cinco vocações, o bestiário e a tabela de magias mostram os quadros originais do cliente 15.25. Os exportadores leem a instalação vizinha em `tibia-otclient/data/things/1525/` com Pillow e gravam o resultado em `assets/native/` e nos manifestos `assets/native-*.js`. Instale Pillow e ReportLab. Com os dois repositórios lado a lado, execute a partir da raiz do Canary.
+
+```sh
+python docs/player-guide/tools/build_item_sprites.py
+python docs/player-guide/tools/native_monsters.py
+python docs/player-guide/tools/native_spells.py
+python docs/player-guide/tools/build_pdf.py --with-client-assets
+python docs/player-guide/tools/package_guide.py --with-client-assets guia-canary-local.zip
+```
+
+`build_item_sprites.py` renderiza o primeiro quadro de cada item do catálogo e os avatares das vocações, reúne os quadros distintos em folhas PNG e grava o índice `assets/native-items.js`. Itens sem aparência no cliente usam o ícone de categoria de `build_item_icons.py`. Rode o exportador de itens depois de regenerar o catálogo, e os de bestiário e magias depois de atualizar alvos, monstros ou a instalação.
+
+O ZIP local contém o PDF ilustrado e os três catálogos. Extraia tudo e abra `index.html` no navegador. Use essa edição apenas na sua instalação privada.
+
+Para pré-visualizar a partir da instalação no próprio checkout, execute o servidor local com Python e Pillow.
 
 ```sh
 python docs/player-guide/tools/serve_item_sprites.py
 ```
 
-Abra [o catálogo com sprites](http://127.0.0.1:8765/docs/player-guide/index.html#itens). O servidor lê a instalação vizinha do OTClient 15.25 e renderiza a primeira imagem de cada item conforme solicitado pelo navegador. Você pode indicar outro diretório com `--assets`. A edição estática continua disponível para abrir pelo disco.
+Abra [o catálogo](http://127.0.0.1:8765/docs/player-guide/index.html#itens). O servidor usa os manifestos presentes e pode gerar sprites de itens e vocações sob demanda. Ele lê a instalação vizinha do OTClient 15.25. Você pode indicar outro diretório com `--assets`.
 
-O [guia hospedado](https://guia-canary.dandpb.chatgpt.site/#itens) e o ZIP apresentam ícones próprios em pixel art por categoria. Gere as ilustrações novamente com `python docs/player-guide/tools/build_item_icons.py` e Pillow.
-
-Para consultar os quadros de monstros e magias da sua instalação particular, use os exportadores com Pillow e os arquivos em `tibia-otclient/data/things/1525/`. Com os dois repositórios lado a lado, execute a partir da raiz do Canary.
+Para ler no checkout com o PDF ilustrado, gere `index-local.html`.
 
 ```sh
-python docs/player-guide/tools/native_monsters.py
-python docs/player-guide/tools/native_spells.py
-python docs/player-guide/tools/build_pdf.py --with-client-assets
 python docs/player-guide/tools/package_guide.py --local-html
 ```
 
-Abra `docs/player-guide/index-local.html`. A prévia **Visual original** permite examinar os quadros de cada sequência ao lado do esquema tático. Quando o catálogo do servidor não identifica uma aparência, a ficha informa a falta desse vínculo. Para levar essa versão a outra pasta de uso particular, gere `python docs/player-guide/tools/package_guide.py --with-client-assets guia-canary-local.zip`.
+Abra `docs/player-guide/index-local.html`. A prévia **Visual original** permite examinar os quadros de cada sequência ao lado do esquema tático. Quando o catálogo do servidor não identifica uma aparência, a ficha informa a falta desse vínculo.
 
-Os quadros do cliente, os dois manifestos de aparências, o HTML local e o PDF ilustrado `guia-de-iniciantes.pdf` ficam no seu computador. O empacotador só os inclui com a opção explícita para uso local. A convenção sobre os assets do cliente está no [guia do cliente de navegador](../../deployment/browser/README.md).
+Os quadros do cliente, os três manifestos de aparências, o HTML local e o PDF ilustrado `guia-de-iniciantes.pdf` ficam fora do Git. A convenção sobre os assets do cliente está no [guia do cliente de navegador](../../deployment/browser/README.md).
