@@ -1,3 +1,7 @@
+---
+applyTo: "**"
+---
+
 # Canary Copilot Instructions
 
 Canary is an OpenTibia server project with C++, Lua, CMake, and vcpkg-managed dependencies.

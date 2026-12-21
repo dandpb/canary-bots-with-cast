@@ -48,6 +48,47 @@ To contribute code to the project, please follow these guidelines:
 
 We recommend using the provided GitHub Actions to validate the formatting before submitting any pull requests.
 
+### Local checks for coding agents
+
+From the Canary root on Linux or Ubuntu WSL, use Node.js 18+ and the
+[quick check prerequisites](tests/README.md#quality-checks). Put the Python
+environment with pytest and Ruff from the [development lock](deployment/brain/requirements-dev.lock)
+on `PATH`, along with Lua 5.1 and LuaJIT.
+
+```sh
+npm ci
+npm test
+npm run lint
+npm run format:check
+npm run harness
+```
+
+`npm test` exercises the agent hooks with simulated events, then runs the
+existing Lua and WSL quick checks. Lint and formatting cover the QA runner
+and the hook code and tests. On WSL the test command also recognizes the
+optional `~/.local/share/tibia-qa` environment. For a change to the
+[Brain worker](deployment/brain/README.md) or the
+[voxel explorer](deployment/web/voxel-explorer/README.md), install that
+component's dependencies and run `npm run test:brain` or `npm run test:voxel`.
+The harness score checks configuration files.
+Use the [test guide](tests/README.md) for native and integration coverage.
+
+To enable the [pre-commit checks](.pre-commit-config.yaml) in a checkout
+with its own Git hooks, run `pre-commit install` with
+[pre-commit](https://pre-commit.com/) installed. Keep Ruff on `PATH` when
+committing. The checks report staged whitespace and conflict markers and
+check changed Python files in QA, the agent hooks and Brain without rewriting them.
+
+The [canary-qa skill](.agents/skills/canary-qa/SKILL.md) and the Copilot
+prompt `/check-canary` select checks for a change. The Claude Code subagent
+`canary-regression-reviewer` reviews whether a test covers the defect.
+The [Copilot hooks](.github/hooks/canary.json) request confirmation for
+direct Docker volume removals and flag possible merge markers in edits.
+Copilot can deny a request when no user is available to answer it. See the
+[hook reference](https://docs.github.com/en/copilot/reference/hooks-reference).
+These hooks inspect tool arguments only. Indirect calls through scripts or shell
+expansions can escape detection.
+
 ## Communication
 
 Please use a respectful and welcoming tone when communicating with others. We aim to foster a positive and friendly community, so be mindful of others' perspectives and experiences.

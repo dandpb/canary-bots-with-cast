@@ -1,0 +1,1 @@
+{"observations": 2400, "receipts": 5532, "explored": 29, "rewarded": 1252, "state_comparisons": 2066, "vetoes": 334, "controller": {"p50_ms": 4.2179, "p95_ms": 6.1708, "p99_ms": 7.0266}, "replay": {"p50_ms": 0.4797, "p95_ms": 0.6586, "p99_ms": 0.7771}}

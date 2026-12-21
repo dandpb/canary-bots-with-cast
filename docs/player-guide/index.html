@@ -260,7 +260,8 @@
         <label>Nome em inglês ou ID <input id="item-search" type="search" placeholder="Ex.: steel shield ou 7643" autocomplete="off"></label>
         <label>Categoria <select id="item-type"><option value="">Todos os itens</option><option value="gear">Equipamentos</option></select></label>
         <label>Vocação <select id="item-vocation"><option value="">Todas</option><option>Knight</option><option>Paladin</option><option>Druid</option><option>Sorcerer</option><option>Monk</option></select></label>
-        <label>Obtenção <select id="item-source"><option value="">Qualquer fonte</option><option value="shops">Compra em NPC</option><option value="drops">Saque de criaturas</option></select></label>
+        <label>Comércio ou saque <select id="item-source"><option value="">Todos</option><option value="buyers">Vender para NPCs</option><option value="shops">Comprar de NPCs</option><option value="drops">Saque de criaturas</option></select></label>
+        <label>Região da venda <select id="item-city"><option value="">Todas</option></select></label>
       </form>
       <p class="item-status" id="item-status" role="status"></p>
       <div class="item-workbench">
@@ -270,7 +271,7 @@
         </div>
         <article id="item-detail" class="item-detail" aria-label="Ficha do item"></article>
       </div>
-      <p class="atlas-footnote">Fontes do datapack Canary 15.25. Os pontos mostram exemplos de spawn. Acesso, missões, comércio condicional e disponibilidade podem variar no mundo em uso. O catálogo inclui registros do cenário.</p>
+      <p class="atlas-footnote">Para vender, fale <code>hi</code> e <code>trade</code> a um comerciante e abra a aba de venda. Cada NPC aceita itens específicos. As regiões do catálogo indicam proximidade a pontos de referência do atlas. Acesso, missões e comércio condicional podem variar no mundo em uso.</p>
       <noscript><p>Ative o JavaScript para consultar o catálogo offline.</p></noscript>
     </section>
 

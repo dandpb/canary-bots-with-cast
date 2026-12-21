@@ -2,7 +2,7 @@
 
 prepare --images ids.json [--baseline], up-db, restore a sanitized fixture, up.
 stop removes only application containers. Repeat prepare and up for a rollback.
-clean also stops the disposable DB. Data and private logs stay available.
+clean removes the disposable DB and its pilot volumes. Private logs stay available.
 """
 
 import argparse
@@ -595,7 +595,7 @@ class Pilot:
             result[role] = row["Id"]
         return result
 
-    def check_resources(self):
+    def check_resources(self, *, remove_volumes=False):
         networks = docker(
             "network",
             "ls",
@@ -618,15 +618,33 @@ class Pilot:
         volumes = docker(
             "volume", "ls", "--filter", "name=^" + self.prefix + "-", "-q"
         ).splitlines()
-        for volume in (
-            json.loads(docker("volume", "inspect", *volumes)) if volumes else []
-        ):
+        inspected = json.loads(docker("volume", "inspect", *volumes)) if volumes else []
+        require({v["Name"] for v in inspected} == set(volumes), "Volume list changed")
+        for volume in inspected:
+            name = volume["Name"]
+            labels = volume.get("Labels") or {}
             require(
-                volume["Labels"].get("canary.qa.pilot") == self.state["token"]
+                name in allowed
+                and labels.get("canary.qa.pilot") == self.state["token"]
+                and labels.get("com.docker.compose.project") == PROJECT
+                and labels.get("com.docker.compose.volume") == name
                 and volume["Driver"] == "local"
+                and volume["Scope"] == "local"
                 and (volume["Options"] or {})
-                == allowed[volume["Name"]].get("driver_opts", {}),
+                == allowed[name].get("driver_opts", {}),
                 "Unexpected volume",
+            )
+        if remove_volumes and volumes:
+            require(not self.ids(), "Pilot still active")
+            unused = set(
+                docker("volume", "ls", "--filter", "dangling=true", "-q").splitlines()
+            )
+            require(set(volumes) <= unused, "Pilot volume still referenced")
+            # Docker also rejects mounted volumes if a reference appears after the check.
+            docker("volume", "rm", *volumes)
+            require(
+                not docker("volume", "ls", "--filter", "name=^" + self.prefix + "-", "-q"),
+                "Pilot volumes remain",
             )
         return networks
 
@@ -892,8 +910,9 @@ class Pilot:
                 if role == "game" and check_save:
                     break  # Preserve DB access for a pending save.
         remaining = self.ids()
-        if clean and not remaining:
-            for network in self.check_resources():
+        if clean and not remaining and not issues:
+            # Preserve evidence on bootstrap failure. Explicit clean owns disposal.
+            for network in self.check_resources(remove_volumes=check_save):
                 docker("network", "rm", network)
         require(
             not issues and set(remaining) <= (set() if clean else {"database"}),

@@ -1,0 +1,19 @@
+repos:
+  - repo: local
+    hooks:
+      - id: staged-diff
+        name: Check staged whitespace and conflict markers
+        language: system
+        entry: git diff --cached --check
+        pass_filenames: false
+        always_run: true
+      - id: ruff-check
+        name: Lint Python tooling and Brain changes
+        language: system
+        entry: ruff check
+        files: &python_files '^(tools/qa/.*|deployment/brain/(src|tests)/.*|\.github/scripts/canary_hook|tests/fixture/test_agent_hooks)\.py$'
+      - id: ruff-format
+        name: Check Python formatting
+        language: system
+        entry: ruff format --check
+        files: *python_files
