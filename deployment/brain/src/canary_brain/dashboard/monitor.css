@@ -307,6 +307,7 @@ svg.brand-symbol { width: clamp(2.4rem, 3.3vw, 3.1rem); height: clamp(2.7rem, 3.
 .compact-list, .timeline-list { margin: 0; padding: 0; list-style: none; }
 .list-item, .timeline-list li { display: flex; align-items: baseline; justify-content: space-between; gap: 0.7rem; min-width: 0; padding: 0.59rem 0; border-top: 1px solid var(--line-soft); }
 .list-item > *, .timeline-list li > * { min-width: 0; }
+#brain-models .mono, #brain-endpoints .mono { flex-shrink: 0; }
 .list-item > span:first-child { display: grid; gap: 0.12rem; }
 .list-actions { display: flex; justify-content: flex-end; gap: 0.85rem; flex-wrap: wrap; }
 .list-item strong, .timeline-list li strong { overflow-wrap: anywhere; }

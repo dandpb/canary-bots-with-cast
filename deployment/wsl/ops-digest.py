@@ -42,6 +42,9 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "brain/src"))
 from canary_brain.population_census import COUNTERS, MAX_AGE, choose_census
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from autostart import monitored_services
+
 PROJECT = "canary-bots-wsl"
 GRIZZLE_ID = 65001
 # Serial save queue cooldown is 30s. Allow 15s for scheduling and collection.
@@ -843,7 +846,7 @@ def build_digest(args):
     containers, error = compose_containers()
     if error:
         report["warnings"].append(f"cannot list Compose services: {error}")
-    report["services"] = service_details(containers)
+    report["services"], probe_gateway = monitored_services(service_details(containers), run)
 
     live, error = worker_status(containers)
     if error:
@@ -871,7 +874,6 @@ def build_digest(args):
         report["logs"][service] = scan
 
     report["endpoints"] = {
-        "litellm_liveliness": http_probe("http://127.0.0.1:4000/health/liveliness"),
         "supervision_panel": http_probe("http://127.0.0.1:8091/"),
         "web": http_probe("http://127.0.0.1:8080/"),
         "game_status_port": {
@@ -879,6 +881,8 @@ def build_digest(args):
             "reachable": tcp_probe("127.0.0.1", args.status_port),
         },
     }
+    if probe_gateway:
+        report["endpoints"]["litellm_liveliness"] = http_probe("http://127.0.0.1:4000/health/liveliness")
     if lens_enabled(report["services"]):
         report["endpoints"]["metrics_ui"] = http_probe("http://127.0.0.1:4318/")
     return report

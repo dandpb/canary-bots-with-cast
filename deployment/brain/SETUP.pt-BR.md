@@ -1,4 +1,4 @@
-# Configuração inicial: LiteLLM, replay e benchmark
+# Configuração inicial do Brain, replay e benchmark
 
 Este guia descreve a configuração e as ferramentas integradas na `main`.
 Integração do código não significa aceite de uma fixture ou autorização do piloto.
@@ -11,6 +11,69 @@ executar uma campanha autorizada. Instalar o gateway não muda o provider de um
 worker existente. Reprodução e exportação offline não fazem chamadas de IA.
 
 Para acompanhar população, Brain, trajetórias e casts, use o [Observatório](../wsl/README.md#observatório-canary). Para comandar um bot, use a [supervisão](README.md#live-supervision-and-conversation). Use o [rodízio de bots acordados](README.md#autonomy-for-awake-bots) na operação regular e o [perfil opcional Lens](../wsl/README.md#telemetria-opcional-com-lens) durante uma coleta de traces.
+
+## SDKs diretos
+
+Para habilitar modelos em uma instalação nova, a rota padrão usa o SDK
+OpenAI para Decisions e Responses e o Google Gen AI para classificar ordens
+simples de humanos no `/brain`. Os serviços LiteLLM são opcionais.
+Sem modelos, o setup convencional mantém o modo local `native`.
+
+1. Em uma instalação **nova**, dentro de `deployment/wsl`, execute
+   `python3 setup.py --llm` no lugar do setup comum. O comando preserva
+   arquivos existentes. O worker gerado usa o perfil `ai`.
+2. Prepare `runtime/secrets/brain-sdk.env` como arquivo privado regular
+   (modo 0600), com uma linha `OPENAI_API_KEY=...` e outra `GEMINI_API_KEY=...`.
+   Não coloque as chaves no JSON, no diretório de configuração compartilhado
+   com o jogo ou no repositório. Para usar apenas OpenAI, omita `decision2` e a
+   chave do Google. A ausência de uma chave obrigatória interrompe a inicialização.
+3. O setup com `--llm` já inclui a seleção em um `.env` novo. Confira `CANARY_BRAIN_KEY_FILE=brain-sdk.env` no ambiente do Compose ou
+   no seu arquivo `.env`. O valor é o **nome** do arquivo. Sem a variável, o
+   Compose preserva a montagem antiga de `litellm-client.env`.
+   Confira `docker compose --profile ai config --services`. Os perfis
+   `gateway` e `gemini-decisions` podem ficar inativos. Subir o worker
+   com credenciais reais pode gerar gastos, inclusive em modo shadow.
+
+Em uma instalação existente, prepare **uma cópia** do JSON efetivamente montado.
+Preserve `state_file`, `budget_file`, limites, políticas, bots e o volume
+`brain-state`. Remova `gateway`, `responses_gateway` e o digest do proxy
+em `decision2`. Verifique o timeout direto de no máximo 3 segundos.
+Aplique os campos a seguir à cópia, mantendo os demais campos do worker.
+
+```json
+{
+  "provider": "openai",
+  "credential_file": "/etc/canary-brain/brain-sdk.env",
+  "decision2": {"mode": "active"}
+}
+```
+
+A rota do Google usa `gemini-decision-2` apenas para ordens elegíveis.
+O SDK envia perguntas binárias (`noul`) e de escolha. A aplicação só aceita
+seguir e esperar quando as probabilidades e as ações oferecidas passam nas
+validações. Sem confirmação, vale a política de diálogo existente.
+A API pode omitir o modelo na resposta. Nesse caso a identificação é a rota
+fixada na requisição. Um modelo divergente é rejeitado. Os preços configurados
+seguem os valores de referência do projeto. Confirme acesso, preços e contadores
+de uso com os provedores antes de um piloto pago.
+
+### Comparação e reversão
+
+Em `deployment/brain`, com `requirements-dev.lock` instalado, rode
+`python -m pytest -q tests/test_direct_sdk.py`. O piloto offline repete
+a mesma observação por SDK e proxy com HTTP simulado. Ele confere o destino,
+a ação, o custo e as reservas. Não mede latência externa nem confirma acesso.
+Os benchmarks M5 existentes continuam exigindo seus perfis e autorizações.
+
+Antes da troca, registre a imagem, os arquivos Compose e o worker anteriores.
+No piloto autorizado, compare as mesmas ordens e ações, erros, tokens, gasto,
+reservas e latência no Observatório, aba Brain. A seção por modelo distingue
+SDK e LiteLLM. Registros sem identificação ficam agrupados. Meça CPU e memória
+com `docker stats --no-stream`. Só desative os proxies, Redis e PostgreSQL após
+confirmar que nenhum consumidor depende deles. Preserve volumes e segredos.
+Para reverter, restaure o worker, as montagens e a imagem anteriores, remova
+a seleção de `brain-sdk.env`, reative os perfis de gateway usados e confira
+as reservas no mesmo ledger antes de retomar. Não restaure um saldo antigo.
 
 ## 1. Escolher a instalação e conferir os pré-requisitos
 

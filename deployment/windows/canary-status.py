@@ -4,7 +4,7 @@
 Complements the S1 digest (``deployment/wsl/ops-digest.py``): the digest is the
 daily artifact with logs, Grizzle XP and save health; this panel is the fast
 "is it up right now" check. It writes nothing, restarts nothing, and sends no
-bot command. Every read is a ``docker ps`` / HTTP GET / TCP request, plus the
+bot command. Every read is a ``docker ps`` / worker route check / HTTP GET / TCP request, plus the
 newest digest artifact on disk.
 
 Works from Windows because Docker Desktop exposes the WSL engine's CLI and
@@ -35,6 +35,9 @@ import webbrowser
 import xml.etree.ElementTree as ET
 from datetime import UTC, datetime
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "wsl"))
+from autostart import monitored_services
 
 PROJECT = "canary-bots-wsl"
 STATUS_PORT = 7173
@@ -159,7 +162,7 @@ def tcp_probe(host, port, timeout, expect_challenge=False):
         return {"reachable": False, "note": str(exc)}
 
 
-def collect_endpoints(host, timeout):
+def collect_endpoints(host, timeout, *, probe_gateway=True):
     base = f"http://{host}:8080"
     endpoints = {}
     site = http_probe(base + "/", timeout)
@@ -169,8 +172,9 @@ def collect_endpoints(host, timeout):
     if worldmap["reachable"]:
         page = worldmap["body"].decode(errors="replace")
         endpoints["worldmap"]["offline"] = "Server Offline" in page
-    litellm = http_probe(f"http://{host}:4000/health/liveliness", timeout)
-    endpoints["litellm"] = {k: v for k, v in litellm.items() if k != "body"}
+    if probe_gateway:
+        litellm = http_probe(f"http://{host}:4000/health/liveliness", timeout)
+        endpoints["litellm"] = {k: v for k, v in litellm.items() if k != "body"}
     endpoints["tcp_7171"] = tcp_probe(host, 7171, timeout)
     endpoints["tcp_7172"] = tcp_probe(host, 7172, timeout, expect_challenge=True)
     return endpoints
@@ -334,6 +338,7 @@ def render(report):
 
 def collect(args):
     services, services_error = collect_services()
+    services, probe_gateway = monitored_services(services, run)
     status, status_error = native_status(args.host, args.timeout)
     digest, digest_error = latest_digest(args.digest_dir)
     return {
@@ -344,7 +349,7 @@ def collect(args):
         "services_error": services_error,
         "status": status,
         "status_error": status_error,
-        "endpoints": collect_endpoints(args.host, args.timeout),
+        "endpoints": collect_endpoints(args.host, args.timeout, probe_gateway=probe_gateway),
         "digest": digest,
         "digest_error": digest_error,
     }

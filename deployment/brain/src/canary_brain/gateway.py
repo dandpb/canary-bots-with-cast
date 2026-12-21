@@ -104,6 +104,10 @@ class GatewayConfiguration(BaseModel):
 
 
 class GatewayProvider(Provider):
+    @property
+    def route_label(self) -> str:
+        return f"{self.gateway.effective_model} · LiteLLM"
+
     def __init__(
         self,
         *args: Any,

@@ -9,9 +9,23 @@ from pydantic import BaseModel, ConfigDict, Field
 from .gateway import GatewayConfiguration, GatewayProvider
 from .intent_routing import confirm_action_reply
 from .protocol import Message, Observation
-from .provider import DIALOGUE_BYPASS_WORDS, DialogueRoute, Prices, _valid_probability
+from .provider import (
+    DIALOGUE_BYPASS_WORDS,
+    DialogueRoute,
+    Prices,
+    Provider,
+    _valid_probability,
+)
 from .store import BudgetExceeded
 
+GOOGLE_MODEL = "gemini-decision-2"
+GOOGLE_PRICES = Prices(
+    version="google-decision-2-2026-12",
+    input_nanousd=100,
+    cached_nanousd=100,
+    cache_write_nanousd=100,
+    output_nanousd=0,
+)
 ALIAS = "canary-gemini-decision-2"
 ACTIONS = {
     "follow": "Seguir o líder atual da party.",
@@ -24,26 +38,22 @@ ACTIONS = {
 class Decision2Config(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
     mode: Literal["shadow", "active"]
-    configuration_sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
+    configuration_sha256: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
 
     def gateway(self) -> GatewayConfiguration:
+        if not self.configuration_sha256:
+            raise ValueError("LiteLLM Decision 2 requires a configuration digest")
         return GatewayConfiguration(
             alias=ALIAS,
             deployment_id=ALIAS,
-            effective_model="gemini-decision-2",
+            effective_model=GOOGLE_MODEL,
             upstream_model="gemini/gemini-decision-2",
             provider="gemini",
             decision_api="decisions",
             version="1.111.0rc1",
             base_url="http://litellm-decisions:4000/v1",
             configuration_sha256=self.configuration_sha256,
-            prices=Prices(
-                version="google-decision-2-2026-12",
-                input_nanousd=100,
-                cached_nanousd=100,
-                cache_write_nanousd=100,
-                output_nanousd=0,
-            ),
+            prices=GOOGLE_PRICES,
         )
 
 
@@ -128,14 +138,14 @@ def proposal(data: dict[str, Any], snapshot: Observation) -> DialogueRoute | Non
     )
 
 
-class Decision2(GatewayProvider):
+class OrderClassifier(Provider):
     async def classify(
         self, snapshot: Observation, message: Message
     ) -> DialogueRoute | None:
         if not eligible(message, snapshot):
             return None
         body = {
-            "model": ALIAS,
+            "model": self.model,
             "input": [
                 {
                     "role": "user",
@@ -181,8 +191,12 @@ class Decision2(GatewayProvider):
         return proposal(data, snapshot)
 
 
+class Decision2(OrderClassifier, GatewayProvider):
+    """Keep the existing authenticated gateway transport."""
+
+
 class OrderRouter:
-    def __init__(self, config: Decision2Config, classifier: Decision2) -> None:
+    def __init__(self, config: Decision2Config, classifier: OrderClassifier) -> None:
         self.mode = config.mode
         self.classifier = classifier
 

@@ -106,6 +106,10 @@ class ProviderBackoff(RuntimeError):
 
 
 class Provider:
+    @property
+    def route_label(self) -> str:
+        return f"{self.model} · SDK"
+
     decision_prompt: Literal["legacy", "priorities"] = "priorities"
 
     def __init__(
@@ -283,6 +287,7 @@ class Provider:
                     request_id,
                     {
                         "endpoint": endpoint,
+                        "route": self.route_label,
                         "usage": usage,
                         "elapsed_ms": round((time.monotonic() - started) * 1000),
                         "spent": spent,
@@ -341,7 +346,15 @@ class Provider:
                     **failure_metadata(error, stage),
                 }
                 try:
-                    self.store.put("request", request_id, diagnostic)
+                    self.store.put(
+                        "request",
+                        request_id,
+                        {
+                            **diagnostic,
+                            "route": self.route_label,
+                            **({"usage": usage} if settled else {}),
+                        },
+                    )
                 except Exception as diagnostic_error:  # noqa: BLE001 - preserve the primary outcome and reservation
                     diagnostic["diagnostic_failure"] = failure_metadata(
                         diagnostic_error, "provider.failure_metadata"
