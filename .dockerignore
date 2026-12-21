@@ -37,6 +37,7 @@ apply.patch
 docker/secrets
 **/__pycache__
 deployment/wsl/runtime
+deployment/brain/v2/
 deployment/wsl/initdb
 deployment/wsl/*.log
 
