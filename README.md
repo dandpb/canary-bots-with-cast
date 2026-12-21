@@ -211,6 +211,12 @@ the [client setup and login guide](deployment/client/README.md), and the
 game and Brain state. [Lens traces](deployment/wsl/README.md#telemetria-opcional-com-lens)
 are optional.
 
+### Stuttering or slow gameplay on WSL 2
+
+If movement or combat stutters locally, [measure the WSL clock](deployment/wsl/clock-jitter.md)
+and check which time services are active. The guide includes a reversible
+procedure for Ubuntu installations with competing time sources.
+
 ## Bots at a glance
 
 Optional GPT-6 Luna party companions (Responses, Decisions, persistent contextual learning and a shared USD 50 monthly cap): see [deployment/brain](deployment/brain/README.md). Disabled by default; the initial pilot is limited to three native bots.

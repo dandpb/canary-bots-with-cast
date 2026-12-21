@@ -11,6 +11,7 @@ from functools import partial
 from typing import Any, Literal, Protocol
 
 from . import prompts, tracing
+from .awake import awake_fallback
 from .benchmark_stops import Stops
 from .combined import CombinedPolicy
 from .combined_actions import allowed_actions
@@ -957,20 +958,7 @@ class Controller:
                     )
             if selected is None:
                 source = "local_policy"
-                priorities = (
-                    ("resupply", "hunt", "retreat")
-                    if snapshot.bot.potions < 20
-                    else ("hunt", "resupply", "retreat")
-                )
-                selected = next(
-                    (
-                        item.id
-                        for action in priorities
-                        for item in snapshot.actions
-                        if item.action == action and item.id in allowed
-                    ),
-                    None,
-                )
+                selected = awake_fallback(snapshot, allowed)
                 if selected is None:
                     return
         else:
