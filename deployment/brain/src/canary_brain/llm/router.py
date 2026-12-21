@@ -28,12 +28,16 @@ def build_routes(
     *,
     fast_slots: int,
     planning_slots: int,
+    openai_client: type[AsyncOpenAI] = AsyncOpenAI,
+    direct_provider: type[Provider] = Provider,
+    gateway_provider: type[GatewayProvider] = GatewayProvider,
+    offline_provider: type[FakeProvider] = FakeProvider,
 ) -> tuple[Provider | FakeProvider, OrderRouter | None]:
     orders = None
     if configuration.provider == "openai":
         if configuration.credential_file is None:
             raise ValueError("OpenAI provider requires a private credential file")
-        client = AsyncOpenAI(
+        client = openai_client(
             api_key=read_credential(configuration.credential_file),
             max_retries=0,
             base_url="https://api.openai.com/v1",
@@ -47,7 +51,7 @@ def build_routes(
             orders = OrderRouter(
                 configuration.decision2, GoogleOrders.connect(ledger, key, clients)
             )
-        provider: Provider | FakeProvider = Provider(
+        provider: Provider | FakeProvider = direct_provider(
             ledger,
             client,
             configuration.decision_timeout,
@@ -62,7 +66,7 @@ def build_routes(
                 "LiteLLM requires a private gateway credential and model mapping"
             )
         key = read_credential(configuration.credential_file, "LITELLM_API_KEY")
-        client = AsyncOpenAI(
+        client = openai_client(
             api_key=key,
             base_url=configuration.gateway.base_url,
             max_retries=0,
@@ -71,7 +75,7 @@ def build_routes(
         clients.push_async_callback(client.close)
         if configuration.decision2:
             mapping = configuration.decision2.gateway()
-            order_client = AsyncOpenAI(
+            order_client = openai_client(
                 api_key=key, base_url=mapping.base_url, max_retries=0, timeout=2
             )
             clients.push_async_callback(order_client.close)
@@ -86,14 +90,14 @@ def build_routes(
             )
         responses = None
         if configuration.responses_gateway is not None:
-            responses_client = AsyncOpenAI(
+            responses_client = openai_client(
                 api_key=key,
                 base_url=configuration.responses_gateway.base_url,
                 max_retries=0,
                 timeout=45,
             )
             clients.push_async_callback(responses_client.close)
-            responses = GatewayProvider(
+            responses = gateway_provider(
                 ledger,
                 responses_client,
                 configuration.decision_timeout,
@@ -103,7 +107,7 @@ def build_routes(
                 fast_slots=fast_slots,
                 planning_slots=planning_slots,
             )
-        provider = GatewayProvider(
+        provider = gateway_provider(
             ledger,
             client,
             configuration.decision_timeout,
@@ -115,6 +119,6 @@ def build_routes(
             planning_slots=planning_slots,
         )
     else:
-        provider = FakeProvider()
+        provider = offline_provider()
 
     return provider, orders

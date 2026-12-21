@@ -14,6 +14,7 @@ from contextlib import AsyncExitStack
 from pathlib import Path
 from typing import Any, Literal
 
+from openai import AsyncOpenAI
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from . import tracing
@@ -22,7 +23,7 @@ from .benchmark_stops import Stops, TelemetryTail
 from .combined import CombinedPolicy
 from .controller import Controller
 from .decision2 import Decision2Config
-from .gateway import GatewayConfiguration
+from .gateway import GatewayConfiguration, GatewayProvider
 from .llm.router import build_routes
 from .operator_http import OperatorServer, monitor_details
 from .provider import Provider
@@ -352,6 +353,11 @@ async def run(configuration: Configuration, stop: asyncio.Event | None = None) -
             read_credential,
             fast_slots=fast_slots,
             planning_slots=planning_slots,
+            # Supervised offline runs replace these constructors before startup.
+            openai_client=AsyncOpenAI,
+            direct_provider=Provider,
+            gateway_provider=GatewayProvider,
+            offline_provider=FakeProvider,
         )
 
         def send(packet: dict[str, Any]) -> None:
