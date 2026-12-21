@@ -1,6 +1,19 @@
-# Brain v2 offline shadow
+# Brain v2 for Linux
 
-Two Linux binaries exercise synthetic inputs against the Python reference. Neither has an active mode, game writer, credentials, provider connection or Compose service. Treat stdout as private. It can contain leases. Never forward a proposal, retry or heartbeat to the game.
+The Rust release contains six programs. Python remains the differential reference and the rollback image. [Build and rehearsal instructions](BUILD.md) cover the three runtime services. The default Compose configuration remains unchanged.
+
+| Program | Purpose |
+| --- | --- |
+| `canary-brain serve --config FILE` | Worker and operator console. In active mode this **can send commands and incur charges**. The socket owner validates current authority, floor, generation, eligibility and deadline again when provider jobs finish. |
+| `canary-monitor` | Read-only dashboard. The separate `snapshot` process publishes SQLite copies and game sources. |
+| `brain-archive` | Recordings, ZIP import and export, HTML reports, local playback and visual replay. Multi-disk and ZIP64 directories are unsupported. |
+| `brain-campaign` | Experiment preflight, runs, summary and synthetic demos. Explicit `--live` is required for real game or provider execution. Use the host Docker CLI for orchestrated campaigns. |
+| `brain-v2` | Offline fallback and socket microbenchmark. |
+| `brain-replay` | Offline deterministic policy and receipt simulation. |
+
+The last two programs print private data including leases. Never forward their output to a game. The live worker opens the existing state and optional separate budget directly, verifies the ledger and uses monthly summaries. **Do not replace a live database with a replay import.** Back up every distinct database including committed WAL data before migration. Preserve newer charges on rollback.
+
+Direct providers use Rust HTTP clients for OpenAI Decisions and Responses and Google Decisions. Existing reporting labels ending in SDK are retained for comparison with older records. The optional LiteLLM gateway and its plug-in run outside the worker. The image embeds the shared dashboard assets and capture Lua script. Python tests and host operations scripts are outside the image.
 
 ## Local fallback
 
@@ -26,22 +39,23 @@ See [the differential runner](parity.py) for executable inputs. It drives Python
 
 `--from-v1 SOURCE NEW_FILE` reads a **closed, private synthetic Python Store snapshot** and imports its bandit-v1 policies, recent hunts and raw requests into a new replay. It checks monthly totals if present and audits the new ledger. An interrupted or failed import can leave an unusable destination. Use a fresh filename. This rehearsal assumes a single state and budget file. It does not transfer pending commands, active episodes, conversations, operator state, checkpoints or separate recording databases.
 
-## Remaining migration
-
-Live providers and gateway authorization, dialogue and plans, party and tactical decisions, operator supervision and monitoring, production IPC and native admission, telemetry, recording and visual replay, complete state transfer, packaging and pilot validation remain on Python. Keep deployment unchanged until the whole Rust worker is verified and a rollback is rehearsed.
-
 ## Reproduce on Linux
 
-From deployment/brain, use the locked Python development dependencies in a virtual environment, install the package with `python -m pip install --no-deps -e .` and use a stable Rust toolchain with a C compiler. Keep Cargo's default target directory.
+From deployment/brain, use the locked Python development dependencies in a virtual environment, install the package with `python -m pip install --no-deps -e .` and use a stable Rust toolchain with a C compiler, FFmpeg (including libx264) and ffprobe. Keep Cargo's default target directory.
 
 ```sh
-cargo test --release --locked --manifest-path v2/Cargo.toml
+cargo test --release --locked --manifest-path v2/Cargo.toml -- --include-ignored
+python v2/worker_check.py
+python v2/worker_bench.py --rounds 100
+python v2/dialogue_check.py
 python v2/socket_check.py
 TMPDIR=/dev/shm python v2/migration_check.py
 TMPDIR=/dev/shm python v2/parity.py --bots 10 --rounds 240
 python v2/benchmark.py --rounds 100
 python -c 'import sys; sys.path.insert(0,"v2"); from benchmark import batch; sys.stdout.buffer.write(batch(10,1))' | v2/target/release/brain-v2
 ```
+
+The [service comparison](worker_bench.py) alternates two isolated active workers over real Unix sockets using fake providers. It checks intent contents, replies, terminal episodes, learning and memory. Latency includes SQLite and local scheduling. Confirmation timing includes polling. This does not measure external provider performance, aggregate throughput or gameplay.
 
 The brain-v2 CLI reads one JSON object per line. Optional `--journal NEW_FILE` exclusively creates a SQLite file. Optional `--socket-dir NEW_DIR` creates a private directory and receives Unix datagrams on shadow.sock until stopped. Results still go to stdout. Drain stdout continuously to avoid backpressure. The socket check uses a temporary directory and compares first deliveries and duplicates.
 

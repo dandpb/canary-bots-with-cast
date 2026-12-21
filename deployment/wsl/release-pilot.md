@@ -31,6 +31,10 @@ O jogo recebe o mapa copiado e as opções de teste. O Brain usa o provedor simu
 
 Espere a população estabilizar. Compare em janelas iguais o censo, os ciclos de sono, a retomada e a carga, identificando a origem de cada percentil. Valide dois perfis de tela, a gravação de demonstração, as fontes de gasto, a entrada 15.25, as duas modalidades de câmera e a persistência de uma transferência na conta descartável. Ao repetir `stop`, `prepare` e `up`, preserve o banco. Alterne candidata, reinício, reversão e reaplicação. Compare os IDs efetivos em cada passagem com `release_checks.verified_images`.
 
+### Brain em Rust
+
+Para ensaiar o [pacote Rust](../brain/v2/BUILD.md), use o mesmo ID de imagem testado em `brain`, `monitor-snapshot` e `monitor`. Com os aplicativos do piloto parados, execute `pilot prepare --images "$NEW_IMAGES" --rust-brain` antes de `pilot up`. A opção seleciona os comandos Rust do monitor, da cópia e da demonstração. O provedor continua simulado. Para voltar ao Python, pare os aplicativos e repita o preparo com os IDs anteriores, sem `--rust-brain`. Preserve o banco, confira a leitura das reservas e dos episódios nos dois sentidos e mantenha a configuração de produção intacta.
+
 ## Janela de troca
 
 Use `python3 deployment/wsl/release_guard.py` para gerar localmente a imagem auxiliar. Passe o ID exato validado pelo ensaio em `RELEASE_GUARD_IMAGE`. O auxiliar se liga apenas ao espaço de rede do jogo identificado, sem montar o socket Docker. A regra expira se o operador for interrompido. Valide a tentativa de nova entrada, a continuidade de uma sessão e a reabertura no piloto.

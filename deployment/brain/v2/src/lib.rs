@@ -1,9 +1,11 @@
-//! Offline, single-world shadow of the autonomous awake fallback. No game writer.
+//! Shared Brain types and offline fallback. The live socket owner is in worker.
 mod admission;
+mod dialogue;
 mod import;
 pub mod learning;
 mod ledger;
 mod pending;
+mod plans;
 pub mod session;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -11,7 +13,7 @@ use std::collections::{HashMap, HashSet};
 pub const MAX_PACKET: usize = 32768;
 const MAX_BOTS: usize = 4096;
 
-#[derive(Deserialize)]
+#[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Observation {
     #[serde(default = "one")]
@@ -45,7 +47,7 @@ fn shadow() -> String {
     "shadow".into()
 }
 
-#[derive(Deserialize)]
+#[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Bot {
     id: u64,
@@ -57,18 +59,17 @@ struct Bot {
     health: u8,
     mana: u8,
     potions: u32,
-    #[serde(rename = "xp")]
-    _xp: u64,
+    xp: u64,
     alive: bool,
-    #[serde(default, rename = "objective")]
-    _objective: String,
+    #[serde(default = "default_objective")]
+    objective: String,
     #[serde(default)]
     objective_running: bool,
-    #[serde(default, rename = "objective_defeats")]
-    _defeats: u64,
+    #[serde(default)]
+    objective_defeats: u64,
 }
 
-#[derive(Deserialize)]
+#[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Candidate {
     id: String,
@@ -113,11 +114,14 @@ impl Observation {
         self.party.is_none() && self.messages.is_empty() && self.autonomous && self.valid_shadow()
     }
     fn valid_shadow(&self) -> bool {
+        self.mode == "shadow" && self.valid()
+    }
+    fn valid(&self) -> bool {
         let bot = &self.bot;
         let mut ids = HashSet::new();
         self.version == 1
             && self.kind == "observation"
-            && self.mode == "shadow"
+            && matches!(self.mode.as_str(), "shadow" | "active")
             && self.party.as_ref().is_none_or(|p| p.valid())
             && self.messages.len() <= 8
             && self.messages.iter().all(|m| m.valid())
@@ -281,3 +285,33 @@ impl Brain {
         })
     }
 }
+pub mod campaign;
+pub mod combined;
+pub mod gateway;
+pub mod monitor;
+pub mod native;
+pub mod operator;
+pub mod providers;
+pub mod recording;
+pub mod runtime_config;
+pub mod storage;
+pub mod supervision;
+pub mod tracing;
+pub mod visual;
+
+fn default_objective() -> String {
+    "follow".into()
+}
+pub(crate) fn mono() -> f64 {
+    let mut ts = libc::timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
+    // SAFETY: ts is initialized and valid for the entire synchronous OS call.
+    assert_eq!(
+        unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut ts) },
+        0
+    );
+    ts.tv_sec as f64 + ts.tv_nsec as f64 * 1e-9
+}
+pub mod worker;

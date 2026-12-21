@@ -1,5 +1,8 @@
 """Offline tests for WSL release rehearsal isolation."""
 
+import json
+import os
+import shutil
 import socket
 import sqlite3
 import subprocess
@@ -462,3 +465,155 @@ def test_tunnel_relays_native_challenge_before_first_request():
             assert client.recv(64) == b"\x06\x00\xff\xffinfo"
             assert child.wait(timeout=5) == 0
         thread.join(timeout=5)
+
+
+@pytest.mark.parametrize("rust", [False, True])
+@pytest.mark.parametrize("existing", [False, True])
+def test_pilot_brain_runtime(tmp_path, monkeypatch, rust, existing):
+    state = make_pilot(tmp_path).state
+    if rust:
+        state["rust_brain"] = True
+    pilot = qa.Pilot(tmp_path, state)
+    services = pilot.spec["services"]
+    monitor = services[pilot.prefix + "-monitor"]
+    snapshot = services[pilot.prefix + "-monitor-snapshot"]
+    assert snapshot["network_mode"] == "none"
+    assert monitor["read_only"] and snapshot["read_only"]
+    assert snapshot["entrypoint"] == (
+        ["canary-monitor", "snapshot"]
+        if rust
+        else ["python", "-m", "canary_brain.monitor_snapshot"]
+    )
+    assert monitor.get("entrypoint") == (["canary-monitor"] if rust else None)
+    qa.validate_rendered(pilot.spec, normalized(pilot.spec))
+    pilot.validate = Mock()
+    pilot.ids = Mock(return_value={"database": "database"})
+    pilot.start = Mock(side_effect=lambda role: role)
+    pilot.stop = Mock()
+    # Stop just before publishing the loopback relay.
+    pilot.check_resources = Mock(side_effect=RuntimeError("before relay"))
+
+    def docker(*args, **kwargs):
+        if args[0] == "inspect":
+            return "true"
+        if args[:4] == ("exec", "brain", "test", "-f"):
+            return existing
+        return True
+
+    calls = Mock(side_effect=docker)
+    monkeypatch.setattr(qa, "docker", calls)
+    with pytest.raises(RuntimeError, match="before relay"):
+        pilot.up()
+    commands = [c.args[1:] for c in calls.call_args_list if c.args[0] == "exec"]
+    for name in ("state", "ledger"):
+        assert (
+            "monitor-snapshot",
+            "test",
+            "-s",
+            f"{qa.SNAP}/{name}.sqlite3",
+        ) in commands
+    replay = f"{qa.STATE}/replay-qa.sqlite3"
+    if rust:
+        assert not any(
+            c[0] in ("brain", "monitor", "monitor-snapshot")
+            and c[1].startswith("python")
+            for c in commands
+        )
+        assert (
+            ("brain", "brain-campaign", "demo", "--recording", replay) in commands
+        ) == (not existing)
+        assert any(
+            c[:2] == ("monitor", "curl") and c[-1] == "http://127.0.0.1:18092/monitor"
+            for c in commands
+        )
+        assert any(
+            c[:2] == ("brain", "curl") and c[-1] == "http://127.0.0.1:18091/"
+            for c in commands
+        )
+    else:
+        assert ("brain", "python", "-B", "-c", qa.DEMO_REPLAY, replay) in commands
+        assert not any(c[1] == "brain-campaign" for c in commands)
+
+
+@pytest.mark.parametrize(
+    "base,overlay,roles",
+    [
+        (
+            "compose.yaml",
+            "brain-rust.compose.yaml",
+            {
+                "brain": [
+                    "canary-brain",
+                    "serve",
+                    "--config",
+                    "/etc/canary-brain/worker.json",
+                ],
+            },
+        ),
+        (
+            "monitor.compose.yaml",
+            "monitor-rust.compose.yaml",
+            {
+                "monitor": ["canary-monitor"],
+                "monitor-snapshot": ["canary-monitor", "snapshot"],
+            },
+        ),
+    ],
+)
+def test_rust_overlay_preserves_service_boundaries(base, overlay, roles):
+    """Render locally without reading the private .env or starting services."""
+    if not shutil.which("docker"):
+        pytest.skip("Docker Compose CLI unavailable")
+    env = {
+        **qa.docker_env(),
+        "MARIADB_PASSWORD": "qa-only",
+        "MARIADB_ROOT_PASSWORD": "qa-only",
+    }
+    cmd = ["docker", "compose", "--env-file", os.devnull, "--profile", "ai", "-f", base]
+
+    def render():
+        return subprocess.run(
+            [*cmd, "config", "--no-env-resolution", "--format", "json"],
+            cwd=qa.HERE,
+            check=False,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=20,
+        )
+
+    original = render()
+    original.check_returncode()
+    reference = json.loads(original.stdout)
+    cmd.extend(["-f", overlay])
+    missing = render()
+    assert missing.returncode and "CANARY_RUST_BRAIN_IMAGE" in missing.stderr
+    env["CANARY_RUST_BRAIN_IMAGE"] = "sha256:" + "b" * 64
+    result = render()
+    result.check_returncode()
+    candidate = json.loads(result.stdout)
+    assert candidate["name"] == qa.PROJECT
+    for name, entrypoint in roles.items():
+        service = candidate["services"][name]
+        before = reference["services"][name]
+        assert service.pop("image") == env["CANARY_RUST_BRAIN_IMAGE"]
+        assert service.pop("pull_policy") == "never"
+        assert service.pop("entrypoint") == entrypoint
+        assert "build" not in service
+        probe = service["healthcheck"].pop("test")
+        assert "python" not in str(probe)
+        if name == "brain":
+            assert service.pop("stop_grace_period") in {"1m30s", "90s"}
+            assert "worker.sock" in probe[-1] and "8091/api/state" in probe[-1]
+            service.pop("healthcheck")
+        else:
+            assert probe[:5] == ["CMD", "/bin/bash", "-o", "pipefail", "-c"]
+            assert (
+                ".data.usage.available == true" if name == "monitor" else "now - ."
+            ) in probe[-1]
+            before["healthcheck"].pop("test")
+        for key in ("image", "entrypoint", "build"):
+            before.pop(key, None)
+    # In particular the original mounts, flags, loopback bindings, profiles,
+    # network ownership and gateway configuration must survive both overlays.
+    assert candidate == reference

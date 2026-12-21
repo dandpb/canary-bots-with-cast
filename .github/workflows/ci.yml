@@ -37,7 +37,7 @@ jobs:
           cache: pip
           cache-dependency-path: deployment/brain/requirements-dev.lock
       - name: Install LuaJIT and nlohmann-json (fixture + source-metadata probe requirements)
-        run: sudo apt-get update && sudo apt-get install -y luajit nlohmann-json3-dev
+        run: sudo apt-get update && sudo apt-get install -y luajit nlohmann-json3-dev ffmpeg
       - name: Install locked dependencies
         run: |
           python -m pip install -r deployment/brain/requirements-dev.lock
@@ -46,15 +46,18 @@ jobs:
       - name: Brain test suite
         working-directory: deployment/brain
         run: python -m pytest tests -q
-      - name: Check Rust fallback, policy replay and fixture import offline
+      - name: Test the Rust worker, monitor, providers and Python parity offline
         working-directory: deployment/brain/v2
-        timeout-minutes: 8
+        timeout-minutes: 20
         run: |
-          cargo test --release --locked
+          cargo test --release --locked -- --include-ignored
           python benchmark.py --rounds 2
           python socket_check.py
           python parity.py --bots 3 --rounds 24
           python migration_check.py
+          python dialogue_check.py
+          python worker_check.py
+          python worker_bench.py --ci
       - name: Offline release and camera tests
         run: python tools/qa/check.py wsl
       - name: Fixture test suite (offline)
