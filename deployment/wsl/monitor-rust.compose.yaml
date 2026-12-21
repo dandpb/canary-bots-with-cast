@@ -1,0 +1,31 @@
+# Append only to the monitor's Compose files, using the worker's image ID.
+services:
+  monitor:
+    image: ${CANARY_RUST_BRAIN_IMAGE:?set the full tested local Rust image ID}
+    pull_policy: never
+    build: !reset null
+    entrypoint: [canary-monitor]
+    healthcheck:
+      test:
+        - CMD
+        - /bin/bash
+        - -o
+        - pipefail
+        - -c
+        - >-
+          curl -fsS --max-time 6 'http://127.0.0.1:8092/api/monitor?window=3600' |
+          jq -e '.data.usage.available == true' >/dev/null
+  monitor-snapshot:
+    image: ${CANARY_RUST_BRAIN_IMAGE:?set the full tested local Rust image ID}
+    pull_policy: never
+    entrypoint: [canary-monitor, snapshot]
+    healthcheck:
+      test:
+        - CMD
+        - /bin/bash
+        - -o
+        - pipefail
+        - -c
+        - >-
+          stat -c %Y /var/lib/canary-monitor/snapshot/state.sqlite3 |
+          jq -e '(now - .) | . >= 0 and . < 30' >/dev/null

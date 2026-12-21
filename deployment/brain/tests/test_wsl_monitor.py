@@ -181,3 +181,61 @@ def test_monitor_detects_retreat_stall_despite_xp_and_brief_renewal():
     assert monitor.assess(rows) == "suspected_retreat_navigation_stall_5_minutes"
     rows[-1]["position"] = [105, 100, 7]
     assert monitor.assess(rows) == "progress_observed"
+
+
+def test_monitor_bot_status_keeps_native_session_and_original_field_subset(monkeypatch):
+    path = Path(__file__).resolve().parents[2] / "wsl" / "monitor-bot.py"
+    spec = importlib.util.spec_from_file_location("monitor_bot", path)
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    bridge = {
+        "worker_alive": True,
+        "world": "game",
+        "sessions": [
+            {"bot": 65001, "waypoint": 5, "script": "native", "running": True}
+        ],
+    }
+    commands = []
+
+    def command(name, value):
+        commands.append((name, value))
+        return "kills=12" if name != "_global" else json.dumps(bridge)
+
+    def worker(args, **kwargs):
+        assert args[:3] == ["docker", "exec", "canary-bots-wsl-brain-1"]
+        assert args[-5:] == [
+            "bot-status",
+            "--config",
+            "/etc/canary-brain/worker.json",
+            "--bot",
+            "65001",
+        ]
+        assert kwargs["check"] and kwargs["timeout"] == 15
+        return subprocess.CompletedProcess(
+            args,
+            0,
+            stdout=json.dumps(
+                {
+                    "xp": 55,
+                    "last_observation": 99,
+                    "script": "private",
+                    "world": "private",
+                    "waypoint": 7,
+                    "target": "private",
+                    "lease": "private",
+                    "kills": 99,
+                }
+            ),
+        )
+
+    monkeypatch.setattr(module, "command", command)
+    monkeypatch.setattr(module.subprocess, "run", worker)
+    monkeypatch.setattr(module.time, "time", lambda: 100)
+    sample = module.sample()
+    assert commands == [("Grizzle Alyronia", "status"), ("_global", "brain status")]
+    assert sample["xp"] == 55 and sample["health"] is None
+    assert sample["native_kills"] == 12 and "kills" not in sample
+    assert sample["observation_age_seconds"] == 1
+    assert sample["script"] == "native" and sample["waypoint"] == 5
+    assert "private" not in json.dumps(sample)

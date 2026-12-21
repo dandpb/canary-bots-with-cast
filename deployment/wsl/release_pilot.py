@@ -1,6 +1,6 @@
 """Isolated release rehearsal on WSL. Only accepts immutable local image IDs.
 
-prepare --images ids.json [--baseline], up-db, restore a sanitized fixture, up.
+prepare --images ids.json [--baseline] [--rust-brain], up-db, restore a sanitized fixture, up.
 stop removes only application containers. Repeat prepare and up for a rollback.
 clean also stops the disposable DB. Data and private logs stay available.
 """
@@ -101,6 +101,7 @@ def manifest(root, state):
     prefix = "tibia-qa-" + token
     labels = {"canary.qa.pilot": token}
     baseline = state["baseline"]
+    rust = state.get("rust_brain", False)
     password = state["password"]
     volumes = {}
     services = {}
@@ -242,7 +243,11 @@ def manifest(root, state):
             volume("snapshot", SNAP, tmpfs="size=160m,mode=0700"),
             bind("monitor", MONITOR),
         ],
-        entrypoint=["python", "-m", "canary_brain.monitor_snapshot"],
+        entrypoint=(
+            ["canary-monitor", "snapshot"]
+            if rust
+            else ["python", "-m", "canary_brain.monitor_snapshot"]
+        ),
         command=[f"{STATE}/state.sqlite3", f"{SNAP}/state.sqlite3", *sources, *ledger],
         **locked,
     )
@@ -256,6 +261,7 @@ def manifest(root, state):
             volume("authored", "/var/lib/canary-authored", "ro"),
             bind("monitor", MONITOR),
         ],
+        **({"entrypoint": ["canary-monitor"]} if rust else {}),
         command=[
             "--host",
             "0.0.0.0",
@@ -545,7 +551,8 @@ class Pilot:
         self.root = root
         require(
             re.fullmatch("[0-9a-f]{16}", state["token"])
-            and type(state["baseline"]) is bool,
+            and type(state["baseline"]) is bool
+            and type(state.get("rust_brain", False)) is bool,
             "Invalid pilot state",
         )
         require(
@@ -740,7 +747,26 @@ class Pilot:
                 )
                 return docker("exec", cid, *command, timeout=12, check=False)
 
+            rust = self.state.get("rust_brain", False)
+
             def wait_port(role, cid, port):
+                if rust and role in ("brain", "monitor"):
+                    path = "/monitor" if role == "monitor" else "/"
+                    wait_for(
+                        lambda: ready(
+                            role,
+                            cid,
+                            "curl",
+                            "-fsS",
+                            "--max-time",
+                            "4",
+                            "-o",
+                            "/dev/null",
+                            f"http://127.0.0.1:{port}{path}",
+                        ),
+                        role + " dashboard",
+                    )
+                    return
                 probe = (
                     "import socket; socket.create_connection(('127.0.0.1',"
                     + str(port)
@@ -756,25 +782,24 @@ class Pilot:
             web = self.start("web")
             brain = self.start("brain")
             wait_port("brain", brain, 18091)
-            docker(
-                "exec",
-                brain,
-                "python",
-                "-B",
-                "-c",
-                DEMO_REPLAY,
-                f"{STATE}/replay-qa.sqlite3",
-            )
+            replay = f"{STATE}/replay-qa.sqlite3"
+            if rust:
+                if not docker("exec", brain, "test", "-f", replay, check=False):
+                    docker(
+                        "exec", brain, "brain-campaign", "demo", "--recording", replay
+                    )
+            else:
+                docker("exec", brain, "python", "-B", "-c", DEMO_REPLAY, replay)
             snapshot = self.start("monitor-snapshot")
             files = (
                 ["state.sqlite3"]
                 if self.state["baseline"]
                 else ["state.sqlite3", "ledger.sqlite3"]
             )
-            probe = f"from pathlib import Path; assert all((Path('{SNAP}')/f).is_file() for f in {files!r})"
             wait_for(
-                lambda: ready(
-                    "monitor-snapshot", snapshot, "python", "-B", "-c", probe
+                lambda: all(
+                    ready("monitor-snapshot", snapshot, "test", "-s", f"{SNAP}/{name}")
+                    for name in files
                 ),
                 "Snapshot publication",
             )
@@ -921,7 +946,7 @@ def publish_monitor(root):
     )
 
 
-def prepare(root, images, baseline, world):
+def prepare(root, images, baseline, world, rust_brain=False):
     check_images(images)
     local = json.loads(docker("image", "inspect", *set(images.values())))
     require({row["Id"] for row in local} == set(images.values()), "Missing local image")
@@ -956,6 +981,7 @@ def prepare(root, images, baseline, world):
         for dirname in ("config", "monitor", "logs"):
             (root / dirname).mkdir()
 
+    state["rust_brain"] = rust_brain
     ensure_rsa_key(root / "canary-rsa-key.pem", root / "canary-rsa-public.pem")
 
     pilot = Pilot(root, state)
@@ -979,6 +1005,11 @@ def main():
     prep = commands.add_parser("prepare")
     prep.add_argument("--images", type=Path, required=True)
     prep.add_argument("--baseline", action="store_true")
+    prep.add_argument(
+        "--rust-brain",
+        action="store_true",
+        help="Use the Rust pilot image for brain, monitor and monitor-snapshot",
+    )
     prep.add_argument("--map", type=Path, default=DEFAULT_MAP)
     for command in ("ids", "status", "up-db", "up", "stop", "clean"):
         commands.add_parser(command)
@@ -1008,7 +1039,9 @@ def main():
     with (root / ".lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         if args.action == "prepare":
-            pilot = prepare(root, read(args.images), args.baseline, args.map)
+            pilot = prepare(
+                root, read(args.images), args.baseline, args.map, args.rust_brain
+            )
         else:
             pilot = Pilot(root, read(root / "state.json"))
         if args.action == "up-db":

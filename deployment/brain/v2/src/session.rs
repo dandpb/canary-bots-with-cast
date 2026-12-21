@@ -13,6 +13,13 @@ pub struct Session(Connection);
 #[derive(Deserialize)]
 #[serde(tag = "event", rename_all = "snake_case", deny_unknown_fields)]
 enum Event {
+    Dialogue(Box<crate::plans::Turn>),
+    Replan(Box<crate::plans::Turn>),
+    Route {
+        snapshot: Box<Observation>,
+        message_id: String,
+        response: Value,
+    },
     Tick {
         at: f64,
     },
@@ -74,9 +81,9 @@ enum Event {
     },
 }
 
-#[derive(Deserialize)]
+#[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Outcome {
+pub(crate) struct Outcome {
     #[serde(default = "crate::one")]
     version: u8,
     #[serde(rename = "type")]
@@ -112,7 +119,11 @@ struct Episode {
     reward: Option<f64>,
 }
 
-fn get<T: DeserializeOwned>(db: &Connection, kind: &str, key: &str) -> Result<Option<T>> {
+pub(crate) fn get<T: DeserializeOwned>(
+    db: &Connection,
+    kind: &str,
+    key: &str,
+) -> Result<Option<T>> {
     let data: Option<String> = db
         .query_row(
             "SELECT data FROM records WHERE kind=? AND key=?",
@@ -123,7 +134,7 @@ fn get<T: DeserializeOwned>(db: &Connection, kind: &str, key: &str) -> Result<Op
     Ok(data.map(|s| serde_json::from_str(&s)).transpose()?)
 }
 
-fn put(db: &Connection, kind: &str, key: &str, value: &impl Serialize) -> Result<()> {
+pub(crate) fn put(db: &Connection, kind: &str, key: &str, value: &impl Serialize) -> Result<()> {
     db.execute(
         "INSERT INTO records VALUES(?,?,?) ON CONFLICT(kind,key) DO UPDATE SET data=excluded.data",
         params![kind, key, serde_json::to_string(value)?],
@@ -195,6 +206,13 @@ impl Session {
             .0
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         let reply = match event {
+            Event::Dialogue(q) => crate::plans::apply(&tx, *q, false)?,
+            Event::Replan(q) => crate::plans::apply(&tx, *q, true)?,
+            Event::Route {
+                snapshot,
+                message_id,
+                response,
+            } => crate::dialogue::route(&snapshot, &message_id, &response)?,
             Event::Tick { at } => {
                 advance(&tx, at)?;
                 crate::pending::tick(&tx, at, get(&tx, "clock", "world")?)?
@@ -287,11 +305,48 @@ fn validate_name(name: &str) -> Result<()> {
     Ok(())
 }
 
-fn advance(db: &Connection, at: f64) -> Result<()> {
+pub(crate) fn advance(db: &Connection, at: f64) -> Result<()> {
     if !at.is_finite() || at < get::<f64>(db, "clock", "at")?.unwrap_or(0.) {
         return Err("clock regression".into());
     }
     put(db, "clock", "at", &at)
+}
+
+pub(crate) fn context(o: &Observation) -> String {
+    let [x, y, z] = o.bot.position;
+    let size = o.party.as_ref().map_or(1, |p| p.members.len());
+    format!(
+        "v1:{}:{}:{size}:{z}:{}:{}",
+        o.bot.level / 50,
+        o.bot.vocation,
+        x.div_euclid(128),
+        y.div_euclid(128)
+    )
+}
+
+pub(crate) fn persist(
+    db: &Connection,
+    o: &Observation,
+    intent: &Intent,
+    context: String,
+    frozen: bool,
+) -> Result<()> {
+    if get::<Episode>(db, "episode", &intent.action_id)?.is_some() {
+        return Err("episode id collision".into());
+    }
+    let episode = Episode {
+        bot: o.bot.id,
+        world: o.world.clone(),
+        context,
+        candidate: intent.candidate_id.clone(),
+        confirmed: false,
+        terminal: false,
+        frozen,
+        position: o.bot.position,
+        status: "proposed".into(),
+        reward: None,
+    };
+    put(db, "episode", &intent.action_id, &episode)
 }
 
 fn observe(
@@ -330,14 +385,7 @@ fn observe(
     if !o.bot.alive || o.bot.objective_running {
         return Ok(json!({"reason":"unavailable"}));
     }
-    let [x, y, z] = o.bot.position;
-    let context = format!(
-        "v1:{}:{}:1:{z}:{}:{}",
-        o.bot.level / 50,
-        o.bot.vocation,
-        x.div_euclid(128),
-        y.div_euclid(128)
-    );
+    let context = context(&o);
     let guards: Guards = get(db, "guards", &key)?.unwrap_or_default();
     guards.filter(&mut o, at, frozen);
     let Some(proposal) = o.choose() else {
@@ -404,19 +452,7 @@ fn observe(
             at,
         },
     )?;
-    let episode = Episode {
-        bot,
-        world: o.world.clone(),
-        context: context.clone(),
-        candidate: choice.id.clone(),
-        confirmed: false,
-        terminal: false,
-        frozen,
-        position: o.bot.position,
-        status: "proposed".into(),
-        reward: None,
-    };
-    put(db, "episode", &id, &episode)?;
+    persist(db, &o, &intent, context.clone(), frozen)?;
     Ok(json!({"reason":"proposed","context":context,"intent":intent,"selection":selection}))
 }
 
@@ -476,6 +512,14 @@ fn receipt(db: &Connection, out: Outcome, at: f64) -> Result<Value> {
         )?;
     }
     if ep.terminal {
+        crate::plans::complete(
+            db,
+            ep.bot,
+            &out.action_id,
+            status,
+            &out.reason,
+            &out.metrics,
+        )?;
         let mut guards: Guards = get(db, "guards", &key)?.unwrap_or_default();
         guards.update(&out, &ep, &p, at);
         put(db, "guards", &key, &guards)?;

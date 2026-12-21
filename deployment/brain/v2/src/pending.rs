@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 
 pub fn init(db: &Connection) -> Result<()> {
     db.execute_batch(
-        "CREATE TABLE pending(
+        "CREATE TABLE IF NOT EXISTS pending(
         id TEXT PRIMARY KEY, bot TEXT NOT NULL, lease TEXT NOT NULL, generation TEXT NOT NULL,
         candidate TEXT NOT NULL, packet TEXT NOT NULL, at REAL NOT NULL, expires REAL NOT NULL,
         attempts INTEGER NOT NULL DEFAULT 1, proposed INTEGER NOT NULL DEFAULT 1

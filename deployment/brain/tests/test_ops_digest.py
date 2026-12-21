@@ -381,3 +381,40 @@ def test_partial_pilot_identity_keeps_alarm(change):
         services, error = DIGEST.compose_containers()
     assert not error
     assert services[parts[1]]["state"] == "exited"
+
+
+@pytest.mark.parametrize(
+    "output,code,expected",
+    [
+        (
+            '{"xp":42,"kills":8,"script":"A","lease":"private"}',
+            0,
+            {"xp": 42, "kills": 8, "script": "A"},
+        ),
+        ("{}", 0, {}),
+        ("[]", 0, None),
+        ("private", 0, None),
+        ("", 0, None),
+        ('{"xp":100}', 1, None),
+    ],
+)
+def test_worker_status_filters_both_runtimes_and_keeps_errors_private(
+    output, code, expected
+):
+    with patch.object(DIGEST, "run", return_value=(output, "private", code)) as invoke:
+        item, error = DIGEST.worker_status({"brain": {"container": "selected-worker"}})
+    assert item == expected
+    assert (error is None) == (expected is not None)
+    assert "private" not in str((item, error))
+    invoke.assert_called_once()
+    args = invoke.call_args.args[0]
+    assert args[:3] == ["docker", "exec", "selected-worker"]
+    assert args[-5:] == [
+        "bot-status",
+        "--config",
+        "/etc/canary-brain/worker.json",
+        "--bot",
+        "65001",
+    ]
+    assert "mode=ro" in " ".join(args)
+    assert "bot_commands" not in " ".join(args)

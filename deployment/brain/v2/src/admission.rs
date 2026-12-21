@@ -1,18 +1,18 @@
 //! Recheck recorded model outputs against the snapshot and a newer offer set.
 //! This is an offline validation verdict, never a game packet.
 use crate::{Observation, identifier, session::Result};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-#[derive(Deserialize)]
+#[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Party {
     leader_id: u64,
-    members: Vec<u64>,
+    pub(crate) members: Vec<u64>,
     #[serde(default)]
     status: Vec<Member>,
 }
-#[derive(Deserialize)]
+#[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Member {
     id: u64,
@@ -30,14 +30,14 @@ impl Party {
             && self.status.iter().all(|m| m.id > 0 && m.health <= 100)
     }
 }
-#[derive(Deserialize)]
+#[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Message {
-    id: String,
-    player_id: u64,
-    text: String,
+    pub(crate) id: String,
+    pub(crate) player_id: u64,
+    pub(crate) text: String,
     #[serde(default = "pm")]
-    channel: String,
+    pub(crate) channel: String,
 }
 fn pm() -> String {
     "pm".into()
@@ -50,14 +50,14 @@ impl Message {
             && matches!(self.channel.as_str(), "pm" | "party" | "local" | "brain")
     }
 }
-#[derive(Deserialize)]
+#[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Arguments {
-    candidate_id: String,
-    reply: String,
+pub(crate) struct Arguments {
+    pub(crate) candidate_id: String,
+    pub(crate) reply: String,
 }
 
-fn tool_call(response: &Value) -> Result<Arguments> {
+pub(crate) fn tool_call(response: &Value) -> Result<Arguments> {
     let mut calls = response["output"]
         .as_array()
         .ok_or("missing output")?
@@ -78,10 +78,10 @@ fn tool_call(response: &Value) -> Result<Arguments> {
     Ok(args)
 }
 
-fn leader(o: &Observation) -> Option<u64> {
+pub(crate) fn leader(o: &Observation) -> Option<u64> {
     o.party.as_ref().map(|p| p.leader_id)
 }
-fn authorized(o: &Observation, m: &Message) -> bool {
+pub(crate) fn authorized(o: &Observation, m: &Message) -> bool {
     leader(o).map_or(o.autonomous, |id| id == m.player_id)
 }
 
@@ -90,6 +90,30 @@ pub(crate) fn evaluate(
     latest: &Observation,
     now: u64,
     response: &Value,
+    message: Option<&str>,
+) -> Result<Value> {
+    let candidate = if message.is_some() {
+        tool_call(response)?.candidate_id
+    } else {
+        let answers = response["answers"].as_array().ok_or("missing answers")?;
+        let Some(id) = answers
+            .iter()
+            .filter(|a| a["type"] == "choice" && a["name"] == "action")
+            .filter_map(|a| a["choice"].as_str())
+            .find(|id| o.actions.iter().any(|a| a.id == *id))
+        else {
+            return Ok(json!({"reason":"unknown_candidate"}));
+        };
+        id.to_owned()
+    };
+    check(o, latest, now, &candidate, message)
+}
+
+pub(crate) fn check(
+    o: &Observation,
+    latest: &Observation,
+    now: u64,
+    candidate: &str,
     message: Option<&str>,
 ) -> Result<Value> {
     if !o.valid_shadow()
@@ -118,7 +142,7 @@ pub(crate) fn evaluate(
     if o.bot.position[2] != latest.bot.position[2] {
         return Ok(json!({"reason":"floor_changed"}));
     }
-    let candidate = if let Some(message_id) = message {
+    if let Some(message_id) = message {
         let m = o
             .messages
             .iter()
@@ -141,19 +165,7 @@ pub(crate) fn evaluate(
         {
             return Ok(json!({"reason":"order_superseded"}));
         }
-        tool_call(response)?.candidate_id
-    } else {
-        let answers = response["answers"].as_array().ok_or("missing answers")?;
-        let Some(id) = answers
-            .iter()
-            .filter(|a| a["type"] == "choice" && a["name"] == "action")
-            .filter_map(|a| a["choice"].as_str())
-            .find(|id| o.actions.iter().any(|a| a.id == *id))
-        else {
-            return Ok(json!({"reason":"unknown_candidate"}));
-        };
-        id.to_owned()
-    };
+    }
     let Some(original) = o.actions.iter().find(|a| a.id == candidate) else {
         return Ok(json!({"reason":"unknown_candidate"}));
     };

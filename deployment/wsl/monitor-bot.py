@@ -1,16 +1,23 @@
 """Read live Grizzle state without exposing configuration or credentials.
 
-Run with Docker available on Windows or WSL. Native commands only request status.
+Run with Docker available on Windows or WSL. Keep autostart.py beside this file.
+Sampling queues two native status requests in bot_commands and appends local
+history. Use ops-digest.py for passive monitoring without those writes.
 The worker observation contains live XP; the database player row may be unsaved.
 """
 
 import argparse
-from datetime import datetime, timezone
 import json
-from pathlib import Path
 import re
 import subprocess
+import sys
 import time
+from datetime import UTC, datetime
+from itertools import pairwise
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from autostart import MONITOR_FIELDS, status_probe
 
 
 def sql(query):
@@ -34,30 +41,31 @@ def command(name, value):
     raise TimeoutError("native status command did not return")
 
 
-WORKER = r'''
-import json, sqlite3
-db = sqlite3.connect('file:/var/lib/canary-brain/state.sqlite3?mode=ro', uri=True)
-row = db.execute("SELECT data FROM records WHERE kind='status' AND key='65001'").fetchone()
-item = json.loads(row[0]) if row else {}
-print(json.dumps({k: item.get(k) for k in (
-    'position', 'objective', 'state', 'health', 'potions', 'xp', 'level',
-    'objective_defeats', 'last_observation', 'eligible')}))
-'''
-
-
 def sample():
     native = command("Grizzle Alyronia", "status")
     bridge = json.loads(command("_global", "brain status"))
-    worker = json.loads(subprocess.run(
-        ["docker", "exec", "canary-bots-wsl-brain-1", "python", "-c", WORKER],
-        text=True, capture_output=True, check=True, timeout=15,
-    ).stdout)
+    result = subprocess.run(
+        [
+            "docker",
+            "exec",
+            "canary-bots-wsl-brain-1",
+            *status_probe(65001, MONITOR_FIELDS),
+        ],
+        text=True,
+        capture_output=True,
+        check=True,
+        timeout=15,
+    )
+    item = json.loads(result.stdout)
+    if not isinstance(item, dict):
+        raise TypeError("invalid worker record")
+    worker = {key: item.get(key) for key in MONITOR_FIELDS}
     session = next((x for x in bridge.get("sessions", []) if x["bot"] == 65001), {})
     kills = re.search(r"kills=(\d+)", native)
     now = time.time()
     observed = worker.pop("last_observation", None)
     return {
-        "at": datetime.now(timezone.utc).isoformat(), "timestamp": now,
+        "at": datetime.now(UTC).isoformat(), "timestamp": now,
         "world": bridge.get("world"), "worker_alive": bridge.get("worker_alive"),
         "observation_age_seconds": round(now - observed, 2) if observed else None,
         **worker, "script": session.get("script"), "waypoint": session.get("waypoint"),
@@ -79,8 +87,8 @@ def assess(rows):
             and len(retreat_rows) >= len(window) * 0.75
             and all(row.get("worker_alive") and row.get("observation_age_seconds") is not None
                     and row["observation_age_seconds"] <= 10 for row in window)
-            and all(b["timestamp"] - a["timestamp"] <= 90 for a, b in zip(window, window[1:]))
-            and all(b["timestamp"] - a["timestamp"] <= 90 for a, b in zip(retreat_rows, retreat_rows[1:]))):
+            and all(b["timestamp"] - a["timestamp"] <= 90 for a, b in pairwise(window))
+            and all(b["timestamp"] - a["timestamp"] <= 90 for a, b in pairwise(retreat_rows))):
         positions = [row.get("position") for row in window]
         if all(isinstance(pos, (list, tuple)) and len(pos) == 3 for pos in positions):
             origin = positions[0]

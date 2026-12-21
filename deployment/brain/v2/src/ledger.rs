@@ -89,7 +89,13 @@ pub(crate) fn reserve(
     run_id: &str,
     run_cap: Option<i64>,
 ) -> Result<Value> {
-    if amount <= 0 || id.is_empty() || !matches!(endpoint, "decisions" | "responses") {
+    if amount <= 0
+        || id.is_empty()
+        || !matches!(
+            endpoint,
+            "decisions" | "responses" | "historical-evaluation"
+        )
+    {
         return Err("invalid reservation".into());
     }
     let (spent, reserved) = totals(db, month)?;
@@ -110,7 +116,7 @@ pub(crate) fn reserve(
         }
     }
     let n = db.execute(
-        "INSERT INTO requests VALUES(?,?,?,NULL,?,?) ON CONFLICT(id) DO NOTHING",
+        "INSERT INTO requests(id,month,reserved,spent,endpoint,run_id) VALUES(?,?,?,NULL,?,?) ON CONFLICT(id) DO NOTHING",
         params![id, month, amount, endpoint, run_id],
     )?;
     if n != 1 {

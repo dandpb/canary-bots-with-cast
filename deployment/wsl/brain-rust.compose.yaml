@@ -1,0 +1,19 @@
+# Append only to the worker's Compose files. See ../brain/v2/BUILD.md.
+services:
+  brain:
+    image: ${CANARY_RUST_BRAIN_IMAGE:?set the full tested local Rust image ID}
+    pull_policy: never
+    build: !reset null
+    entrypoint: [canary-brain, serve, --config, /etc/canary-brain/worker.json]
+    stop_grace_period: 90s
+    healthcheck:
+      # /api/state enqueues work on the same loop that owns the game socket.
+      # Discard the body including the per-process operator token.
+      test:
+        - CMD-SHELL
+        - >-
+          test -S /run/canary-brain-wsl/worker.sock &&
+          curl -fsS --max-time 6 -o /dev/null http://127.0.0.1:8091/api/state
+      interval: 30s
+      timeout: 8s
+      start_period: 20s

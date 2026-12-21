@@ -1,0 +1,11 @@
+**
+!v2/Cargo.toml
+!v2/Cargo.lock
+!v2/src/**/*.rs
+!v2/src/**/*.sql
+!src/canary_brain/dashboard/*.html
+!src/canary_brain/dashboard/*.css
+!src/canary_brain/dashboard/*.js
+!src/canary_brain/dashboard/*.png
+!src/canary_brain/dashboard/*.webp
+!src/canary_brain/visual_capture.lua

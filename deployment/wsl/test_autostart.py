@@ -1,11 +1,14 @@
 """Exercise the logon checker without access to Docker or live endpoints."""
 
+import os
+import shutil
 import subprocess
 from types import SimpleNamespace
 from unittest.mock import Mock
 
-import autostart as boot
 import pytest
+
+import autostart as boot
 
 
 @pytest.fixture
@@ -160,3 +163,88 @@ def test_monitors_preserve_required_services(worker, code, optional, probe):
     services[1].update(state="running", health="unhealthy")
     assert services[1] in boot.monitored_services(services, run)[0]
     assert boot.monitored_services(services[1:], run) == (services[1:], True)
+
+
+@pytest.mark.skipif(
+    os.name != "posix" or not shutil.which("sh"), reason="worker uses POSIX sh"
+)
+def test_worker_probes_choose_runtime_before_reading(monkeypatch, tmp_path):
+    """Use the real sh adapter with a rollback interpreter or simulated Rust CLI."""
+    import json
+    import sqlite3
+    import sys
+
+    sh = shutil.which("sh")
+    config = tmp_path / "worker config.json"
+    state = tmp_path / "custom#state.sqlite3"
+    config.write_text(
+        json.dumps(
+            {
+                "provider": "litellm",
+                "state_file": str(state),
+                "gateway": {"base_url": "http://litellm-decisions:4000"},
+                "api_key": "private-test-value",
+            }
+        )
+    )
+    monkeypatch.setattr(boot, "WORKER_CONFIG", str(config))
+    cli = tmp_path / "canary-brain"
+    cli.write_text('#!/bin/sh\nprintf "%s\\n" "$@"\n')
+    cli.chmod(0o700)
+
+    def probe(args):
+        assert args[0] == "sh"
+        return subprocess.run(
+            [sh, *args[1:]],
+            env={"PATH": str(tmp_path)},
+            text=True,
+            capture_output=True,
+            timeout=5,
+            check=False,
+        )
+
+    assert probe(boot.route_probe()).stdout.splitlines() == [
+        "route",
+        "--config",
+        str(config),
+    ]
+    status = boot.status_probe(65001, boot.DIGEST_FIELDS)
+    assert probe(status).stdout.splitlines() == [
+        "bot-status",
+        "--config",
+        str(config),
+        "--bot",
+        "65001",
+    ]
+    cli.write_text("#!/bin/sh\nexit 9\n")
+    assert probe(status).returncode == 9
+
+    # The Python rollback also has a canary-brain executable, but no Rust CLI.
+    (tmp_path / "python").symlink_to(sys.executable)
+    assert probe(boot.route_probe()).stdout == "litellm 1\n"
+    assert probe(status).returncode != 0
+    assert not state.exists()
+    db = sqlite3.connect(state)
+    try:
+        db.execute("PRAGMA journal_mode=WAL")
+        db.execute("CREATE TABLE records(kind TEXT, key TEXT, data TEXT)")
+        db.executemany(
+            "INSERT INTO records VALUES ('status', ?, ?)",
+            [
+                ("65001", json.dumps({"xp": 99, "kills": 4, "secret": "private"})),
+                ("65002", json.dumps({"xp": 123})),
+            ],
+        )
+        db.commit()
+        assert json.loads(probe(status).stdout) == {"xp": 99, "kills": 4}
+    finally:
+        db.close()
+    files = set(tmp_path.iterdir())
+    original = state.read_bytes()
+    assert json.loads(probe(status).stdout) == {"xp": 99, "kills": 4}
+    assert json.loads(probe(boot.status_probe(65001, boot.MONITOR_FIELDS)).stdout) == {
+        "xp": 99
+    }
+    assert json.loads(probe(boot.status_probe(65003, boot.DIGEST_FIELDS)).stdout) == {}
+    assert state.read_bytes() == original
+    assert set(tmp_path.iterdir()) == files

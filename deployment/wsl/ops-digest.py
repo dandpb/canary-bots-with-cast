@@ -43,7 +43,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "brain/src"))
 from canary_brain.population_census import COUNTERS, MAX_AGE, choose_census
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from autostart import LENS_SERVICES, lens_enabled, monitored_services
+from autostart import (
+    DIGEST_FIELDS,
+    LENS_SERVICES,
+    lens_enabled,
+    monitored_services,
+    status_probe,
+)
 
 PROJECT = "canary-bots-wsl"
 GRIZZLE_ID = 65001
@@ -87,17 +93,6 @@ COMPLETED_SAVE_PATTERN = re.compile(
 
 ACTIVITY_PATTERN = re.compile(r"\[(PTRAIL|MARKET_PASS|BotSupport)\]", re.IGNORECASE)
 PAIR_PATTERN = re.compile(r"([A-Za-z][A-Za-z0-9_]*)=('[^']*'|\"[^\"]*\"|\S+)")
-
-WORKER_READ = r"""
-import json, sqlite3
-db = sqlite3.connect('file:/var/lib/canary-brain/state.sqlite3?mode=ro', uri=True)
-row = db.execute("SELECT data FROM records WHERE kind='status' AND key='65001'").fetchone()
-item = json.loads(row[0]) if row else {}
-keys = ('position', 'objective', 'state', 'health', 'potions', 'xp', 'level',
-        'objective_defeats', 'last_observation', 'eligible', 'kills', 'target',
-        'waypoint', 'script')
-print(json.dumps({k: item.get(k) for k in keys if k in item}))
-"""
 
 PLAYER_QUERY = (
     "SELECT id, name, level, experience, health, healthmax, posx, posy, posz, "
@@ -450,15 +445,24 @@ def worker_status(containers):
     brain = containers.get("brain")
     if not brain:
         return None, "brain service is not part of the deployment"
-    out, err, code = run(
-        ["docker", "exec", brain["container"], "python", "-c", WORKER_READ], timeout=20
+    out, _, code = run(
+        [
+            "docker",
+            "exec",
+            brain["container"],
+            *status_probe(GRIZZLE_ID, DIGEST_FIELDS),
+        ],
+        timeout=20,
     )
     if code != 0:
-        return None, err.strip() or f"exit {code}"
+        return None, f"worker status exit {code}"
     try:
-        return json.loads(out.strip() or "{}"), None
-    except json.JSONDecodeError as exc:
-        return None, f"unreadable worker record: {exc}"
+        item = json.loads(out)
+    except json.JSONDecodeError:
+        return None, "unreadable worker record"
+    if not isinstance(item, dict):
+        return None, "invalid worker record"
+    return {k: item[k] for k in DIGEST_FIELDS if k in item}, None
 
 
 def persisted_player():

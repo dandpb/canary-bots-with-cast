@@ -79,12 +79,104 @@ def lens_enabled(services):
     )
 
 
-WORKER_ROUTE = (
-    "import json; w=json.load(open('/etc/canary-brain/worker.json')); "
-    "print(w.get('provider','openai'), int(bool(w.get('decision2')) or "
-    "any('litellm-decisions' in (w.get(k) or {}).get('base_url','') "
-    "for k in ('gateway','responses_gateway'))))"
+# Both supported images install canary-brain. Only the rollback image has
+# python; its older CLI does not implement the read-only Rust subcommands.
+# Select before executing so an error cannot silently switch data sources.
+WORKER_CONFIG = "/etc/canary-brain/worker.json"
+# Positional arguments are the Python script followed by the Rust CLI arguments.
+# Pass only the config path ($4) and optional bot id ($6) to the Python script.
+WORKER_PROBE = (
+    'if command -v python >/dev/null 2>&1; then exec python -IB -c "$1" "$4" "$6"; fi; '
+    'shift; exec canary-brain "$@"'
 )
+WORKER_ROUTE = """
+import json, sys
+with open(sys.argv[1], "rb") as source:
+    w = json.load(source)
+provider = w.get("provider", "openai")
+if provider not in ("openai", "native", "fake", "litellm"):
+    sys.exit(1)
+decisions = bool(w.get("decision2")) or any(
+    "litellm-decisions" in (w.get(k) or {}).get("base_url", "")
+    for k in ("gateway", "responses_gateway")
+)
+print(provider, int(decisions))
+"""
+WORKER_STATUS = """
+import json, sqlite3, sys
+from pathlib import Path
+with open(sys.argv[1], "rb") as source:
+    state = Path(json.load(source)["state_file"]).absolute()
+wal, shm, journal = (Path(str(state) + suffix) for suffix in ("-wal", "-shm", "-journal"))
+
+def version():
+    if state.is_symlink() or not state.is_file() or journal.exists():
+        sys.exit(1)
+    stat = state.stat()
+    return stat.st_dev, stat.st_ino, stat.st_ctime_ns, stat.st_size
+
+before = version()
+live = wal.exists()
+if live != shm.exists():
+    sys.exit(1)
+# Closed WAL databases need immutable mode to avoid creating sidecars.
+# A live writer may have committed records visible only through the WAL.
+uri = state.as_uri() + "?mode=ro" + ("" if live else "&immutable=1")
+db = sqlite3.connect(uri, uri=True, timeout=0.2)
+db.executescript("PRAGMA query_only=ON; PRAGMA trusted_schema=OFF; PRAGMA temp_store=MEMORY")
+row = db.execute(
+    "SELECT data FROM records WHERE kind='status' AND key=?", (sys.argv[2],)
+).fetchone()
+db.close()
+if not live and (wal.exists() or shm.exists() or version() != before):
+    sys.exit(1)
+item = json.loads(row[0]) if row else dict()
+if not isinstance(item, dict):
+    sys.exit(1)
+keys = {fields!r}
+print(json.dumps({{k: item[k] for k in keys if k in item}}))
+"""
+MONITOR_FIELDS = (
+    "position",
+    "objective",
+    "state",
+    "health",
+    "potions",
+    "xp",
+    "level",
+    "objective_defeats",
+    "last_observation",
+    "eligible",
+)
+DIGEST_FIELDS = MONITOR_FIELDS + ("kills", "target", "waypoint", "script")
+
+
+def route_probe():
+    return [
+        "sh",
+        "-c",
+        WORKER_PROBE,
+        "sh",
+        WORKER_ROUTE,
+        "route",
+        "--config",
+        WORKER_CONFIG,
+    ]
+
+
+def status_probe(bot, fields):
+    return [
+        "sh",
+        "-c",
+        WORKER_PROBE,
+        "sh",
+        WORKER_STATUS.format(fields=fields),
+        "bot-status",
+        "--config",
+        WORKER_CONFIG,
+        "--bot",
+        str(bot),
+    ]
 
 
 def monitored_services(services, run):
@@ -95,7 +187,7 @@ def monitored_services(services, run):
     if len(brains) != 1:
         return services, True
     out, _, code = run(
-        ["docker", "exec", brains[0]["container"], "python", "-c", WORKER_ROUTE],
+        ["docker", "exec", brains[0]["container"], *route_probe()],
         timeout=5,
     )
     if code or out.strip() not in {
@@ -124,10 +216,12 @@ def required_services(containers):
         return required - GATEWAYS
     # The worker may use a cutover override. Inspect its actual mounted config
     # without copying credentials, bot rosters or endpoint URLs into the logs.
-    result = docker("exec", identifier, "python", "-c", WORKER_ROUTE)
+    result = docker("exec", identifier, *route_probe())
     if result.returncode:
         raise ValueError("Worker configuration unavailable")
     provider, decisions = result.stdout.split()
+    if decisions not in ("0", "1"):
+        raise ValueError("Unknown worker route")
     if provider in ("openai", "native", "fake"):
         return required - GATEWAYS
     if provider != "litellm":
