@@ -53,6 +53,13 @@
   const list = byId("item-list");
   const more = byId("item-more");
   const spriteBase = document.documentElement.dataset.itemSprites;
+  const nativeItems = window.canaryGuideNativeItems;
+  const iconNote = byId("item-icon-note");
+  if (nativeItems && iconNote) {
+    iconNote.textContent = "As imagens são os sprites do cliente 15.25. Itens sem aparência no cliente usam o ícone da categoria.";
+  } else if (spriteBase && iconNote) {
+    iconNote.textContent = "A edição local mostra os sprites originais da sua instalação do OTClient 15.25.";
+  }
   const categoryIcons = {
     "sword weapons": "sword", "axe weapons": "axe", "club weapons": "club",
     "fist weapons": "club", "distance weapons": "bow", ammunition: "bow",
@@ -76,6 +83,12 @@
   }
 
   function itemSprite(item) {
+    const rect = nativeItems?.items[item.id];
+    if (rect && window.canaryGuideNativeMedia) {
+      const sprite = window.canaryGuideNativeMedia.crop(nativeItems, rect);
+      sprite.classList.add("item-sprite");
+      return sprite;
+    }
     const image = node("img");
     image.className = "item-sprite";
     image.alt = "";

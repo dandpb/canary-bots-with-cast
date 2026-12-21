@@ -173,5 +173,29 @@
     return {set};
   }
 
-  window.canaryGuideNativeMedia = {create};
+  function thumbnail(sequence, rect) {
+    const canvas = document.createElement('canvas');
+    canvas.className = 'native-thumbnail';
+    canvas.setAttribute('aria-hidden', 'true');
+    canvas.width = sequence.width;
+    canvas.height = sequence.height;
+    const [x, y] = rect || [0, 0];
+    const sprite = new Image();
+    sprite.src = sequence.src;
+    sprite.decode().then(() => {
+      canvas.getContext('2d').drawImage(sprite, x, y, sequence.width, sequence.height,
+        0, 0, sequence.width, sequence.height);
+    }).catch(() => { canvas.hidden = true; });
+    return canvas;
+  }
+
+  // A packed catalog names its sheets and addresses each frame as [sheet, x, y, width, height].
+  function crop(catalog, rect) {
+    const [sheet, x, y, width, height] = rect;
+    const canvas = thumbnail({src: catalog.sheets[sheet], width, height}, [x, y]);
+    canvas.classList.remove('native-thumbnail');
+    return canvas;
+  }
+
+  window.canaryGuideNativeMedia = {create, thumbnail, crop};
 })();
