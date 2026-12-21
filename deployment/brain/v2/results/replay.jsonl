@@ -1,0 +1,5 @@
+{"bots": 10, "matched": 1000, "python": {"p50_ms": 0.7467, "p95_ms": 0.9005, "p99_ms": 0.984, "cpu_ms": 60, "peak_kib": 30868}, "rust": {"p50_ms": 0.226, "p95_ms": 0.3061, "p99_ms": 0.3689, "cpu_ms": 0, "peak_kib": 2812}}
+{"bots": 50, "matched": 5000, "python": {"p50_ms": 3.1514, "p95_ms": 3.4391, "p99_ms": 3.4998, "cpu_ms": 310, "peak_kib": 30872}, "rust": {"p50_ms": 0.5805, "p95_ms": 0.8158, "p99_ms": 0.9122, "cpu_ms": 40, "peak_kib": 2832}}
+{"bots": 100, "matched": 10000, "python": {"p50_ms": 6.2389, "p95_ms": 7.0044, "p99_ms": 8.1215, "cpu_ms": 620, "peak_kib": 30832}, "rust": {"p50_ms": 0.9832, "p95_ms": 1.4917, "p99_ms": 1.7251, "cpu_ms": 80, "peak_kib": 2872}}
+{"bots": 500, "matched": 50000, "python": {"p50_ms": 31.7064, "p95_ms": 33.9755, "p99_ms": 35.2076, "cpu_ms": 3190, "peak_kib": 30944}, "rust": {"p50_ms": 5.3016, "p95_ms": 6.0761, "p99_ms": 7.2211, "cpu_ms": 530, "peak_kib": 2976}}
+{"bots": 1000, "matched": 100000, "python": {"p50_ms": 64.5943, "p95_ms": 74.0137, "p99_ms": 80.3827, "cpu_ms": 6540, "peak_kib": 31072}, "rust": {"p50_ms": 11.0181, "p95_ms": 12.4441, "p99_ms": 13.9131, "cpu_ms": 1120, "peak_kib": 3032}}
