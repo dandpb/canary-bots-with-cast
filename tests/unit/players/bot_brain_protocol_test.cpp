@@ -671,3 +671,60 @@ TEST(BotBrainProtocol, RecoveryPrefersHuntOverStaleNavigationAndRespawn) {
 	EXPECT_EQ(botbrain::recoveryTown(23, 23, 23, available), 0U);
 	EXPECT_EQ(botbrain::recoveryTown(99, 0, 23, available), 0U);
 }
+
+TEST(BotBrainProtocol, FarmineReturnChecksAccessAndBothSidesOfTheLift) {
+	using Route = botbrain::FarmineReturn;
+	using Stage = Route::Stage;
+	const botbrain::RetreatWaypoint home { 33023, 31521, 11 };
+	const botbrain::RetreatWaypoint incident { 33026, 31548, 5 };
+	EXPECT_EQ(Route::entry(incident, home, 18), Stage::None);
+	EXPECT_EQ(Route::entry(incident, { 33024, 31521, 11 }, 29), Stage::None);
+	EXPECT_EQ(Route::entry({ 33026, 31548, 6 }, home, 29), Stage::None);
+	EXPECT_EQ(Route::entry({ 33061, 31527, 10 }, home, 0), Stage::Door);
+	EXPECT_EQ(Route::entry({ 33061, 31530, 10 }, home, 29), Stage::None);
+	EXPECT_FALSE(botbrain::walkableLeg(Route::platform, Route::landing));
+	Route route;
+	route.stage = Route::entry(incident, home, 19);
+	EXPECT_EQ(route.observe(incident, 0), Stage::EastRamp);
+	EXPECT_EQ(route.observe({ 33013, 31554, 4 }, 1000), Stage::Ridge);
+	EXPECT_EQ(route.observe({ 33008, 31554, 4 }, 2000), Stage::Ridge);
+	EXPECT_EQ(route.observe({ 33008, 31555, 5 }, 3000), Stage::WestRamp);
+	EXPECT_EQ(route.observe({ 33003, 31558, 4 }, 4000), Stage::Lift);
+	EXPECT_EQ(route.observe(Route::platform, 5000), Stage::Lift);
+	EXPECT_EQ(route.observe(Route::landing, 6000), Stage::Failed);
+	route.stage = Stage::Boarded;
+	EXPECT_EQ(route.observe(Route::landing, 7000), Stage::Door);
+	EXPECT_EQ(route.observe({ 33061, 31531, 10 }, 8000), Stage::None);
+}
+
+TEST(BotBrainProtocol, FarmineReturnBoundsEachAttemptAndRejectsUnexpectedLandings) {
+	using Route = botbrain::FarmineReturn;
+	using Stage = Route::Stage;
+	Route route;
+	route.stage = Stage::Door;
+	EXPECT_EQ(route.observe({ 33065, 31528, 10 }, 1000), Stage::Failed);
+	route = {};
+	route.stage = Stage::Boarded;
+	EXPECT_EQ(route.observe({ 33061, 31527, 12 }, 1000), Stage::Failed);
+	route = {};
+	route.stage = Stage::Lift;
+	EXPECT_EQ(route.observe(Route::platform, 1000), Stage::Lift);
+	EXPECT_EQ(route.observe(Route::platform, 50000), Stage::Failed);
+}
+
+TEST(BotBrainProtocol, FarmineResumesBetweenNodesWithoutAdmittingOtherFloors) {
+	using Route = botbrain::FarmineReturn;
+	using Stage = Route::Stage;
+	using Point = botbrain::RetreatWaypoint;
+	for (const auto &at : { Point { 33023, 31548, 5 }, Point { 33018, 31554, 5 }, Point { 33017, 31555, 5 } }) {
+		EXPECT_EQ(Route::entry(at, Route::temple, 19), Stage::EastRamp);
+		EXPECT_EQ(Route::entry({ at.x, at.y, 4 }, Route::temple, 19), Stage::None);
+	}
+	for (const auto &at : { Point { 33001, 31555, 4 }, Point { 33001, 31554, 4 }, Point { 32998, 31552, 4 },
+	                         Point { 32997, 31552, 4 }, Point { 32996, 31552, 4 } }) {
+		EXPECT_EQ(Route::entry(at, Route::temple, 19), Stage::Lift);
+		EXPECT_EQ(Route::entry(at, Route::temple, 18), Stage::None);
+	}
+	EXPECT_EQ(Route::entry({ 33018, 31556, 5 }, Route::temple, 19), Stage::None);
+	EXPECT_EQ(Route::entry({ 32996, 31550, 5 }, Route::temple, 19), Stage::None);
+}

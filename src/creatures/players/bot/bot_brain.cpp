@@ -648,6 +648,7 @@ void BotEngine::finishBrain(BotState &bot, const std::string &status, const std:
 	session.alternateHome.reset();
 	session.failedArrival.reset();
 	session.retreatExit = {};
+	session.farmine = {};
 	session.retreatProgress = {};
 	session.triedHuntDetour = false;
 	session.skipped = 0;
@@ -1082,7 +1083,10 @@ void BotEngine::tickBrain() {
 				session.retreatWaypoint = 0;
 				session.retreatLimit = 0;
 				const auto &pos = at;
-				if (pos.z != home.z || Position::getDiagonalDistance(pos, home) > 8) {
+				session.farmine.stage = botbrain::FarmineReturn::entry(
+				    { pos.x, pos.y, pos.z }, { home.x, home.y, home.z }, bot->getPlayer()->getStorageValue(botbrain::FarmineReturn::quest));
+				if (session.farmine.stage == botbrain::FarmineReturn::Stage::None
+				    && (pos.z != home.z || Position::getDiagonalDistance(pos, home) > 8)) {
 					std::vector<botbrain::RetreatRouteCandidate> candidates;
 					candidates.reserve(huntScripts_.size());
 					for (const auto &script : huntScripts_) {
@@ -1262,6 +1266,92 @@ bool BotEngine::resumeRetreat(BotState &bot, const Position &home, int64_t now) 
 	return true;
 }
 
+bool BotEngine::followFarmineReturn(BotState &bot, int64_t now) {
+	using Route = botbrain::FarmineReturn;
+	using Stage = Route::Stage;
+	auto &route = brain_->sessions.at(bot.guid).farmine;
+	const auto player = bot.getPlayer();
+	if (!player || player->isRemoved() || player->getHealth() <= 0) return false;
+	const auto at = player->getPosition();
+	if (at != bot.currentPos) return true;
+	const auto stage = route.observe({ at.x, at.y, at.z }, now);
+	const auto walk = [&](const Position &target) {
+		// goTo permits just the targeted ramp, and only during this path search.
+		if (!goTo(bot, target, 0)) {
+			castLog(bot, fmt::format("BRAIN: Farmine path blocked to ({},{},{})", target.x, target.y, target.z));
+		}
+	};
+	switch (stage) {
+		case Stage::EastRamp:
+			walk({ 33013, 31555, 5 });
+			break;
+		case Stage::Ridge: {
+			const Position edge(33008, 31554, 4);
+			if (at == edge) {
+				// A failed spell must not start the unrestricted floor-change scanner.
+				g_game().internalCreatureTurn(player, DIRECTION_SOUTH);
+				std::string words = "exani hur down";
+				g_spells().playerSaySpell(player, words);
+			} else {
+				walk(edge);
+			}
+			break;
+		}
+		case Stage::WestRamp:
+			walk({ 33004, 31558, 5 });
+			break;
+		case Stage::Lift: {
+			const Position platform(Route::platform.x, Route::platform.y, Route::platform.z);
+			if (at != platform) {
+				walk(platform);
+				break;
+			}
+			const Position lever(32994, 31547, 4);
+			const auto tile = g_game().map.getTile(lever);
+			const auto items = tile ? tile->getItemList() : nullptr;
+			if (!items || player->getStorageValue(Route::quest) < 19) return false;
+			for (const auto &item : *items) {
+				const auto id = item->getID();
+				if ((id != 2772 && id != 2773) || item->getAttribute<uint16_t>(ItemAttribute_t::ACTIONID) != Route::action) continue;
+				// 2773 only resets the lever. The next tick must re-read it.
+				const auto handle = item;
+				if (g_actions().useItem(player, lever, 0, handle, false) && id == 2772) route.stage = Stage::Boarded;
+				return true;
+			}
+			return false;
+		}
+		case Stage::Door: {
+			const Position door(33061, 31529, 10);
+			if (at.y < 31528) {
+				walk({ 33061, 31528, 10 });
+				break;
+			}
+			if (Position::getDiagonalDistance(at, door) > 1) return false;
+			const auto tile = g_game().map.getTile(door);
+			const auto items = tile ? tile->getItemList() : nullptr;
+			if (!items) return false;
+			for (const auto &item : *items) {
+				if (item->getID() == 7723) {
+					const auto handle = item;
+					g_actions().useItem(player, door, 0, handle, false);
+					return true;
+				}
+				if (item->getID() == 7724) {
+					walk({ 33061, 31531, 10 });
+					return true;
+				}
+			}
+			return false;
+		}
+		case Stage::None:
+			plannerReplan(bot, player);
+			break;
+		case Stage::Failed:
+			return false;
+	}
+	return true;
+}
+
 bool BotEngine::tryRetreatExit(BotState &bot) {
 	using Exit = botbrain::RetreatExit;
 	auto &session = brain_->sessions.at(bot.guid);
@@ -1356,6 +1446,12 @@ bool BotEngine::brainPartyMove(BotState &bot, const Position &leaderPosition) {
 			}
 			// Don't re-route a solo explorer that arrived within the acknowledgement window.
 			if (solo) return true;
+		}
+		if (soloRetreat && session.farmine.stage != botbrain::FarmineReturn::Stage::None) {
+			if (!player->listWalkDir.empty() || bot.pendingWalkPauseEventId != 0 || now - session.lastMove < 500) return true;
+			session.lastMove = now;
+			if (!followFarmineReturn(bot, now)) finishBrain(bot, "failed", "return_route_unavailable");
+			return true;
 		}
 		if (soloRetreat && !session.retreatExit.active() && !session.retreatExit.crossed()
 		    && resumeRetreat(bot, leaderPosition, now)) return true;
