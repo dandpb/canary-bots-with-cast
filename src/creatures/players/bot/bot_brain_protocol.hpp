@@ -266,11 +266,15 @@ namespace botbrain {
 			if (!near(home, temple)) return Stage::None;
 			if (near(at, landing, 1)) return Stage::Door;
 			if (progress < 19) return Stage::None;
-			if (near(at, { 33026, 31548, 5 }, 2) || near(at, { 33020, 31551, 5 }, 2)
+			// Allow a fresh retreat between the authored nodes too. Keep the
+			// bends narrow so unrelated paths stay on the normal planner.
+			if (near(at, { 33026, 31548, 5 }, 2) || near(at, { 33023, 31549, 5 }, 1)
+			    || near(at, { 33020, 31551, 5 }, 2) || near(at, { 33018, 31554, 5 }, 1)
 			    || near(at, { 33014, 31556, 5 }, 2)) return Stage::EastRamp;
 			if (near(at, { 33013, 31554, 4 }, 2) || near(at, { 33008, 31554, 4 }, 2)) return Stage::Ridge;
 			if (near(at, { 33006, 31557, 5 }, 2)) return Stage::WestRamp;
-			if (near(at, { 33003, 31558, 4 }, 2) || near(at, { 32998, 31555, 4 }, 2)
+			if (near(at, { 33003, 31558, 4 }, 2) || near(at, { 33001, 31555, 4 }, 1)
+			    || near(at, { 32998, 31555, 4 }, 2) || near(at, { 32997, 31552, 4 }, 1)
 			    || near(at, { 32995, 31549, 4 }, 2) || near(at, platform, 1)) return Stage::Lift;
 			return Stage::None;
 		}

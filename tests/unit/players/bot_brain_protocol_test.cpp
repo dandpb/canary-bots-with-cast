@@ -711,3 +711,20 @@ TEST(BotBrainProtocol, FarmineReturnBoundsEachAttemptAndRejectsUnexpectedLanding
 	EXPECT_EQ(route.observe(Route::platform, 1000), Stage::Lift);
 	EXPECT_EQ(route.observe(Route::platform, 50000), Stage::Failed);
 }
+
+TEST(BotBrainProtocol, FarmineResumesBetweenNodesWithoutAdmittingOtherFloors) {
+	using Route = botbrain::FarmineReturn;
+	using Stage = Route::Stage;
+	using Point = botbrain::RetreatWaypoint;
+	for (const auto &at : { Point { 33023, 31548, 5 }, Point { 33018, 31554, 5 }, Point { 33017, 31555, 5 } }) {
+		EXPECT_EQ(Route::entry(at, Route::temple, 19), Stage::EastRamp);
+		EXPECT_EQ(Route::entry({ at.x, at.y, 4 }, Route::temple, 19), Stage::None);
+	}
+	for (const auto &at : { Point { 33001, 31555, 4 }, Point { 33001, 31554, 4 }, Point { 32998, 31552, 4 },
+	                         Point { 32997, 31552, 4 }, Point { 32996, 31552, 4 } }) {
+		EXPECT_EQ(Route::entry(at, Route::temple, 19), Stage::Lift);
+		EXPECT_EQ(Route::entry(at, Route::temple, 18), Stage::None);
+	}
+	EXPECT_EQ(Route::entry({ 33018, 31556, 5 }, Route::temple, 19), Stage::None);
+	EXPECT_EQ(Route::entry({ 32996, 31550, 5 }, Route::temple, 19), Stage::None);
+}
