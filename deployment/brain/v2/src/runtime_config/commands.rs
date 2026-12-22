@@ -32,6 +32,12 @@ enum Command<'a> {
         month: &'a str,
         amount: i64,
     },
+    ReconcileTimeout {
+        id: &'a str,
+        month: &'a str,
+        amount: i64,
+        receipt: &'a str,
+    },
 }
 
 type Options<'a> = HashMap<&'a str, &'a str>;
@@ -90,16 +96,35 @@ fn parse<'a>(op: &str, mut options: Options<'a>) -> Result<(&'a Path, Command<'a
                 Command::Rollback(name)
             }
         }
-        "record-cost" => {
+        "record-cost" | "reconcile-timeout" => {
             let id = options.remove("id").ok_or("expected --id")?;
             let month = options.remove("month").ok_or("expected --month")?;
             ledger::validate_month(month).map_err(|_| "invalid month")?;
             let amount = options
                 .remove("nanousd")
                 .and_then(|v| v.parse::<i64>().ok())
-                .filter(|n| *n > 0)
-                .ok_or("expected positive integer --nanousd")?;
-            Command::Cost { id, month, amount }
+                .filter(|n| *n >= 0)
+                .ok_or("expected nonnegative integer --nanousd")?;
+            if op == "reconcile-timeout" {
+                let receipt = options
+                    .remove("receipt-sha256")
+                    .filter(|s| {
+                        s.len() == 64
+                            && s.bytes()
+                                .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
+                    })
+                    .ok_or("expected lowercase --receipt-sha256")?;
+                Command::ReconcileTimeout {
+                    id,
+                    month,
+                    amount,
+                    receipt,
+                }
+            } else if amount > 0 {
+                Command::Cost { id, month, amount }
+            } else {
+                return Err("expected positive integer --nanousd".into());
+            }
         }
         _ => return Err("unknown administrative command".into()),
     };
@@ -190,6 +215,44 @@ fn status(db: &Connection) -> session::Result<Value> {
     }))
 }
 
+// The operator verifies provider evidence offline. Keep a unique fingerprint
+// for the individual receipt, without storing its potentially private contents.
+fn reconcile_timeout(
+    db: &Connection,
+    id: &str,
+    month: &str,
+    amount: i64,
+    receipt: &str,
+) -> session::Result<()> {
+    let (reserved, endpoint): (i64, String) = db.query_row(
+        "SELECT reserved, endpoint FROM requests
+         WHERE id=?1 AND month=?2 AND spent IS NULL AND endpoint IN ('decisions','responses')",
+        (id, month),
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    let mut diagnostic: Value = get(db, "request", id)?.ok_or("missing timeout diagnostic")?;
+    if amount > reserved
+        || diagnostic["error"] != "TimeoutError"
+        || diagnostic["unsettled"] != true
+        || diagnostic["endpoint"] != endpoint
+        || diagnostic["reserved_nanousd"] != reserved
+    {
+        return Err("unconfirmed timeout".into());
+    }
+    ledger::settle(db, id, amount)?;
+    diagnostic["spent"] = json!(amount);
+    diagnostic["unsettled"] = json!(false);
+    diagnostic["reserved_nanousd"] = json!(0);
+    put(db, "request", id, &diagnostic)?;
+    let audit = json!({"id":id,"month":month,"endpoint":endpoint,"reserved_nanousd":reserved,
+        "spent_nanousd":amount, "at":chrono::Utc::now().timestamp()});
+    db.execute(
+        "INSERT INTO records(kind,key,data) VALUES('timeout_receipt',?1,?2)",
+        (receipt, audit.to_string()),
+    )?;
+    Ok(())
+}
+
 fn execute(db: &Connection, command: Command<'_>) -> session::Result<String> {
     match command {
         Command::Status => Ok(serde_json::to_string_pretty(&public_data(&status(db)?))?),
@@ -220,6 +283,15 @@ fn execute(db: &Connection, command: Command<'_>) -> session::Result<String> {
             ledger::settle(db, id, amount)?;
             Ok("Historical evaluation cost recorded.".into())
         }
+        Command::ReconcileTimeout {
+            id,
+            month,
+            amount,
+            receipt,
+        } => {
+            reconcile_timeout(db, id, month, amount, receipt)?;
+            Ok("Timeout reconciled against the existing reservation.".into())
+        }
     }
 }
 
@@ -246,6 +318,9 @@ pub fn admin(args: &[String]) -> Result<String, String> {
         return super::probes::read(path, bot).map_err(|_| "worker probe unavailable".into());
     }
     let (path, cmd) = parse(op, options)?;
+    if matches!(cmd, Command::ReconcileTimeout { .. }) && !path.is_file() {
+        return Err("expected an existing accounting database".into());
+    }
     let mut db = storage::open(path).map_err(|_| "cannot initialize worker database")?;
     let behavior = match &cmd {
         Command::Inspect | Command::Status => TransactionBehavior::Deferred,

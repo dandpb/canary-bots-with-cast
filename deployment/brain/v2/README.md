@@ -15,6 +15,29 @@ The last two programs print private data including leases. Never forward their o
 
 Direct providers use Rust HTTP clients for OpenAI Decisions and Responses and Google Decisions. Existing reporting labels ending in SDK are retained for comparison with older records. The optional LiteLLM gateway and its plug-in run outside the worker. The image embeds the shared dashboard assets and capture Lua script. Python tests and host operations scripts are outside the image.
 
+## Reconciling provider timeouts
+
+A late response with valid usage settles its cost even though the decision expires. A recording failure before dispatch settles at zero. After dispatch, missing or invalid usage keeps the entire reservation against the cap, even after restart or month rollover. The Rust worker retains open request diagnostics when pruning history.
+
+Direct OpenAI requests include the random ledger UUID in [X-Client-Request-Id](https://developers.openai.com/api/reference/overview/) for correlation where supported. An ID or a timeout alone cannot establish a charge.
+
+Inspect a private read-only snapshot of the accounting file (`budget_file` when separate) to locate outstanding timeouts.
+
+```sql
+SELECT q.id, q.month, q.endpoint, q.created, q.reserved
+FROM requests q JOIN records r ON r.kind='request' AND r.key=q.id
+WHERE q.spent IS NULL AND json_extract(r.data,'$.error')='TimeoutError';
+```
+
+For an authorized correction, verify an individual provider receipt against the original request and retain the evidence privately. Use the original ledger, São Paulo month, confirmed amount in integer nanodollars and lowercase SHA-256 of that individual receipt. Enter zero only for a confirmed free attempt. Never use a monthly total or infer zero from a missing response.
+
+```bash
+canary-brain reconcile-timeout --state "$LEDGER" --id "$REQUEST_ID" \
+  --month "$ORIGINAL_MONTH" --nanousd "$CONFIRMED_AMOUNT" --receipt-sha256 "$RECEIPT_SHA256"
+```
+
+The command checks the fingerprint format and uniqueness without contacting the provider or verifying the invoice. An unresolved timeout diagnostic matching the reservation must still exist. Missing evidence, repeated settlement, a reused fingerprint or an amount above the reservation requires separate investigation. The transaction settles the existing request, preserves the timeout error, and stores the original reserve and confirmed cost in a `timeout_receipt` record. Check the ledger with `canary-brain status --state "$LEDGER"`. Do not create a second charge with `record-cost`.
+
 ## Local fallback
 
 `brain-v2` accepts protocol v1 solo autonomous shadow observations with eligible offers, empty messages and no party. The worker validates a bounded subset of the Python schema (32 KiB, 32 unique candidates, 24 nearby objects, 4096 bots, native integer widths). One process owns one world. Opaque leases stay pinned. Native leases have the form `world:bot:generation[:awake_epoch]`. A generation change needs a higher sequence. A new positive awake epoch can reset the sequence and generation of a previous positive epoch. Captured time cannot regress.
@@ -28,7 +51,10 @@ The Rust worker filters a repeated automatic retreat after a completed
 the temple floor. For up to 45 seconds, the same solo bot in the same world
 and objective generation can leave via nearby stairs without being pulled
 back. The initial filter covers six tiles in either horizontal direction
-and one floor. If the very next generation returns to the same protected
+and one floor. For a trip lasting at most six seconds, it also covers
+three tiles around the last observed departure on the temple floor.
+The worker keeps this position in the pending record, outside the intent.
+If the very next generation returns to the same protected
 temple within ten seconds and the second trip took at most six seconds,
 the 45-second filter also covers idle movement anywhere on that floor.
 This avoids repeatedly recalling the explorer at the edge of the radius.

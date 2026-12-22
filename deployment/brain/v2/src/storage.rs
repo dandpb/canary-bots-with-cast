@@ -234,7 +234,7 @@ pub fn open(path: &Path) -> Result<Connection> {
     Ok(db)
 }
 
-/// Preserve pending episodes, accounting and learning, matching Store.prune.
+/// Keep the original diagnostic for unresolved charges beyond the request history limit.
 pub fn prune(db: &Connection) -> Result<()> {
     let tx = db
         .is_autocommit()
@@ -243,7 +243,10 @@ pub fn prune(db: &Connection) -> Result<()> {
     let mut prune = db.prepare(
         "DELETE FROM records WHERE kind=?1 AND rowid NOT IN
            (SELECT rowid FROM records WHERE kind=?1 ORDER BY rowid DESC LIMIT ?2)
-         AND (?1 != 'episode' OR json_extract(data,'$.terminal')=1)",
+         AND (?1 != 'episode' OR json_extract(data,'$.terminal')=1)
+         AND (?1 != 'request' OR NOT EXISTS (
+             SELECT 1 FROM requests WHERE id=records.key AND spent IS NULL
+         ))",
     )?;
     for (kind, limit) in [
         ("episode", 5000),
@@ -501,6 +504,31 @@ s.reserve('python',10,'2026-11')
         let foreign = dir.path().join("foreign");
         Connection::open(&foreign)?.execute_batch("CREATE TABLE unrelated(x)")?;
         assert!(open(&foreign).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn prune_preserves_unsettled_request_evidence_until_settlement() -> Result<()> {
+        let dir = tempdir()?;
+        let db = open(&dir.path().join("ledger"))?;
+        reserve(&db, "timeout", 50, "2026-11", "responses", "", None)?;
+        db.execute_batch(
+            r#"INSERT INTO records VALUES ('request','timeout','{"error":"TimeoutError"}');
+               WITH RECURSIVE seq(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM seq WHERE x<5001)
+               INSERT INTO records SELECT 'request',x,'{}' FROM seq;"#,
+        )?;
+        let count = || {
+            db.query_row(
+                "SELECT count(*) FROM records WHERE kind='request'",
+                [],
+                |r| r.get::<_, u32>(0),
+            )
+        };
+        prune(&db)?;
+        assert_eq!(count()?, 5001);
+        settle(&db, "timeout", 32)?;
+        prune(&db)?;
+        assert_eq!(count()?, 5000);
         Ok(())
     }
 

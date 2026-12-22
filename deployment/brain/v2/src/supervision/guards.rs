@@ -94,7 +94,9 @@ impl Supervisor<'_> {
             && arrival["generation"] == s["objective_generation"]
             && (0.0..ARRIVAL_SECONDS).contains(&(self.at - number(&arrival["at"])))
             && ((z.abs_diff(tz) <= 1 && x.abs_diff(tx).max(y.abs_diff(ty)) <= TEMPLE_RADIUS)
-                || (arrival["repeated"] == true && z == tz)))
+                || (z == tz
+                    && (arrival["repeated"] == true
+                        || close(&b["position"], &arrival["retreat_from"])))))
     }
 
     pub fn offers(&self, s: &Value, retry_retreat: bool) -> Result<Value> {
@@ -277,8 +279,8 @@ impl Supervisor<'_> {
                 // walk crossing the radius. Moving the boundary just moves
                 // the loop. Let native idle movement continue on this floor.
                 let elapsed = number(&out["metrics"]["elapsed_seconds"]);
-                let repeated = elapsed > 0.
-                    && elapsed <= SHORT_RETURN_SECONDS
+                let short = elapsed > 0. && elapsed <= SHORT_RETURN_SECONDS;
+                let repeated = short
                     && recall::<Value>(self.db, "arrival", bot)?.is_some_and(|previous| {
                         previous["world"] == out["world"]
                             && previous["generation"] == generation - 1
@@ -291,7 +293,8 @@ impl Supervisor<'_> {
                     &bot.to_string(),
                     &json!({
                         "world": out["world"], "generation": generation,
-                        "temple": temple, "at": self.at, "repeated": repeated
+                        "temple": temple, "at": self.at, "repeated": repeated,
+                        "retreat_from": short.then_some(&pending["retreat_from"])
                     }),
                 )?;
             }
