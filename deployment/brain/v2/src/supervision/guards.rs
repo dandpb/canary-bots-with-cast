@@ -16,6 +16,10 @@ pub(super) fn close(a: &Value, b: &Value) -> bool {
 // edge of a temple. A short walk or a single stair is not a new journey.
 const ARRIVAL_SECONDS: f64 = 45.0;
 const TEMPLE_RADIUS: u32 = 6;
+// The game acknowledges even an immediate return after five seconds.
+// Allow a second for tick jitter and four for the next idle departure.
+const SHORT_RETURN_SECONDS: f64 = 6.;
+const REPEAT_SECONDS: f64 = SHORT_RETURN_SECONDS + 4.;
 
 fn native_position(metrics: &Value, keys: [&str; 3]) -> Option<Value> {
     let axes = keys.map(|k| metrics[k].as_f64().unwrap_or(-1.));
@@ -89,8 +93,8 @@ impl Supervisor<'_> {
         Ok(arrival["world"] == s["world"]
             && arrival["generation"] == s["objective_generation"]
             && (0.0..ARRIVAL_SECONDS).contains(&(self.at - number(&arrival["at"])))
-            && z.abs_diff(tz) <= 1
-            && x.abs_diff(tx).max(y.abs_diff(ty)) <= TEMPLE_RADIUS)
+            && ((z.abs_diff(tz) <= 1 && x.abs_diff(tx).max(y.abs_diff(ty)) <= TEMPLE_RADIUS)
+                || (arrival["repeated"] == true && z == tz)))
     }
 
     pub fn offers(&self, s: &Value, retry_retreat: bool) -> Result<Value> {
@@ -269,13 +273,25 @@ impl Supervisor<'_> {
                 && let Some(generation) = accepted_retreat(&pending, out)
                 && live.snapshot["objective_generation"] == generation
             {
+                // A second quick return can be caused by the normal idle
+                // walk crossing the radius. Moving the boundary just moves
+                // the loop. Let native idle movement continue on this floor.
+                let elapsed = number(&out["metrics"]["elapsed_seconds"]);
+                let repeated = elapsed > 0.
+                    && elapsed <= SHORT_RETURN_SECONDS
+                    && recall::<Value>(self.db, "arrival", bot)?.is_some_and(|previous| {
+                        previous["world"] == out["world"]
+                            && previous["generation"] == generation - 1
+                            && previous["temple"] == temple
+                            && (0.0..=REPEAT_SECONDS).contains(&(self.at - number(&previous["at"])))
+                    });
                 remember(
                     self.db,
                     "arrival",
                     &bot.to_string(),
                     &json!({
                         "world": out["world"], "generation": generation,
-                        "temple": temple, "at": self.at
+                        "temple": temple, "at": self.at, "repeated": repeated
                     }),
                 )?;
             }

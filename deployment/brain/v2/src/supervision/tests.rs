@@ -785,3 +785,63 @@ fn retreat_guard_needs_a_correlated_protected_arrival() {
         );
     }
 }
+
+#[test]
+fn rapid_return_breaks_the_idle_loop_beyond_the_stairs() {
+    let db = database();
+    let (mut sup, mut s) = fixture(&db);
+    s["party"] = Value::Null;
+    s["bot"]["state"] = json!("IDLE");
+    s["bot"]["objective"] = json!("follow");
+    s["bot"]["objective_running"] = json!(false);
+    s["bot"]["position"] = json!([93, 105, 7]);
+    s["bot"]["health"] = json!(100);
+    s["nearby"] = json!([]);
+    for (generation, action) in [(2, "first"), (3, "repeat")] {
+        s["objective_generation"] = json!(generation);
+        sup.observe(&s).unwrap();
+        episode(&db, action, "retreat");
+        put(
+            &db,
+            "pending",
+            action,
+            &json!({"intent":{"action_id":action,"world":"A",
+            "bot_id":7,"candidate_id":"retreat","objective_generation":generation-1}}),
+        )
+        .unwrap();
+        let mut metrics = arrival_metrics();
+        metrics["elapsed_seconds"] = json!(5.105);
+        receipt(&sup, action, "completed", "temple_reached", metrics);
+        sup.at += 3.;
+        if generation == 2 {
+            assert!(offered(&sup.offers(&s, false).unwrap(), "retreat"));
+            sup.at += 5.105;
+        }
+    }
+    for x in [93, 92, 88, 80] {
+        s["bot"]["position"] = json!([x, 105, 7]);
+        let offers = sup.offers(&s, false).unwrap();
+        assert!(!offered(&offers, "retreat"), "loop at x={x}");
+        assert!(offered(&offers, "hunt:1") && offered(&offers, "resupply"));
+    }
+    assert!(offered(&sup.offers(&s, true).unwrap(), "retreat"));
+    for (pointer, value) in [
+        ("/bot/health", json!(78)),
+        ("/bot/state", json!("COMBAT")),
+        ("/nearby", json!([{"id":11}])),
+        ("/bot/objective_running", json!(true)),
+        ("/bot/position", json!([93, 105, 8])),
+        ("/objective_generation", json!(4)),
+        ("/world", json!("other")),
+        ("/party", json!({"leader_id":9})),
+    ] {
+        let mut changed = s.clone();
+        *changed.pointer_mut(pointer).unwrap() = value;
+        assert!(
+            offered(&sup.offers(&changed, false).unwrap(), "retreat"),
+            "{pointer}"
+        );
+    }
+    sup.at += 42.;
+    assert!(offered(&sup.offers(&s, false).unwrap(), "retreat"));
+}
