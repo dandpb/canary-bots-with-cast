@@ -403,6 +403,7 @@ def digest(journal):
             "--window",
             "45m",
             "--json",
+            "--retry-empty-status",
             "--status-journal",
             str(journal),
             timeout=45,

@@ -329,7 +329,7 @@ def recover_sample(journal, previous, port):
     )
 
 
-def sample_status(port, journal):
+def sample_status(port, journal, *, retry_empty=False):
     """Serialize scheduled polls on WSL, including concurrent manual timer runs."""
     if journal is None:
         return native_status(port=port)
@@ -372,37 +372,53 @@ def sample_status(port, journal):
                 if elapsed > STATUS_GAP or elapsed < 0:
                     row["gap_seconds"] = round(elapsed, 3)
 
-        # Reserve before I/O so even an interrupted poll cannot cause a burst.
-        # A trailing newline marks completion only after the journal is durable.
-        lock.seek(0)
-        lock.write(f"{row['at']} {tick}")
-        lock.truncate()
-        lock.flush()
-        os.fsync(lock.fileno())
-        if corrupt:
-            append_sample(
-                journal,
-                {
-                    **row,
-                    "duration_ms": None,
-                    "outcome": "no_measurement",
-                    "reason": "damaged_reservation",
-                },
-            )
-            lock.write("\n")
-            return None, "interval"
-        started = time.monotonic()
-        status, error = native_status(port=port)
-        row["duration_ms"] = round(1000 * (time.monotonic() - started), 3)
-        if status is not None:
-            row.update(outcome="valid", online=status["players_online"])
-        elif error in ("timeout", "socket"):
-            row.update(outcome="unavailable", reason=error)
-        else:
-            row.update(outcome="invalid", reason=error)
-        append_sample(journal, row)
+        status, error = record_status(lock, journal, row, tick, corrupt)
+        if not retry_empty or error != "empty":
+            return status, error
+
+        # Another reader can consume the per-IP allowance. Hold the lock and
+        # wait a full interval after EOF, then require a fresh, valid reply.
+        time.sleep(STATUS_INTERVAL)
+        retry = {
+            "at": datetime.now(UTC).isoformat(),
+            "port": port,
+            "retry_of": row["at"],
+        }
+        return record_status(lock, journal, retry, time.monotonic(), False)
+
+
+def record_status(lock, journal, row, tick, corrupt):
+    # Reserve before I/O so even an interrupted poll cannot cause a burst.
+    # A trailing newline marks completion only after the journal is durable.
+    lock.seek(0)
+    lock.write(f"{row['at']} {tick}")
+    lock.truncate()
+    lock.flush()
+    os.fsync(lock.fileno())
+    if corrupt:
+        append_sample(
+            journal,
+            {
+                **row,
+                "duration_ms": None,
+                "outcome": "no_measurement",
+                "reason": "damaged_reservation",
+            },
+        )
         lock.write("\n")
-        return status, error
+        return None, "interval"
+    started = time.monotonic()
+    status, error = native_status(port=row["port"])
+    row["duration_ms"] = round(1000 * (time.monotonic() - started), 3)
+    if status is not None:
+        row.update(outcome="valid", online=status["players_online"])
+    elif error in ("timeout", "socket"):
+        row.update(outcome="unavailable", reason=error)
+    else:
+        row.update(outcome="invalid", reason=error)
+    append_sample(journal, row)
+    lock.write("\n")
+    return status, error
 
 
 def http_probe(url, timeout=8):
@@ -831,7 +847,9 @@ def build_digest(args):
     }
     # Record status before Docker or HTTP reads can block the collector.
     status, error = sample_status(
-        args.status_port, getattr(args, "status_journal", None)
+        args.status_port,
+        getattr(args, "status_journal", None),
+        retry_empty=getattr(args, "retry_empty_status", False),
     )
     report["status"] = status
     if error:
@@ -1291,11 +1309,18 @@ def main():
         "--status-port", type=int, default=STATUS_PORT, help="game status port"
     )
     parser.add_argument(
+        "--retry-empty-status",
+        action="store_true",
+        help="confirm an empty scheduled TSQP reply once after the cooldown",
+    )
+    parser.add_argument(
         "--status-journal",
         type=Path,
         help="record the scheduled TSQP attempt in a private WSL JSONL journal",
     )
     args = parser.parse_args()
+    if args.retry_empty_status and args.status_journal is None:
+        parser.error("--retry-empty-status requires --status-journal")
     try:
         args.window_seconds = parse_duration(args.window)
     except ValueError as exc:

@@ -10,6 +10,7 @@ import unittest
 from contextlib import redirect_stderr
 from datetime import UTC, datetime
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import MagicMock, Mock, patch
 
 SPEC = importlib.util.spec_from_file_location(
@@ -230,6 +231,7 @@ class FeedTests(unittest.TestCase):
             "--window",
             "45m",
             "--json",
+            "--retry-empty-status",
             "--status-journal",
             str(self.out.parent / "status.jsonl"),
             timeout=45,
@@ -442,6 +444,102 @@ class TransportTests(unittest.TestCase):
         )
         self.ops = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(self.ops)
+
+    @unittest.skipUnless(os.name == "posix", "WSL journal lock")
+    def test_eve_confirms_only_empty_replies_once_and_records_both_attempts(self):
+        ok = {"players_online": 97}
+        for reply in [(ok, None), (None, "empty"), (None, "timeout"), (None, "socket")]:
+            with self.subTest(reply=reply), tempfile.TemporaryDirectory() as root:
+                journal = Path(root) / "status.jsonl"
+                clock = self.enterContext(patch.object(self.ops, "time"))
+                clock.monotonic.return_value = 42
+
+                def wait(seconds, journal=journal, clock=clock):
+                    self.assertEqual(seconds, 6)
+                    self.assertEqual(json.loads(journal.read_text())["reason"], "empty")
+                    clock.monotonic.return_value += seconds
+
+                clock.sleep.side_effect = wait
+                with patch.object(
+                    self.ops, "native_status", side_effect=[(None, "empty"), reply]
+                ) as probe:
+                    self.assertEqual(
+                        self.ops.sample_status(17173, journal, retry_empty=True), reply
+                    )
+                    self.assertEqual(probe.call_count, 2)
+                    clock.sleep.assert_called_once_with(6)
+                    first, second = map(json.loads, journal.read_text().splitlines())
+                    self.assertEqual(first["outcome"], "invalid")
+                    self.assertEqual(second["retry_of"], first["at"])
+                    self.assertEqual(second.get("reason"), reply[1])
+                    self.assertEqual(second.get("online"), 97 if reply[0] else None)
+                    # A concurrent poll must respect the second reservation.
+                    self.assertEqual(
+                        self.ops.sample_status(17173, journal, retry_empty=True),
+                        (None, "interval"),
+                    )
+
+    @unittest.skipUnless(os.name == "posix", "WSL journal lock")
+    def test_eve_does_not_retry_other_failures_or_manual_polls(self):
+        for error in (
+            "empty",
+            "truncated",
+            "socket",
+            "timeout",
+            "invalid_xml",
+            "unexpected_protocol",
+            "invalid_online",
+            "oversize",
+        ):
+            with self.subTest(error=error), tempfile.TemporaryDirectory() as root:
+                journal = Path(root) / "status.jsonl"
+                with (
+                    patch.object(self.ops.time, "sleep") as wait,
+                    patch.object(
+                        self.ops, "native_status", return_value=(None, error)
+                    ) as probe,
+                ):
+                    result = self.ops.sample_status(
+                        17173, journal, retry_empty=error != "empty"
+                    )
+                    self.assertEqual(result, (None, error))
+                    probe.assert_called_once_with(port=17173)
+                    wait.assert_not_called()
+
+    @unittest.skipUnless(os.name == "posix", "WSL journal lock")
+    def test_digest_keeps_evidence_if_interrupted_during_confirmation(self):
+        with (
+            tempfile.TemporaryDirectory() as root,
+            patch.object(self.ops, "time") as clock,
+            patch.object(
+                self.ops,
+                "native_status",
+                side_effect=[(None, "empty"), KeyboardInterrupt()],
+            ) as probe,
+            patch.object(self.ops, "compose_containers", side_effect=AssertionError),
+        ):
+            journal = Path(root) / "status.jsonl"
+            clock.monotonic.side_effect = [10, 10, 10, 16, 16, 17]
+            args = SimpleNamespace(
+                status_port=17173,
+                status_journal=journal,
+                retry_empty_status=True,
+                window_seconds=2700,
+            )
+            with self.assertRaises(KeyboardInterrupt):
+                self.ops.build_digest(args)
+            self.assertEqual(probe.call_count, 2)
+            self.assertEqual(
+                self.ops.sample_status(17173, journal, retry_empty=True),
+                (None, "interval"),
+            )
+            self.assertEqual(
+                [
+                    row["reason"]
+                    for row in map(json.loads, journal.read_text().splitlines())
+                ],
+                ["empty", "interrupted", "interval"],
+            )
 
     def test_empty_tail_retries_and_never_confirms_zero_errors_without_logs(self):
         game = {"game": {"container": "game-test"}}
