@@ -4649,6 +4649,7 @@ public:
 	enum class BrainMessageSource { Chat, SlashCommand };
 	bool brainMessage(uint32_t guid, uint32_t sender, const std::string &text, BrainMessageSource source = BrainMessageSource::Chat);
 	bool resumeRetreat(BotState &bot, const Position &home, int64_t now);
+	bool followFarmineReturn(BotState &bot, int64_t now);
 	bool tryRetreatExit(BotState &bot);
 	bool brainPartyMove(BotState &bot, const Position &leaderPosition);
 	bool brainOwns(uint32_t guid) const;
