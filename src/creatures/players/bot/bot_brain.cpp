@@ -1084,7 +1084,7 @@ void BotEngine::tickBrain() {
 				session.retreatLimit = 0;
 				const auto &pos = at;
 				session.farmine.stage = botbrain::FarmineReturn::entry(
-				    { pos.x, pos.y, pos.z }, session.home, bot->getPlayer()->getStorageValue(botbrain::FarmineReturn::quest));
+				    { pos.x, pos.y, pos.z }, { home.x, home.y, home.z }, bot->getPlayer()->getStorageValue(botbrain::FarmineReturn::quest));
 				if (session.farmine.stage == botbrain::FarmineReturn::Stage::None
 				    && (pos.z != home.z || Position::getDiagonalDistance(pos, home) > 8)) {
 					std::vector<botbrain::RetreatRouteCandidate> candidates;
