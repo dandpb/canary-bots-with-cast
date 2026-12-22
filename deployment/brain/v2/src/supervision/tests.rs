@@ -785,3 +785,98 @@ fn retreat_guard_needs_a_correlated_protected_arrival() {
         );
     }
 }
+
+fn return_pair(
+    db: &Connection,
+    next: u64,
+    temple: i32,
+    gap: f64,
+    duration: f64,
+) -> (Supervisor<'_>, Value) {
+    let (mut sup, mut s) = fixture(db);
+    s["party"] = Value::Null;
+    s["bot"]["state"] = json!("IDLE");
+    s["bot"]["objective"] = json!("follow");
+    s["bot"]["objective_running"] = json!(false);
+    s["bot"]["position"] = json!([93, 105, 7]);
+    s["bot"]["health"] = json!(100);
+    s["nearby"] = json!([]);
+    for (generation, action, x) in [(2, "first", 100), (next, "repeat", temple)] {
+        s["objective_generation"] = json!(generation);
+        sup.observe(&s).unwrap();
+        episode(db, action, "retreat");
+        put(
+            db,
+            "pending",
+            action,
+            &json!({"intent":{"action_id":action,"world":"A",
+            "bot_id":7,"candidate_id":"retreat","objective_generation":generation-1}}),
+        )
+        .unwrap();
+        let mut metrics = arrival_metrics();
+        metrics["elapsed_seconds"] = json!(if generation == 2 { 5.105 } else { duration });
+        metrics["temple_x"] = json!(x);
+        metrics["retreat_x"] = json!(x);
+        receipt(&sup, action, "completed", "temple_reached", metrics);
+        if generation == 2 {
+            sup.at += 3.;
+            assert!(offered(&sup.offers(&s, false).unwrap(), "retreat"));
+            sup.at += gap - 3.;
+        }
+    }
+    sup.at += 3.;
+    (sup, s)
+}
+
+#[test]
+fn repeated_arrival_requires_same_temple_adjacent_generation_and_quick_trip() {
+    for (next, temple, gap, duration, allowed) in [
+        (3, 100, 10., 6., false),
+        (4, 100, 10., 6., true),
+        (3, 101, 10., 6., true),
+        (3, 100, 10.001, 6., true),
+        (3, 100, 10., 6.001, true),
+        (3, 100, 10., 0., true),
+    ] {
+        let db = database();
+        let (sup, s) = return_pair(&db, next, temple, gap, duration);
+        assert_eq!(
+            offered(&sup.offers(&s, false).unwrap(), "retreat"),
+            allowed,
+            "generation {next}, temple {temple}, gap {gap}, duration {duration}"
+        );
+    }
+}
+
+#[test]
+fn rapid_return_breaks_the_idle_loop_beyond_the_stairs() {
+    let db = database();
+    let (mut sup, mut s) = return_pair(&db, 3, 100, 8.105, 5.105);
+
+    for x in [93, 92, 88, 80] {
+        s["bot"]["position"] = json!([x, 105, 7]);
+        let offers = sup.offers(&s, false).unwrap();
+        assert!(!offered(&offers, "retreat"), "loop at x={x}");
+        assert!(offered(&offers, "hunt:1") && offered(&offers, "resupply"));
+    }
+    assert!(offered(&sup.offers(&s, true).unwrap(), "retreat"));
+    for (pointer, value) in [
+        ("/bot/health", json!(78)),
+        ("/bot/state", json!("COMBAT")),
+        ("/nearby", json!([{"id":11}])),
+        ("/bot/objective_running", json!(true)),
+        ("/bot/position", json!([93, 105, 8])),
+        ("/objective_generation", json!(4)),
+        ("/world", json!("other")),
+        ("/party", json!({"leader_id":9})),
+    ] {
+        let mut changed = s.clone();
+        *changed.pointer_mut(pointer).unwrap() = value;
+        assert!(
+            offered(&sup.offers(&changed, false).unwrap(), "retreat"),
+            "{pointer}"
+        );
+    }
+    sup.at += 42.;
+    assert!(offered(&sup.offers(&s, false).unwrap(), "retreat"));
+}

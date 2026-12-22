@@ -20,6 +20,21 @@ canary-monitor --state SQLITE [--ledger SQLITE] [--history SQLITE]
 
 canary-monitor snapshot ORIGEM DESTINO [--sources JSON --ledger SQLITE]";
 
+// Docker may restart both containers concurrently after a host restart.
+// Only a missing published snapshot is transient. Never create a database,
+// accept a directory or relax the freshness check in Analytics.
+fn wait_for_state(path: &Path, snapshot: bool, mut sleep: impl FnMut()) -> Result<(), String> {
+    let retries = if snapshot { 40 } else { 0 };
+    for attempt in 0..=retries {
+        match std::fs::metadata(path) {
+            Ok(entry) if entry.is_file() => return Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound && attempt < retries => sleep(),
+            _ => break,
+        }
+    }
+    Err("monitor database unavailable".into())
+}
+
 pub(super) fn configured_server(args: &[String]) -> Result<(OperatorServer, String), String> {
     let mut config = MonitorConfig::default();
     let mut host = "127.0.0.1";
@@ -52,7 +67,11 @@ pub(super) fn configured_server(args: &[String]) -> Result<(OperatorServer, Stri
             "--game-config" => game = load_configuration(Path::new(value))?,
             "--hunt-catalog" => config.hunt_catalog = Some(value.into()),
             "--snapshot-max-age" => {
-                config.snapshot_max_age = Some(value.parse().map_err(|_| "invalid age")?)
+                let age = value.parse().map_err(|_| "invalid age")?;
+                if age <= 0 {
+                    return Err("invalid snapshot max age".into());
+                }
+                config.snapshot_max_age = Some(age);
             }
             "--budget-usd" => budget = Some(value.parse::<i64>().map_err(|_| "invalid budget")?),
             "--host" if matches!(value, "127.0.0.1" | "0.0.0.0") => host = value,
@@ -73,9 +92,6 @@ pub(super) fn configured_server(args: &[String]) -> Result<(OperatorServer, Stri
     if port < 1024 || status_port == 0 {
         return Err("port out of range".into());
     }
-    if !config.state.is_file() {
-        return Err("monitor database unavailable".into());
-    }
     if budget.is_none() && !worker["monthly_usd"].is_null() {
         budget = Some(worker["monthly_usd"].as_i64().ok_or("invalid budget")?);
     }
@@ -85,6 +101,9 @@ pub(super) fn configured_server(args: &[String]) -> Result<(OperatorServer, Stri
         }
         config.cap_nanousd = Some(usd * 1_000_000_000);
     }
+    wait_for_state(&config.state, config.snapshot_max_age.is_some(), || {
+        std::thread::sleep(std::time::Duration::from_millis(250));
+    })?;
     config.status_address = status_host.map(|name| (name, status_port));
     // A missing separate ledger is recoverable; preserve its explicit path.
     let mut server = OperatorServer::new(port).with_monitor(
@@ -115,4 +134,36 @@ pub fn run_monitor(args: &[String]) -> Result<(), String> {
         handle.port
     );
     handle.wait()
+}
+
+#[cfg(test)]
+mod startup_tests {
+    use super::*;
+
+    #[test]
+    fn waits_for_first_snapshot_only() {
+        let root = tempfile::tempdir().unwrap();
+        let state = root.path().join("snapshot.sqlite3");
+        assert!(wait_for_state(&state, false, || panic!("direct database")).is_err());
+        assert!(wait_for_state(root.path(), true, || panic!("directory")).is_err());
+        for arg in ["--snapshot-max-age=0", "--snapshot-max-age=-1"] {
+            let result =
+                configured_server(&[format!("--state={}", state.display()), arg.to_owned()]);
+            assert!(matches!(result,Err(e) if e=="invalid snapshot max age"));
+        }
+        let mut waits = 0;
+        assert!(wait_for_state(&state, true, || waits += 1).is_err());
+        assert_eq!(waits, 40);
+        assert!(!state.exists());
+        let mut attempts = 0;
+        wait_for_state(&state, true, || {
+            attempts += 1;
+            if attempts == 2 {
+                std::fs::File::create(&state).unwrap();
+            }
+        })
+        .unwrap();
+        assert_eq!(attempts, 2);
+        wait_for_state(&state, true, || panic!("already present")).unwrap();
+    }
 }

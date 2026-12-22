@@ -56,6 +56,14 @@ worker=$!
 wait_http "$worker" 18091 /
 test -S ipc/worker.sock
 get 18091 /api/state | jq -e '.token | length > 0' >/dev/null
+# Simulate a host restart where the monitor wins the race with its publisher.
+test ! -e "$snapshot"
+canary-monitor --host 127.0.0.1 --port 18092 --state "$snapshot" --ledger "$charges" \
+    --snapshot-max-age 30 --history /tmp/history.sqlite3 --replay "$replay" \
+    --supervision-url http://127.0.0.1:18091/ &
+monitor=$!
+sleep .4
+kill -0 "$monitor"
 canary-monitor snapshot "$state" "$snapshot" --sources /tmp/sources.json --ledger "$charges" &
 publisher=$!
 for i in {1..100}; do
@@ -65,10 +73,6 @@ for i in {1..100}; do
 done
 test -s "$snapshot"
 test -s "$charges"
-canary-monitor --host 127.0.0.1 --port 18092 --state "$snapshot" --ledger "$charges" \
-    --snapshot-max-age 30 --history /tmp/history.sqlite3 --replay "$replay" \
-    --supervision-url http://127.0.0.1:18091/ &
-monitor=$!
 wait_http "$monitor" 18092 /monitor
 get 18092 /api/monitor/live >/dev/null
 get 18092 /api/monitor | jq -e '.data | has("configuration") and .usage.available == true' >/dev/null

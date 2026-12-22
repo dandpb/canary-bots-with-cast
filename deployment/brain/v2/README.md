@@ -27,8 +27,12 @@ The Rust worker filters a repeated automatic retreat after a completed
 `temple_reached` receipt confirms a protected arrival within three tiles on
 the temple floor. For up to 45 seconds, the same solo bot in the same world
 and objective generation can leave via nearby stairs without being pulled
-back. The filter covers at most six tiles in either horizontal direction and
-one floor. It requires an idle or dwelling bot with at least 80% health, no
+back. The initial filter covers six tiles in either horizontal direction
+and one floor. If the very next generation returns to the same protected
+temple within ten seconds and the second trip took at most six seconds,
+the 45-second filter also covers idle movement anywhere on that floor.
+This avoids repeatedly recalling the explorer at the edge of the radius.
+It requires an idle or dwelling bot with at least 80% health, no
 running objective and an empty nearby list. Explicit operator retreat can
 still use an eligible server offer. No new action is synthesized.
 
