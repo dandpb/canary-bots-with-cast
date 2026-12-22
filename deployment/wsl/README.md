@@ -63,8 +63,9 @@ O [coletor do Eve](../eve/README.md) passa `--status-journal` e
 O Canary pode fechar
 sem resposta uma conexão do mesmo IP dentro de cinco segundos. Apenas
 quando a conexão fecha sem entregar bytes, o Eve registra a falha, espera
-seis segundos sob o mesmo bloqueio e consulta uma última vez. A linha
-seguinte identifica a primeira pelo campo `retry_of` em UTC. O veredito
+seis segundos sob o mesmo bloqueio e consulta uma última vez. Uma confirmação
+concluída identifica a primeira tentativa pelo campo `retry_of` em UTC.
+Uma interrupção pode deixar um registro `interrupted` sem esse vínculo. O veredito
 usa a nova resposta validada. Se a segunda tentativa falhar, o alerta
 permanece vermelho. Erro de conexão, tempo esgotado e XML incompleto ou
 inválido continuam gerando alerta imediato. Sem `--retry-empty-status`,

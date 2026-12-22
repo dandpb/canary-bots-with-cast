@@ -445,6 +445,7 @@ class TransportTests(unittest.TestCase):
         self.ops = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(self.ops)
 
+    @unittest.skipUnless(os.name == "posix", "WSL journal lock")
     def test_eve_confirms_only_empty_replies_once_and_records_both_attempts(self):
         ok = {"players_online": 97}
         for reply in [(ok, None), (None, "empty"), (None, "timeout"), (None, "socket")]:
@@ -478,6 +479,7 @@ class TransportTests(unittest.TestCase):
                         (None, "interval"),
                     )
 
+    @unittest.skipUnless(os.name == "posix", "WSL journal lock")
     def test_eve_does_not_retry_other_failures_or_manual_polls(self):
         for error in (
             "empty",
@@ -504,6 +506,7 @@ class TransportTests(unittest.TestCase):
                     probe.assert_called_once_with(port=17173)
                     wait.assert_not_called()
 
+    @unittest.skipUnless(os.name == "posix", "WSL journal lock")
     def test_digest_keeps_evidence_if_interrupted_during_confirmation(self):
         with (
             tempfile.TemporaryDirectory() as root,
