@@ -6455,16 +6455,38 @@ std::shared_ptr<Item> BotEngine::findSewerItem(const Position& pos) {
 	return nullptr;
 }
 
-static bool isShovelHole(const Position& pos) {
-	auto tile = g_game().map.getTile(pos);
-	if (!tile) return false;
-	auto ground = tile->getGround();
-	if (!ground) return false;
-	uint16_t gid = ground->getID();
-	for (auto id : SHOVEL_HOLE_IDS) {
-		if (gid == id) return true;
+static std::shared_ptr<Item> findShovelHole(const std::shared_ptr<Tile>& tile) {
+	if (!tile) return nullptr;
+	auto isHole = [](const auto& item) {
+		return item && std::find(SHOVEL_HOLE_IDS.begin(), SHOVEL_HOLE_IDS.end(), item->getID()) != SHOVEL_HOLE_IDS.end();
+	};
+	if (auto ground = tile->getGround(); isHole(ground)) return ground;
+	if (const auto* items = tile->getItemList()) {
+		for (const auto& item : *items) {
+			if (isHole(item)) return item;
+		}
 	}
-	return false;
+	return nullptr;
+}
+
+static bool isShovelHole(const Position& pos) {
+	return findShovelHole(g_game().map.getTile(pos)) != nullptr;
+}
+
+// STACKPOS_USETARGET resolves visible creatures first, then the exact stack
+// index. Re-read it at use time: moving items can shift the pile after planning.
+static bool useShovel(const std::shared_ptr<Player>& player, const Position& from, const Position& pos, bool requireHole) {
+	auto tile = g_game().map.getTile(pos);
+	if (!tile || tile->getTopVisibleCreature(player)) return false;
+	int32_t index = 0;
+	if (auto hole = findShovelHole(tile)) {
+		index = tile->getThingIndex(hole);
+		if (index < 0 || index > UINT8_MAX || tile->getUseItem(index) != hole) return false;
+	} else if (requireHole) {
+		return false;
+	}
+	auto shovel = Item::CreateItem(SHOVEL_ITEM_ID, 1);
+	return shovel && g_actions().useItemEx(player, from, pos, static_cast<uint8_t>(index), shovel, false);
 }
 
 static bool isRopeSpot(const Position& pos) {
@@ -6608,6 +6630,13 @@ bool BotEngine::handleActionWaypoint(BotState& bot, const Waypoint& waypoint) {
 			castLog(bot, fmt::format("ACTION: Used machete at ({},{},{})", wp.x, wp.y, wp.z));
 		}
 	} else if (waypoint.type == WaypointType::USE_WITH && waypoint.itemId > 0) {
+		if (waypoint.itemId == SHOVEL_ITEM_ID) {
+			// Authored USE_WITH may also dig ordinary ground for a quest.
+			if (useShovel(player, bot.currentPos, wp, false)) {
+				castLog(bot, fmt::format("ACTION: Used shovel at ({},{},{})", wp.x, wp.y, wp.z));
+			}
+			return true;
+		}
 		auto tempItem = Item::CreateItem(waypoint.itemId, 1);
 		if (tempItem) {
 			g_actions().useItemEx(player, bot.currentPos, wp, 0, tempItem, false);
@@ -6967,14 +6996,21 @@ void BotEngine::handleFloorChange(BotState& bot) {
 					// arrival test requires currentPos.z to already differ, so calling it again
 					// here would never match and we would fall through to the legacy scan on the
 					// wrong floor. VERIFYING is the only place success is judged.
-					if (bot.currentPos.z != hop.pos.z) {
+					// An authored HOLE/STAND pair can leave us on top of the closed
+					// pile. Do not consume USE_WITH against our own creature. Give the
+					// same planned transition to the adjacent-tile shovel handler.
+					const bool stepOffPile = bot.currentPos == hop.pos && bot.fcGoDown
+					    && bot.fcTransIdx < bot.fcTransitions.size()
+					    && bot.fcTransitions[bot.fcTransIdx].pos == hop.pos
+					    && bot.fcTransitions[bot.fcTransIdx].type == "shovel";
+					if (bot.currentPos.z != hop.pos.z || stepOffPile) {
 						// The leg is done: close it AND its clocks (#118). Erasing only the leg
 						// left s_routeWpTimer/s_routeProgress behind, and the next route at the
 						// same waypoint index inherited them as an instant "stuck" skip.
 						s_zLegPlan.erase(bot.guid);
 						s_routeWpTimer.erase(bot.guid);
 						s_routeProgress.erase(bot.guid);
-						bot.fcState = FloorChangeState::VERIFYING;
+						bot.fcState = stepOffPile ? FloorChangeState::STEPPING_ON : FloorChangeState::VERIFYING;
 						return;
 					}
 
@@ -7281,9 +7317,7 @@ void BotEngine::handleFloorChange(BotState& bot) {
 					bot.fcState = FloorChangeState::VERIFYING;
 				} else if (isShovelHoleTile) {
 					// Shovel: use FROM adjacent position ON the stone pile (don't step on it)
-					auto tempShovel = Item::CreateItem(SHOVEL_ITEM_ID, 1);
-					if (tempShovel) {
-						g_actions().useItemEx(player, bot.currentPos, trans.pos, 0, tempShovel, false);
+					if (useShovel(player, bot.currentPos, trans.pos, true)) {
 						castLog(bot, fmt::format("FC: Used shovel at ({},{},{}) from ({},{},{})",
 							trans.pos.x, trans.pos.y, trans.pos.z,
 							bot.currentPos.x, bot.currentPos.y, bot.currentPos.z));

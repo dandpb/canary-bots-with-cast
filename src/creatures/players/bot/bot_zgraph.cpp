@@ -1034,6 +1034,7 @@ void zClassifyCell(int32_t x, int32_t y, int32_t z, const ZCell& c, std::vector<
 				const uint16_t id = item->getID();
 				ladder |= item->isLadder() || isLadderItemId(id);
 				sewer |= id == SEWER_ITEM_ID;
+				shovel |= idInVector(SHOVEL_HOLE_IDS, id);
 				rope |= id == 12935;
 			}
 		}
@@ -1047,12 +1048,12 @@ void zClassifyCell(int32_t x, int32_t y, int32_t z, const ZCell& c, std::vector<
 			const ItemType& it = Item::items[id];
 			ladder |= it.isLadder() || isLadderItemId(id);
 			sewer |= id == SEWER_ITEM_ID;
+			shovel |= idInVector(SHOVEL_HOLE_IDS, id);
 			rope |= id == 12935;
 		};
 		if (c.cached->ground) {
 			const uint16_t gid = c.cached->ground->id;
 			classifyId(gid);
-			shovel |= idInVector(SHOVEL_HOLE_IDS, gid);
 			rope |= idInVector(ROPE_SPOT_IDS, gid);
 		}
 		for (const auto& bi : c.cached->items) {
@@ -1120,7 +1121,8 @@ void zClassifyCell(int32_t x, int32_t y, int32_t z, const ZCell& c, std::vector<
 		botnav::zSnapLandingT(x, y, z + 1, botnav::ZSnapMode::DOWN_FORCED, walkable, land, forced);
 		out.push_back({ pos, land, botnav::ZPortalKind::SEWER, true, forced });
 	}
-	if (shovel && canGoDown && !(fcFlags & TILESTATE_FLOORCHANGE_DOWN)) {
+	// onUseShovel force-places on this exact square and reads its flags first.
+	if (shovel && canGoDown && !(fcFlags & TILESTATE_FLOORCHANGE_DOWN) && zCellAt(x, y, z + 1).exists()) {
 		botnav::zSnapLandingT(x, y, z + 1, botnav::ZSnapMode::DOWN_FORCED, walkable, land, forced);
 		out.push_back({ pos, land, botnav::ZPortalKind::SHOVEL_HOLE, true, forced });
 	}
@@ -1458,7 +1460,9 @@ constexpr uint32_t ZCACHE_MAGIC = 0x5A474331; // 'ZGC1'
 // the planner could believe in same-floor routes that A* refuses and in floor hops that lead
 // nowhere. Every cached graph through v10 was built with that flaw baked into its components, so
 // the version must move or the fix would be invisible on any machine with a warm cache.
-constexpr uint32_t ZCACHE_VERSION = 11;
+// v12 indexes shovel piles stacked above ordinary ground (e.g. Yalahar's 867).
+// Older caches omit these edges even when the live map supports opening them.
+constexpr uint32_t ZCACHE_VERSION = 12;
 
 std::string zCachePath() {
 	return "libbot_engine.zgraph.cache";
