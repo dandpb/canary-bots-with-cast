@@ -184,6 +184,19 @@ fn migrate(db: &Connection) -> Result<()> {
 /// Open once per worker or ledger. Both roles may share one database.
 pub fn open(path: &Path) -> Result<Connection> {
     prepare(path)?;
+    connect(path, true)
+}
+
+/// An administrative correction must never create or upgrade the target file.
+pub(crate) fn open_existing_ledger(path: &Path) -> Result<Connection> {
+    let meta = path.symlink_metadata()?;
+    if !meta.is_file() || meta.len() == 0 || meta.permissions().mode() & 0o7777 != 0o600 {
+        return Err("expected a private ledger".into());
+    }
+    connect(path, false)
+}
+
+fn connect(path: &Path, initialize: bool) -> Result<Connection> {
     let mut db = Connection::open_with_flags(
         path,
         OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NOFOLLOW,
@@ -204,7 +217,12 @@ pub fn open(path: &Path) -> Result<Connection> {
     {
         return Err("incompatible worker store".into());
     }
-    let mode: String = db.query_row("PRAGMA journal_mode=WAL", [], |r| r.get(0))?;
+    let pragma = if initialize {
+        "PRAGMA journal_mode=WAL"
+    } else {
+        "PRAGMA journal_mode"
+    };
+    let mode: String = db.query_row(pragma, [], |r| r.get(0))?;
     if mode != "wal" {
         return Err("worker store needs WAL".into());
     }
@@ -228,6 +246,9 @@ pub fn open(path: &Path) -> Result<Connection> {
         return Ok(db);
     }
     reader.commit()?;
+    if !initialize {
+        return Err("expected a current ledger".into());
+    }
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
     migrate(&tx)?;
     tx.commit()?;

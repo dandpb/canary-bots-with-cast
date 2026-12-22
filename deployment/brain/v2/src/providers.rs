@@ -474,7 +474,11 @@ impl Provider {
                 .transaction_with_behavior(TransactionBehavior::Immediate)?;
             ledger::settle(&tx, &id, spent)?;
             tx.commit()?;
-            settled = Some((usage.clone(), spent));
+            let finished = settled.insert(
+                json!({"usage":usage,"spent_nanousd":spent,"reserved_nanousd":0,
+                "effective_model":data.get("effective_model").unwrap_or(&data["model"]),
+                "provider_request_id":data["id"],"gateway":data.get("gateway").cloned().unwrap_or_else(||json!({}))}),
+            );
             // The deadline governs the decision, not the cost of an answer
             // already received. Never apply late results to gameplay.
             stage = "provider.deadline";
@@ -486,11 +490,9 @@ impl Provider {
                 &json!({"endpoint":endpoint,"route":route,"usage":usage,
                 "elapsed_ms":elapsed(),"spent":spent}),
             )?;
-            record(
-                json!({"phase":"finished","usage":usage,"spent_nanousd":spent,"reserved_nanousd":0,
-                "elapsed_ms":elapsed(),"effective_model":data.get("effective_model").unwrap_or(&data["model"]),
-                "provider_request_id":data["id"],"gateway":data.get("gateway").cloned().unwrap_or_else(||json!({}))}),
-            )?;
+            finished["phase"] = json!("finished");
+            finished["elapsed_ms"] = json!(elapsed());
+            record(finished.clone())?;
             stage = "provider.identity";
             if data["model"] != self.model {
                 return Err("unexpected provider model".into());
@@ -526,14 +528,19 @@ impl Provider {
                 diagnostic[key] = value.clone();
             }
             diagnostic["reserved_nanousd"] = json!(if settled.is_some() { 0 } else { upper });
-            if let Some((usage, spent)) = settled {
-                diagnostic["usage"] = usage;
-                diagnostic["spent"] = json!(spent);
-                diagnostic["spent_nanousd"] = json!(spent);
+            if let Some(event) = &settled {
+                diagnostic["usage"] = event["usage"].clone();
+                diagnostic["spent"] = event["spent_nanousd"].clone();
+                diagnostic["spent_nanousd"] = event["spent_nanousd"].clone();
             }
             if let Err(secondary) = save(ctx.db, &id, &diagnostic) {
                 diagnostic["diagnostic_failure"] =
                     failure_metadata(secondary.as_ref(), "store.put", false);
+            }
+            if let Some(event) = settled {
+                for key in ["effective_model", "provider_request_id", "gateway"] {
+                    diagnostic[key] = event[key].clone();
+                }
             }
             diagnostic["phase"] = json!("failed");
             diagnostic["failure_elapsed_ms"] = diagnostic["elapsed_ms"].clone();

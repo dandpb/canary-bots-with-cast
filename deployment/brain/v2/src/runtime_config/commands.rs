@@ -318,10 +318,12 @@ pub fn admin(args: &[String]) -> Result<String, String> {
         return super::probes::read(path, bot).map_err(|_| "worker probe unavailable".into());
     }
     let (path, cmd) = parse(op, options)?;
-    if matches!(cmd, Command::ReconcileTimeout { .. }) && !path.is_file() {
-        return Err("expected an existing accounting database".into());
-    }
-    let mut db = storage::open(path).map_err(|_| "cannot initialize worker database")?;
+    let mut db = if matches!(cmd, Command::ReconcileTimeout { .. }) {
+        storage::open_existing_ledger(path)
+            .map_err(|_| "expected an existing accounting database")?
+    } else {
+        storage::open(path).map_err(|_| "cannot initialize worker database")?
+    };
     let behavior = match &cmd {
         Command::Inspect | Command::Status => TransactionBehavior::Deferred,
         _ => TransactionBehavior::Immediate,

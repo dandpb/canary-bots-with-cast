@@ -401,7 +401,8 @@ fn late_usage_settles_once_without_returning_a_stale_decision() -> Result<()> {
     impl Transport for Late {
         fn transmit(&self, _: &str, _: &Value, _: &str, timeout: Duration) -> Result<Value> {
             thread::sleep(timeout + Duration::from_millis(5));
-            Ok(json!({"model":MODEL,"usage":{"input_tokens":10}}))
+            Ok(json!({"model":MODEL,"usage":{"input_tokens":10},
+            "effective_model":"real-model","gateway":{"deployment_id":"pilot"},"id":"provider-1"}))
         }
     }
     let mut db = database();
@@ -425,6 +426,9 @@ fn late_usage_settles_once_without_returning_a_stale_decision() -> Result<()> {
     assert_eq!(failed["error"], "TimeoutError");
     assert_eq!(failed["unsettled"], false);
     assert_eq!(failed["spent_nanousd"], 1000);
+    assert_eq!(failed["effective_model"], "real-model");
+    assert_eq!(failed["gateway"]["deployment_id"], "pilot");
+    assert_eq!(failed["provider_request_id"], "provider-1");
     let meta: Value =
         crate::session::get(&db, "request", failed["request_id"].as_str().unwrap())?.unwrap();
     assert_eq!(meta["spent"], 1000);

@@ -283,6 +283,56 @@ fn invalid_admin_flags_never_open_the_database() {
 }
 
 #[test]
+fn reconciliation_leaves_unrelated_files_untouched() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("other");
+    for content in [b"ordinary".as_slice(), b""] {
+        std::fs::write(&file, content).unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o640)).unwrap();
+        assert!(
+            call(
+                &file,
+                &[
+                    "reconcile-timeout",
+                    "--month=2026-11",
+                    "--id=abc",
+                    "--nanousd=0",
+                    "--receipt-sha256",
+                    &"a".repeat(64)
+                ]
+            )
+            .is_err()
+        );
+        assert_eq!(std::fs::read(&file).unwrap(), content);
+        assert_eq!(
+            std::fs::metadata(&file).unwrap().permissions().mode() & 0o777,
+            0o640
+        );
+    }
+    let db = rusqlite::Connection::open(&file).unwrap();
+    db.execute_batch("CREATE TABLE requests(id TEXT)").unwrap();
+    drop(db);
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
+    let before = std::fs::read(&file).unwrap();
+    assert!(
+        call(
+            &file,
+            &[
+                "reconcile-timeout",
+                "--month=2026-11",
+                "--id=abc",
+                "--nanousd=0",
+                "--receipt-sha256",
+                &"a".repeat(64)
+            ]
+        )
+        .is_err()
+    );
+    assert_eq!(std::fs::read(&file).unwrap(), before);
+}
+
+#[test]
 fn reconciliation_never_creates_a_missing_ledger() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("missing");

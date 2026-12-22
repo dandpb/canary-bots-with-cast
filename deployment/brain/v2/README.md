@@ -17,7 +17,7 @@ Direct providers use Rust HTTP clients for OpenAI Decisions and Responses and Go
 
 ## Reconciling provider timeouts
 
-A late response with valid usage settles its cost even though the decision expires. A recording failure before dispatch settles at zero. After dispatch, missing or invalid usage keeps the entire reservation against the cap, even after restart or month rollover. The Rust worker retains open request diagnostics when pruning history.
+A late response with valid usage settles its cost even though the decision expires. A recording failure before dispatch settles at zero. After dispatch, missing or invalid usage keeps the entire reservation against the cap, even after restart or month rollover. This Rust version retains open request diagnostics when pruning history. Before rolling back to an older worker, preserve a private snapshot. Earlier versions may prune diagnostics while a reservation remains open.
 
 Direct OpenAI requests include the random ledger UUID in [X-Client-Request-Id](https://developers.openai.com/api/reference/overview/) for correlation where supported. An ID or a timeout alone cannot establish a charge.
 
@@ -26,10 +26,13 @@ Inspect a private read-only snapshot of the accounting file (`budget_file` when 
 ```sql
 SELECT q.id, q.month, q.endpoint, q.created, q.reserved
 FROM requests q JOIN records r ON r.kind='request' AND r.key=q.id
-WHERE q.spent IS NULL AND json_extract(r.data,'$.error')='TimeoutError';
+WHERE q.spent IS NULL AND json_extract(r.data,'$.error')='TimeoutError'
+  AND json_extract(r.data,'$.unsettled')=1
+  AND json_extract(r.data,'$.endpoint')=q.endpoint
+  AND json_extract(r.data,'$.reserved_nanousd')=q.reserved;
 ```
 
-For an authorized correction, verify an individual provider receipt against the original request and retain the evidence privately. Use the original ledger, São Paulo month, confirmed amount in integer nanodollars and lowercase SHA-256 of that individual receipt. Enter zero only for a confirmed free attempt. Never use a monthly total or infer zero from a missing response.
+For an authorized correction, verify an individual provider receipt against the original request and retain the evidence privately. Use the original private ledger (mode 0600, current WAL schema), São Paulo month, confirmed amount in integer nanodollars and lowercase SHA-256 of that individual receipt. Enter zero only for a confirmed free attempt. Never use a monthly total or infer zero from a missing response.
 
 ```bash
 canary-brain reconcile-timeout --state "$LEDGER" --id "$REQUEST_ID" \
@@ -51,7 +54,7 @@ The Rust worker filters a repeated automatic retreat after a completed
 the temple floor. For up to 45 seconds, the same solo bot in the same world
 and objective generation can leave via nearby stairs without being pulled
 back. The initial filter covers six tiles in either horizontal direction
-and one floor. For a trip lasting at most six seconds, it also covers
+and one floor. For a positive measured trip duration of at most six seconds, it also covers
 three tiles around the last observed departure on the temple floor.
 The worker keeps this position in the pending record, outside the intent.
 If the very next generation returns to the same protected
