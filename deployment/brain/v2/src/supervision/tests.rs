@@ -756,6 +756,37 @@ fn protected_arrival_does_not_restart_retreat_on_the_temple_stairs() {
 }
 
 #[test]
+fn only_a_short_trip_protects_the_same_floor_departure() {
+    for (elapsed, origin, allowed) in [
+        (6., json!([93, 105, 7]), false),
+        (6.001, json!([93, 105, 7]), true),
+        (0., json!([93, 105, 7]), true),
+        (5.106, json!([93, 105, 8]), true),
+        (5.106, Value::Null, true),
+    ] {
+        let db = database();
+        let (mut sup, mut s) = fixture(&db);
+        pending_retreat(&db, "home");
+        let mut pending = get::<Value>(&db, "pending", "home").unwrap().unwrap();
+        pending["retreat_from"] = origin;
+        put(&db, "pending", "home", &pending).unwrap();
+        let mut metrics = arrival_metrics();
+        metrics["elapsed_seconds"] = json!(elapsed);
+        receipt(&sup, "home", "completed", "temple_reached", metrics);
+        sup.at += 2.701;
+        s["bot"]["state"] = json!("IDLE");
+        s["bot"]["objective_running"] = json!(false);
+        s["bot"]["position"] = json!([93, 105, 7]);
+        s["nearby"] = json!([]);
+        sup.observe(&s).unwrap();
+        assert_eq!(offered(&sup.offers(&s, false).unwrap(), "retreat"), allowed);
+        assert!(offered(&sup.offers(&s, true).unwrap(), "retreat"));
+        s["bot"]["health"] = json!(79);
+        assert!(offered(&sup.offers(&s, false).unwrap(), "retreat"));
+    }
+}
+
+#[test]
 fn retreat_guard_needs_a_correlated_protected_arrival() {
     for (status, reason, field, value) in [
         ("accepted", "temple_reached", "retreat_arrived", json!(1)),

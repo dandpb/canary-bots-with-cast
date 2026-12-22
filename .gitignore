@@ -444,6 +444,7 @@ compile_commands.json
 !/tools/bot_brain/test_door_search.py
 !/tools/bot_brain/test_direct_trace.py
 !/tools/bot_brain/test_planned_portal.py
+!/tools/bot_brain/test_hunt_alternatives.py
 !/tools/bot_brain/test_exhausted_planner.py
 !/tools/bot_brain/test_navigation_objective.py
 !/tools/bot_brain/test_telemetry_delivery.py
