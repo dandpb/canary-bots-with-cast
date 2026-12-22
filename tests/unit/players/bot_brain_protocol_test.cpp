@@ -701,6 +701,9 @@ TEST(BotBrainProtocol, FarmineReturnBoundsEachAttemptAndRejectsUnexpectedLanding
 	using Route = botbrain::FarmineReturn;
 	using Stage = Route::Stage;
 	Route route;
+	route.stage = Stage::Door;
+	EXPECT_EQ(route.observe({ 33065, 31528, 10 }, 1000), Stage::Failed);
+	route = {};
 	route.stage = Stage::Boarded;
 	EXPECT_EQ(route.observe({ 33061, 31527, 12 }, 1000), Stage::Failed);
 	route = {};

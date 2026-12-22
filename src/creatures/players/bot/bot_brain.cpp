@@ -1276,10 +1276,8 @@ bool BotEngine::followFarmineReturn(BotState &bot, int64_t now) {
 	if (at != bot.currentPos) return true;
 	const auto stage = route.observe({ at.x, at.y, at.z }, now);
 	const auto walk = [&](const Position &target) {
-		std::vector<Direction> path;
-		if (player->getPathTo(target, path, 0, 0, true, false, 40) && !path.empty()) {
-			issueAutoWalk(bot, player, path);
-		} else {
+		// goTo permits just the targeted ramp, and only during this path search.
+		if (!goTo(bot, target, 0)) {
 			castLog(bot, fmt::format("BRAIN: Farmine path blocked to ({},{},{})", target.x, target.y, target.z));
 		}
 	};
@@ -1290,7 +1288,10 @@ bool BotEngine::followFarmineReturn(BotState &bot, int64_t now) {
 		case Stage::Ridge: {
 			const Position edge(33008, 31554, 4);
 			if (at == edge) {
-				castLevitateSpell(bot, Waypoint(edge, WaypointType::LEVITATE_DOWN, 0, "face_south"));
+				// A failed spell must not start the unrestricted floor-change scanner.
+				g_game().internalCreatureTurn(player, DIRECTION_SOUTH);
+				std::string words = "exani hur down";
+				g_spells().playerSaySpell(player, words);
 			} else {
 				walk(edge);
 			}
@@ -1323,10 +1324,24 @@ bool BotEngine::followFarmineReturn(BotState &bot, int64_t now) {
 			const Position door(33061, 31529, 10);
 			if (at.y < 31528) {
 				walk({ 33061, 31528, 10 });
-			} else if (!tryOpenDoorAt(bot, player, door)) {
-				walk({ 33061, 31531, 10 });
+				break;
 			}
-			break;
+			if (Position::getDiagonalDistance(at, door) > 1) return false;
+			const auto tile = g_game().map.getTile(door);
+			const auto items = tile ? tile->getItemList() : nullptr;
+			if (!items) return false;
+			for (const auto &item : *items) {
+				if (item->getID() == 7723) {
+					const auto handle = item;
+					g_actions().useItem(player, door, 0, handle, false);
+					return true;
+				}
+				if (item->getID() == 7724) {
+					walk({ 33061, 31531, 10 });
+					return true;
+				}
+			}
+			return false;
 		}
 		case Stage::None:
 			plannerReplan(bot, player);

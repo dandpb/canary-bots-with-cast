@@ -296,7 +296,7 @@ namespace botbrain {
 					stage = near(at, landing) ? Stage::Door : Stage::Failed;
 					break;
 				case Stage::Door:
-					if (at.z != 10) stage = Stage::Failed;
+					if (at.z != 10 || at.x < 33060 || at.x > 33062 || at.y < 31526 || at.y > 31531) stage = Stage::Failed;
 					else if (at.y >= 31530) stage = Stage::None;
 					break;
 				default:
