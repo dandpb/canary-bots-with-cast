@@ -67,7 +67,11 @@ pub(super) fn configured_server(args: &[String]) -> Result<(OperatorServer, Stri
             "--game-config" => game = load_configuration(Path::new(value))?,
             "--hunt-catalog" => config.hunt_catalog = Some(value.into()),
             "--snapshot-max-age" => {
-                config.snapshot_max_age = Some(value.parse().map_err(|_| "invalid age")?)
+                let age = value.parse().map_err(|_| "invalid age")?;
+                if age <= 0 {
+                    return Err("invalid snapshot max age".into());
+                }
+                config.snapshot_max_age = Some(age);
             }
             "--budget-usd" => budget = Some(value.parse::<i64>().map_err(|_| "invalid budget")?),
             "--host" if matches!(value, "127.0.0.1" | "0.0.0.0") => host = value,
@@ -142,6 +146,11 @@ mod startup_tests {
         let state = root.path().join("snapshot.sqlite3");
         assert!(wait_for_state(&state, false, || panic!("direct database")).is_err());
         assert!(wait_for_state(root.path(), true, || panic!("directory")).is_err());
+        for arg in ["--snapshot-max-age=0", "--snapshot-max-age=-1"] {
+            let result =
+                configured_server(&[format!("--state={}", state.display()), arg.to_owned()]);
+            assert!(matches!(result,Err(e) if e=="invalid snapshot max age"));
+        }
         let mut waits = 0;
         assert!(wait_for_state(&state, true, || waits += 1).is_err());
         assert_eq!(waits, 40);

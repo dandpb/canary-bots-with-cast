@@ -786,10 +786,14 @@ fn retreat_guard_needs_a_correlated_protected_arrival() {
     }
 }
 
-#[test]
-fn rapid_return_breaks_the_idle_loop_beyond_the_stairs() {
-    let db = database();
-    let (mut sup, mut s) = fixture(&db);
+fn return_pair(
+    db: &Connection,
+    next: u64,
+    temple: i32,
+    gap: f64,
+    duration: f64,
+) -> (Supervisor<'_>, Value) {
+    let (mut sup, mut s) = fixture(db);
     s["party"] = Value::Null;
     s["bot"]["state"] = json!("IDLE");
     s["bot"]["objective"] = json!("follow");
@@ -797,12 +801,12 @@ fn rapid_return_breaks_the_idle_loop_beyond_the_stairs() {
     s["bot"]["position"] = json!([93, 105, 7]);
     s["bot"]["health"] = json!(100);
     s["nearby"] = json!([]);
-    for (generation, action) in [(2, "first"), (3, "repeat")] {
+    for (generation, action, x) in [(2, "first", 100), (next, "repeat", temple)] {
         s["objective_generation"] = json!(generation);
         sup.observe(&s).unwrap();
-        episode(&db, action, "retreat");
+        episode(db, action, "retreat");
         put(
-            &db,
+            db,
             "pending",
             action,
             &json!({"intent":{"action_id":action,"world":"A",
@@ -810,14 +814,45 @@ fn rapid_return_breaks_the_idle_loop_beyond_the_stairs() {
         )
         .unwrap();
         let mut metrics = arrival_metrics();
-        metrics["elapsed_seconds"] = json!(5.105);
+        metrics["elapsed_seconds"] = json!(if generation == 2 { 5.105 } else { duration });
+        metrics["temple_x"] = json!(x);
+        metrics["retreat_x"] = json!(x);
         receipt(&sup, action, "completed", "temple_reached", metrics);
-        sup.at += 3.;
         if generation == 2 {
+            sup.at += 3.;
             assert!(offered(&sup.offers(&s, false).unwrap(), "retreat"));
-            sup.at += 5.105;
+            sup.at += gap - 3.;
         }
     }
+    sup.at += 3.;
+    (sup, s)
+}
+
+#[test]
+fn repeated_arrival_requires_same_temple_adjacent_generation_and_quick_trip() {
+    for (next, temple, gap, duration, allowed) in [
+        (3, 100, 10., 6., false),
+        (4, 100, 10., 6., true),
+        (3, 101, 10., 6., true),
+        (3, 100, 10.001, 6., true),
+        (3, 100, 10., 6.001, true),
+        (3, 100, 10., 0., true),
+    ] {
+        let db = database();
+        let (sup, s) = return_pair(&db, next, temple, gap, duration);
+        assert_eq!(
+            offered(&sup.offers(&s, false).unwrap(), "retreat"),
+            allowed,
+            "generation {next}, temple {temple}, gap {gap}, duration {duration}"
+        );
+    }
+}
+
+#[test]
+fn rapid_return_breaks_the_idle_loop_beyond_the_stairs() {
+    let db = database();
+    let (mut sup, mut s) = return_pair(&db, 3, 100, 8.105, 5.105);
+
     for x in [93, 92, 88, 80] {
         s["bot"]["position"] = json!([x, 105, 7]);
         let offers = sup.offers(&s, false).unwrap();
