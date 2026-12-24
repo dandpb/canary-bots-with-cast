@@ -1,0 +1,124 @@
+<style>
+body{background:#111b22;color:#f4efdb;font:16px/1.5 system-ui,sans-serif}
+#start{font-size:1rem;box-sizing:border-box;width:min(480px,94vw);padding:30px;background:#1b2c33;border:1px solid #38505b;border-radius:14px;box-shadow:0 24px 88px #060f1580}
+#start small{color:#9bdbbf;font-size:13px;letter-spacing:.08em;font-weight:600}
+#start h1{font:bold 36px Georgia,serif;margin:12px 0}
+#start p{color:#c9d4d6;margin:0 0 22px}
+#start div{display:flex;gap:12px;flex-wrap:wrap}
+#start button{background:#9bdbbf;border:1px solid #9bdbbf;border-radius:7px;color:#0d2926;flex:1 1 150px;cursor:pointer;font:600 15px system-ui;padding:13px 6px}
+#start #assistir{color:#9bdbbf;background:transparent}
+#start fieldset{margin:0 0 20px;border:none;padding:0}
+#start legend{font-size:14px;color:#c9d4d6;margin-bottom:8px}
+#start label{display:inline-flex;align-items:center;gap:7px;margin-right:18px;cursor:pointer}
+#start input{accent-color:#9bdbbf;width:17px;height:17px}
+#start{max-height:96vh;overflow:auto}
+#start [hidden]{display:none}
+#start form label{display:block;margin:0 0 14px;cursor:default;color:#c9d4d6}
+#start form input{display:block;box-sizing:border-box;width:100%;padding:10px;margin-top:5px;background:#101e26;border:1px solid #547480;color:#f4efdb;border-radius:6px;font:inherit;height:auto}
+#start form input:focus{outline:2px solid #9bdbbf}
+#start #voltar{color:#c9d4d6;background:transparent;border-color:#547480}
+#start #erro{font-size:14px;color:#ffc49e;margin-bottom:12px}
+#start button:hover{filter:brightness(1.18)}
+#start button:focus-visible{outline:3px solid #f5ca83;outline-offset:4px}
+#start footer{font-size:13px;color:#a8bdbf;margin-top:22px}
+</style>
+<main id="start">
+<small>CANARY &nbsp; / &nbsp; OTCLIENT 15.25</small>
+<h1>Welcome to Canary</h1>
+<p id="ajuda">Log out of the Windows client before playing the same character here. You can watch a stream without signing in.</p>
+<fieldset><legend>Frame rate limit</legend>
+<label><input type="radio" name="fps" value="30" checked>30 FPS</label>
+<label><input type="radio" name="fps" value="60">60 FPS</label></fieldset>
+<div id="modos"><button id="jogar" onclick="modo(true)">Play</button><button id="assistir" onclick="iniciar(true)">Watch</button></div>
+<form id="conta" hidden autocomplete="off" method="post">
+ <label>Email address<input id="email" required type="email" spellcheck="false" autocapitalize="off" autocomplete="off"></label>
+ <label>Password<input id="senha" required type="password" autocomplete="off"></label>
+ <label id="segundo" hidden>Authentication code<input id="codigo" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="8"></label>
+ <p id="erro" hidden role="alert"></p>
+ <div><button id="entrar" type="submit">Log in</button><button type="button" id="voltar" onclick="modo(false)">Back</button></div>
+</form>
+<footer>Local server · Audio off · The client won’t save your password</footer>
+</main>
+<div id="preferences-warning" hidden role="status" style="position:fixed;bottom:8px;left:50%;transform:translateX(-50%);z-index:12;background:#34251e;color:#ffe3bc;padding:8px 12px;border-radius:6px;pointer-events:none">Settings could not be saved. Check site storage and close any other game tabs.</div>
+<script>/* WEB_PREFERENCES */</script>
+<script>
+let espectador=false;
+const campo=id=>document.getElementById(id);
+function modo(jogar){
+  campo('modos').hidden=campo('ajuda').hidden=jogar;
+  campo('conta').hidden=!jogar;
+  campo('erro').hidden=campo('segundo').hidden=true;
+  campo('conta').reset();
+  campo(jogar?'email':'jogar').focus();
+}
+campo('conta').addEventListener('submit',async ev=>{
+  ev.preventDefault();
+  if(campo('entrar').disabled)return;
+  campo('voltar').disabled=campo('entrar').disabled=true;
+  campo('erro').hidden=true;
+  campo('entrar').textContent='Logging in…';
+  try{
+    const resposta=await fetch('/login.php',{method:'POST',cache:'no-store',credentials:'omit',redirect:'error',
+      headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({type:'login',email:campo('email').value.trim(),password:campo('senha').value,token:campo('codigo').value.trim()})});
+    if(!resposta.ok)throw Error();
+    const dados=await resposta.json();
+    if(!dados.session?.sessionkey || !dados.playdata?.characters?.length){
+      if(Number(dados.errorCode)===6){
+        campo('segundo').hidden=false;
+        campo('codigo').value='';
+        campo('codigo').focus();
+        campo('erro').textContent='Enter a valid authentication code.';
+      }else{
+        campo('senha').value='';
+        campo('erro').textContent=dados.errorMessage?.startsWith('Canary indisponivel') ? 'Canary is unavailable. Check your local server.' : (dados.errorMessage || 'No characters are available on this account.');
+        campo('senha').focus();
+      }
+      campo('erro').hidden=false;
+      return;
+    }
+    campo('conta').reset();
+    FS.writeFile('/entrada.json',JSON.stringify({session:JSON.stringify(dados.session),worlds:JSON.stringify(dados.playdata.worlds),characters:JSON.stringify(dados.playdata.characters)}));
+    iniciar(false);
+  }catch{
+    campo('senha').value='';
+    campo('erro').textContent='Could not log in. Check your local server and try again.';
+    campo('erro').hidden=false;
+  }finally{
+    campo('voltar').disabled=campo('entrar').disabled=false;
+    campo('entrar').textContent='Log in';
+  }
+});
+function iniciar(cast){
+  espectador=cast;
+  const fps=Number(document.querySelector('input[name=fps]:checked').value);
+  const script=FS.readFile('/init.lua',{encoding:'utf8'});
+  const marker="g_settings.set('backgroundFrameRate',60)";
+  if(!script.includes(marker)||!script.includes('WEB_CAST = false')) throw Error('Missing client profile');
+  FS.writeFile('/init.lua',script.replace(marker,"g_settings.set('backgroundFrameRate',"+fps+")").replace('WEB_CAST = false','WEB_CAST = '+String(cast)));
+  preferences.restore(cast);
+  startGame();
+  document.getElementById('canvas').focus();
+}
+</script>
+
+<aside id="fim" role="alert" hidden style="position:fixed;top:8%;left:50%;transform:translateX(-50%);width:min(460px,85vw);background:#1b2c33;border:1px solid #9bdbbf;border-radius:10px;padding:18px;z-index:10">
+<strong>Disconnected from the game server.</strong>
+<p id="motivo"></p>
+<button onclick="location.reload()" style="padding:10px 18px;background:#9bdbbf;color:#102a2b;border:0;border-radius:6px;cursor:pointer;font-weight:600">Back to home</button>
+</aside>
+<script>
+function observarMapa(socket){
+  const aviso=document.getElementById('fim');
+  aviso.hidden=true;
+  let mensagens=0;
+  socket.addEventListener('message',()=>mensagens++);
+  socket.addEventListener('close',()=>{
+    if(mensagens>4) return;
+    document.getElementById('motivo').textContent=espectador?
+      'If you just left a stream, wait one minute before reconnecting.':
+      'Make sure your character is logged out of the Windows client and the server is online.';
+    aviso.hidden=false;
+  });
+}
+</script>

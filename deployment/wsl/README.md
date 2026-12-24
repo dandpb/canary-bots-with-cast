@@ -125,6 +125,10 @@ a duração em `duration_ms` e um resultado em `outcome`.
 
 ## Operação
 
+Para entrar com seu personagem ou assistir a uma transmissão, veja
+[como abrir o OTClient 15.25 no navegador ou no Windows](../browser/otclient-1525/README.md).
+O navegador usa um serviço local separado na porta `18725`.
+
 Se o jogo engasgar localmente, confira se o relógio do WSL está oscilando. O
 [guia de diagnóstico da lentidão](clock-jitter.md) mostra como identificar a
 disputa entre sincronizadores, aplicar a correção e validar dentro do jogo.
