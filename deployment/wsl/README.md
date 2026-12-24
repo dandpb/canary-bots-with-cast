@@ -128,6 +128,9 @@ a duração em `duration_ms` e um resultado em `outcome`.
 Para entrar com seu personagem ou assistir a uma transmissão, veja
 [como abrir o OTClient 15.25 no navegador ou no Windows](../browser/otclient-1525/README.md).
 O navegador usa um serviço local separado na porta `18725`.
+A [inicialização automática do OTClient Web](../browser/otclient-1525/autostart/README.md)
+combina uma tarefa de logon do Windows com o serviço opcional `otclient-web`
+no projeto `canary-bots-wsl`. O cliente usa seu próprio arquivo Compose.
 
 Se o jogo engasgar localmente, confira se o relógio do WSL está oscilando. O
 [guia de diagnóstico da lentidão](clock-jitter.md) mostra como identificar a
@@ -146,8 +149,7 @@ python3 smoke.py
 Site: `http://127.0.0.1:8080/`. Serviço HTTP de login:
 `http://127.0.0.1:8080/login.php`. Porta do jogo: `7172`; login binário: `7171`;
 status: `7173`. A conta administrativa inicial deve ser configurada com credenciais locais seguras.
-Use `@cast` ou `@livestream` com senha vazia após os bots carregarem. Consulte o [guia do cliente](../client/README.md#watch-a-cast) para as permissões e os casts de humanos. O cliente não
-faz parte desta implantação; use OTClient Redemption com os assets compatíveis.
+Use `@cast` ou `@livestream` com senha vazia após os bots carregarem. Consulte o [guia do cliente](../client/README.md#watch-a-cast) para as permissões e os casts de humanos. Para o cliente desktop, use OTClient Redemption com os assets compatíveis.
 Confira o protocolo anunciado pelo status nativo em `7173`. Para a `main`,
 selecione `1525` no OTClient. O [guia do cliente](../client/README.md) descreve
 os assets e os endpoints.

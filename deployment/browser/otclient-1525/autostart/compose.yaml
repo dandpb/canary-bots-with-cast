@@ -1,0 +1,38 @@
+name: canary-bots-wsl
+services:
+  otclient-web:
+    image: canary-bots-wsl-otclient-web:${OTCLIENT_WEB_REVISION:?Run stage.sh first}
+    build:
+      context: ./image
+      labels:
+        org.opencontainers.image.revision: "${OTCLIENT_WEB_REVISION:?Run stage.sh first}"
+        local.canary.otclient.routing: "compose-web-game-v1"
+    restart: unless-stopped
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    ports:
+      - "127.0.0.1:18725:18725"
+    volumes:
+      - type: bind
+        source: ./public
+        target: /opt/otclient/runtime/local
+        read_only: true
+        bind:
+          create_host_path: false
+    healthcheck:
+      test: ["CMD", "python", "-B", "-c", "from urllib.request import urlopen; assert b'Welcome to Canary' in urlopen('http://127.0.0.1:18725/', timeout=3).read()"]
+      start_period: 12s
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    logging:
+      options:
+        max-size: 2m
+        max-file: "2"
+networks:
+  default:
+    external: true
+    name: canary-bots-wsl_default

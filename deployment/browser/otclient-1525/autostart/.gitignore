@@ -1,0 +1,4 @@
+/public/
+/.env
+/image/*.py
+/image/requirements.txt
