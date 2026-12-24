@@ -12044,15 +12044,23 @@ void Game::sendUpdateCreature(const std::shared_ptr<Creature> &creature) {
 	}
 }
 
+namespace {
+	bool isForgeCandidate(const std::shared_ptr<Monster> &monster) {
+		if (!monster || !monster->canBeForgeMonster()) {
+			return false;
+		}
+		const auto &tile = monster->getTile();
+		return tile && !tile->hasFlag(TILESTATE_NOLOGOUT);
+	}
+}
+
 uint32_t Game::makeInfluencedMonster() {
-	if (auto influencedLimit = g_configManager().getNumber(FORGE_INFLUENCED_CREATURES_LIMIT);
-	    // Condition
-	    forgeableMonsters.empty() || influencedMonsters.size() >= influencedLimit) {
+	if (influencedMonsters.size() >= g_configManager().getNumber(FORGE_INFLUENCED_CREATURES_LIMIT)) {
 		return 0;
 	}
-
+	auto &forgeableMonsters = forgeCandidates.get(monsters, isForgeCandidate);
 	auto maxTries = forgeableMonsters.size();
-	uint16_t tries = 0;
+	size_t tries = 0;
 	std::shared_ptr<Monster> monster = nullptr;
 	while (true) {
 		if (tries == maxTries) {
@@ -12070,17 +12078,12 @@ uint32_t Game::makeInfluencedMonster() {
 
 		// Avoiding replace forgeable monster with another
 		if (monster->getForgeStack() == 0) {
-			auto it = std::ranges::find(forgeableMonsters.begin(), forgeableMonsters.end(), monsterId);
-			if (it == forgeableMonsters.end()) {
-				monster = nullptr;
-				continue;
-			}
-			forgeableMonsters.erase(it);
+			forgeableMonsters.erase(forgeableMonsters.begin() + random);
 			break;
 		}
 	}
 
-	if (monster && monster->canBeForgeMonster()) {
+	if (isForgeCandidate(monster)) {
 		monster->setMonsterForgeClassification(ForgeClassifications_t::FORGE_INFLUENCED_MONSTER);
 		monster->configureForgeSystem();
 		influencedMonsters.emplace(monster->getID());
@@ -12092,19 +12095,9 @@ uint32_t Game::makeInfluencedMonster() {
 
 uint32_t Game::makeFiendishMonster(uint32_t forgeableMonsterId /* = 0*/, bool createForgeableMonsters /* = false*/) {
 	if (createForgeableMonsters) {
-		forgeableMonsters.clear();
-		// If the forgeable monsters haven't been created
-		// Then we'll create them so they don't return in the next if (forgeableMonsters.empty())
-		for (const auto &monster : monsters) {
-			auto monsterTile = monster->getTile();
-			if (!monster || !monsterTile) {
-				continue;
-			}
-
-			if (monster->canBeForgeMonster() && !monsterTile->hasFlag(TILESTATE_NOLOGOUT)) {
-				forgeableMonsters.push_back(monster->getID());
-			}
-		}
+		forgeCandidates.invalidate();
+		// Force the snapshot before clearing any existing fiendish status.
+		forgeCandidates.get(monsters, isForgeCandidate);
 		for (const auto monsterId : getFiendishMonsters()) {
 			// If the fiendish is no longer on the map, we remove it from the vector
 			auto monster = getMonsterByID(monsterId);
@@ -12124,14 +12117,12 @@ uint32_t Game::makeFiendishMonster(uint32_t forgeableMonsterId /* = 0*/, bool cr
 		}
 	}
 
-	if (auto fiendishLimit = g_configManager().getNumber(FORGE_FIENDISH_CREATURES_LIMIT);
-	    // Condition
-	    forgeableMonsters.empty() || fiendishMonsters.size() >= fiendishLimit) {
+	if (fiendishMonsters.size() >= g_configManager().getNumber(FORGE_FIENDISH_CREATURES_LIMIT)) {
 		return 0;
 	}
-
+	auto &forgeableMonsters = forgeCandidates.get(monsters, isForgeCandidate);
 	auto maxTries = forgeableMonsters.size();
-	uint16_t tries = 0;
+	size_t tries = 0;
 	std::shared_ptr<Monster> monster = nullptr;
 	while (true) {
 		if (tries == maxTries) {
@@ -12152,10 +12143,11 @@ uint32_t Game::makeFiendishMonster(uint32_t forgeableMonsterId /* = 0*/, bool cr
 
 		// Avoiding replace forgeable monster with another
 		if (monster->getForgeStack() == 0) {
-			auto it = std::find(forgeableMonsters.begin(), forgeableMonsters.end(), fiendishMonsterId);
+			auto it = forgeableMonsterId == 0
+				? forgeableMonsters.begin() + random
+				: std::find(forgeableMonsters.begin(), forgeableMonsters.end(), fiendishMonsterId);
 			if (it == forgeableMonsters.end()) {
-				monster = nullptr;
-				continue;
+				return 0;
 			}
 			forgeableMonsters.erase(it);
 			break;
@@ -12188,7 +12180,7 @@ uint32_t Game::makeFiendishMonster(uint32_t forgeableMonsterId /* = 0*/, bool cr
 		finalTime = static_cast<uint32_t>(saveIntervalConfigTime * intervalTime);
 	}
 
-	if (monster && monster->canBeForgeMonster()) {
+	if (isForgeCandidate(monster)) {
 		monster->setMonsterForgeClassification(ForgeClassifications_t::FORGE_FIENDISH_MONSTER);
 		monster->configureForgeSystem();
 		monster->setTimeToChangeFiendish(timeToChangeFiendish + getTimeNow());
@@ -12266,18 +12258,10 @@ bool Game::removeFiendishMonster(uint32_t id, bool create /* = true*/) {
 }
 
 void Game::updateForgeableMonsters() {
-	forgeableMonsters.clear();
-	for (const auto &monster : monsters) {
-		const auto &monsterTile = monster->getTile();
-		if (!monsterTile) {
-			continue;
-		}
-
-		if (monster->canBeForgeMonster() && !monsterTile->hasFlag(TILESTATE_NOLOGOUT)) {
-			forgeableMonsters.emplace_back(monster->getID());
-		}
-	}
-
+	const auto started = std::chrono::steady_clock::now();
+	// Always prune dead IDs. Defer the world scan until the first actual vacancy,
+	// including a timer or Lua request between maintenance ticks.
+	forgeCandidates.invalidate();
 	for (const auto &monsterId : getFiendishMonsters()) {
 		if (!getMonsterByID(monsterId)) {
 			removeFiendishMonster(monsterId);
@@ -12299,6 +12283,9 @@ void Game::updateForgeableMonsters() {
 	if (influencedMonsters.size() < influencedLimit) {
 		createInfluencedMonsters();
 	}
+	const auto elapsed = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - started);
+	g_logger().debug("[ForgeMaintenance] scanned={} fiendish={} influenced={} duration_us={}",
+	                 !forgeCandidates.needsRefresh(), fiendishMonsters.size(), influencedMonsters.size(), elapsed.count());
 }
 
 void Game::createFiendishMonsters() {
