@@ -405,6 +405,30 @@ class FeedTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             eve.revision(repo, incomplete)
 
+    def test_rust_job_and_parity_steps_keep_only_exact_workflow_labels(self):
+        name = "Rust (Brain v2 + Python parity)"
+        steps = [
+            "Test the Rust worker, monitor and providers",
+            "Check offline parity, migration, dialogue and worker behavior",
+        ]
+        workflow = (Path(__file__).resolve().parents[2] / ".github/workflows/ci.yml")
+        labels = {line.strip().removeprefix("- ") for line in workflow.read_text().splitlines()}
+        for label in [name, *steps]:
+            self.assertIn("name: " + label, labels)
+        for outcome in ("failure", "success", "skipped", "cancelled"):
+            state = dict(SUCCESS, conclusion=outcome)
+            job = {"name": name, **state, "steps": [
+                {"name": step, **state} for step in steps
+            ]}
+            self.assertEqual(eve.job_summary(job), job)
+            job["name"] += PRIVATE
+            job["steps"][0]["name"] += PRIVATE
+            sanitized = eve.job_summary(job)
+            self.assertEqual(sanitized["name"], "other")
+            self.assertEqual(sanitized["steps"][0]["name"], "other")
+            self.assertNotIn(PRIVATE, str(sanitized))
+            self.assertEqual(sanitized["conclusion"], outcome)
+
     def test_new_mariadb_step_kept_and_untrusted_control_characters_removed(self):
         step = "Verify WSL migrations and recovery on a fresh MariaDB"
         job = {
