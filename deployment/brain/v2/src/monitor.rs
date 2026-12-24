@@ -307,3 +307,10 @@ impl Analytics {
         }))
     }
 }
+
+/// Read the local game server's native TSQP count for host-side observations.
+pub fn local_online() -> Fallible<u64> {
+    feeds::native(&("127.0.0.1".into(), 7173))?["online"]
+        .as_u64()
+        .ok_or_else(|| "missing online count".into())
+}
