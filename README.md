@@ -194,6 +194,7 @@ matching 15.25 assets and the
 - [Install or upgrade Canary with bots and cast](deployment/README.md#install-canary-with-bots-and-cast)
 - [Run a local Docker stack with 10 bots](deployment/README.md#local-docker-stack)
 - [Play or watch in the browser on WSL, or switch to Windows (15.25)](deployment/browser/otclient-1525/README.md)
+- [Start the local web client automatically with Canary on Windows](deployment/browser/otclient-1525/autostart/README.md)
 - [Configure account login and cast in OTClient](deployment/client/README.md)
 - [Set up MyAAC and the World Map plugin](deployment/web/README.md)
 - [Import bot data and provision an administrator](database/bots/README.md)

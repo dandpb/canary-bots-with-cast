@@ -5,7 +5,7 @@ Intermediate blueprint grouping and organizing subdirectories under `deployment`
 
 ## Subdirectories & Boundaries
 - `brain`: [`./brain/README.md`](./brain/README.md) - Component package and sub-system contract for brain.
-- `browser`: [play or watch on WSL with OTClient 15.25](browser/otclient-1525/README.md) and [legacy protocol 1500 browser build](browser/README.md).
+- `browser`: [play or watch on WSL with OTClient 15.25](browser/otclient-1525/README.md), [Windows logon and Docker startup](browser/otclient-1525/autostart/README.md) and [legacy protocol 1500 browser build](browser/README.md).
 - `client`: [`./client/README.md`](./client/README.md) - Client setup and patching instructions for `@cast` / `@livestream` compatibility.
 - `core-qa`: [`./core-qa/README.md`](./core-qa/README.md) - Component package and sub-system contract for core-qa.
 - `eve`: [Eve Tibia](eve/README.md) - Independent, read-only service for operations, bot episodes and CI.

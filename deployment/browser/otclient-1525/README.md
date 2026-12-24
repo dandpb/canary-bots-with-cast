@@ -6,15 +6,19 @@ instalando do zero, veja a [preparação](#preparar-o-navegador-uma-vez).
 
 ## Abrir no dia a dia
 
+Com a [inicialização automática](autostart/README.md), basta abrir
+[http://127.0.0.1:18725/](http://127.0.0.1:18725/) depois de entrar no Windows.
+O serviço funciona em segundo plano. Use **Abrir Canary.cmd** apenas no modo manual.
+
 | Quero | Como entrar |
 | --- | --- |
-| Jogar no navegador | Abra [o cliente local](http://127.0.0.1:18725/). Se estiver fechado, clique duas vezes em **Abrir Canary.cmd** nesta pasta. Mantenha o terminal aberto. Escolha **Play**, informe e-mail e senha, clique em **Log in** e selecione o personagem. Se solicitado, preencha **Authentication code**. |
+| Jogar no navegador | Abra [o cliente local](http://127.0.0.1:18725/). Escolha **Play**, informe e-mail e senha, clique em **Log in** e selecione o personagem. Se solicitado, preencha **Authentication code**. |
 | Assistir no navegador | Na mesma página, escolha **Watch** e selecione uma transmissão. O cliente usa `@cast` com senha vazia. |
 | Jogar pelo Windows | Abra `otclient.exe` na instalação do [cliente desktop](../../client/README.md). Selecione **1525**, ative **HTTP login** e use `http://127.0.0.1:8080/login.php` com sua conta. Para assistir, use `@cast` com senha vazia. O desktop funciona com o servidor do navegador fechado. |
 
 Para trocar de cliente, faça **logout** e aguarde o personagem sair do mundo
 antes de entrar pelo outro. A conta e o progresso são os mesmos. Cada cliente
-tem suas próprias preferências. Para encerrar o serviço web local, saia do jogo,
+tem suas próprias preferências. Para encerrar o serviço manual, saia do jogo,
 feche a aba e pressione **Ctrl+C** no terminal do cliente. O Canary continua ativo.
 
 A interface web abre em inglês, sem áudio e com limite inicial de **30 FPS**.
@@ -65,8 +69,8 @@ O endereço `8088/login` pertence ao quickstart Docker. O [perfil antigo
 
 Use o checkout do Canary no Windows, visível no WSL. Os comandos assumem
 os repositórios lado a lado no disco E. Ajuste o caminho se necessário.
-O empacotador usa Python 3.11+, Node.js e OpenSSL no Ubuntu. O servidor local
-usa Python 3.11+ com `aiohttp` no Windows. Use Chrome ou Edge com WebGL.
+O empacotador usa Python 3.11+, Node.js e OpenSSL no Ubuntu. O modo manual
+usa Python 3.11+ com `aiohttp` no Windows. O automático usa Docker Desktop. Use Chrome ou Edge com WebGL.
 
 1. Obtenha os [assets 15.25](../../client/README.md) de uma fonte autorizada.
    Confira `data/things/1525/catalog-content.json` e os arquivos do catálogo.
@@ -109,7 +113,11 @@ usa Python 3.11+ com `aiohttp` no Windows. Use Chrome ou Edge com WebGL.
      --public-key "$pub" --fingerprint "$fingerprint"
    ```
 
-3. No PowerShell, instale a dependência em um ambiente local e abra o cliente.
+3. **Modo automático** — Siga o [guia de inicialização automática](autostart/README.md#instalação-inicial)
+   a partir da etapa 2. Ele usa o pacote gerado acima.
+
+   **Modo manual** — No PowerShell, instale a dependência e abra o cliente.
+   Mantenha o terminal aberto enquanto joga.
 
    ```powershell
    Set-Location E:\Development\tibia\canary-bots-with-cast\deployment\browser\otclient-1525
