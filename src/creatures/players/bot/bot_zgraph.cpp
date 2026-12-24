@@ -36,6 +36,7 @@
 // ============================================================================
 
 #include "creatures/players/bot/bot_engine_impl.hpp"
+#include "creatures/players/bot/bot_reach_grid.hpp"
 
 #include "game/movement/teleport.hpp" // Teleport::getDestPos (live-tile teleport portals)
 #include "items/items.hpp"
@@ -525,15 +526,13 @@ public:
 		if (!set_) {
 			return false;
 		}
-		if (set_->count(botTileKey(p))) {
+		if (set_->contains(p.x, p.y)) {
 			return true;
 		}
 		// p may be a stair/FC tile the flood never enters — accept an adjacent reachable tile,
 		// the same rule the build-time anchor projection uses.
 		for (const auto& d : kNbrOffsets) {
-			Position np(static_cast<uint16_t>(static_cast<int32_t>(p.x) + d[0]),
-			            static_cast<uint16_t>(static_cast<int32_t>(p.y) + d[1]), p.z);
-			if (set_->count(botTileKey(np))) {
+			if (set_->contains(p.x + d[0], p.y + d[1])) {
 				return true;
 			}
 		}
@@ -552,7 +551,7 @@ public:
 	// reachable", so `set_` stayed private; roam has to ENUMERATE the reachable tiles to pick a
 	// random one, which is the one question a membership test cannot answer. Returns nullptr if
 	// the flood produced nothing.
-	const std::unordered_set<uint64_t>* cells() {
+	const botnav::ReachGrid* cells() {
 		ensure();
 		return set_ ? set_.get() : nullptr;
 	}
@@ -588,9 +587,14 @@ private:
 			}
 		}
 
-		auto owned = std::make_shared<std::unordered_set<uint64_t>>();
+		auto owned = std::make_shared<botnav::ReachGrid>(origin_.x, origin_.y, radius_);
+		auto flood = [&](int32_t x, int32_t y) {
+			owned->flood(x, y, budget_, kNbrOffsets, [this](int32_t nx, int32_t ny) {
+				return zFloodPassableAt(nx, ny, origin_.z);
+			});
+		};
 		if (zFloodPassableAt(origin_.x, origin_.y, origin_.z)) {
-			flood(*owned, origin_.x, origin_.y);
+			flood(origin_.x, origin_.y);
 		} else {
 			// Origin itself unwalkable (mid-transition, or snapped onto a portal tile) — seed from
 			// the first passable neighbour instead.
@@ -598,7 +602,7 @@ private:
 				const int32_t nx = static_cast<int32_t>(origin_.x) + d[0];
 				const int32_t ny = static_cast<int32_t>(origin_.y) + d[1];
 				if (zFloodPassableAt(nx, ny, origin_.z)) {
-					flood(*owned, nx, ny);
+					flood(nx, ny);
 					break;
 				}
 			}
@@ -618,32 +622,6 @@ private:
 				cache_->erase(oldest);
 			}
 			(*cache_)[originKey] = { set_, now + ttlMs_ };
-		}
-	}
-
-	void flood(std::unordered_set<uint64_t>& visited, int32_t sx, int32_t sy) {
-		auto keyOf = [this](int32_t x, int32_t y) {
-			return botTileKey(Position(static_cast<uint16_t>(x), static_cast<uint16_t>(y), origin_.z));
-		};
-		std::vector<std::pair<int32_t, int32_t>> queue;
-		visited.insert(keyOf(sx, sy));
-		queue.push_back({ sx, sy });
-		while (!queue.empty() && visited.size() < budget_) {
-			auto [cx, cy] = queue.back();
-			queue.pop_back();
-			if (std::max(std::abs(cx - static_cast<int32_t>(origin_.x)),
-			             std::abs(cy - static_cast<int32_t>(origin_.y))) >= radius_) {
-				continue; // hit the leg-max boundary
-			}
-			for (const auto& d : kNbrOffsets) {
-				const int32_t nx = cx + d[0], ny = cy + d[1];
-				const uint64_t nk = keyOf(nx, ny);
-				if (visited.size() >= budget_ || visited.count(nk) || !zFloodPassableAt(nx, ny, origin_.z)) {
-					continue;
-				}
-				visited.insert(nk);
-				queue.push_back({ nx, ny });
-			}
 		}
 	}
 
@@ -3210,16 +3188,10 @@ const BotEngine::RoamRegion* BotEngine::getRoamRegion(const Position& anchor) {
 		const auto* cells = reach.cells();
 		if (!cells) return;
 		region.cells += static_cast<uint32_t>(cells->size());
-		for (uint64_t k : *cells) {
-			// botTileKey packs x<<24 | y<<8 | z (see the impl header); unpack rather than
-			// re-deriving, so the two can never disagree about the layout.
-			const uint16_t x = static_cast<uint16_t>((k >> 24) & 0xFFFF);
-			const uint16_t y = static_cast<uint16_t>((k >> 8) & 0xFFFF);
+		cells->forEach([&](uint16_t x, uint16_t y) {
 			const Position p(x, y, z);
-			if (botnav::zCheb(centre, p) > radius) continue;
-			if (!admitTile(p)) continue;
-			region.dests.push_back(p);
-		}
+			if (botnav::zCheb(centre, p) <= radius && admitTile(p)) region.dests.push_back(p);
+		});
 	};
 
 	// Flood from the QUANTIZED centre, never the raw anchor. The region cache key was quantized but

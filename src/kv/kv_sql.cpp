@@ -8,6 +8,11 @@
  */
 
 #include "kv/kv_sql.hpp"
+#include "kv/kv_delete_batch.hpp"
+
+#ifndef USE_PRECOMPILED_HEADERS
+	#include <algorithm>
+#endif
 
 #include "database/database.hpp"
 #include "kv/value_wrapper_proto.hpp"
@@ -82,18 +87,25 @@ bool KVSQL::prepareSave(const std::string &key, const ValueWrapper &value, DBIns
 bool KVSQL::saveAll() {
 	const bool success = DBTransaction::executeWithinTransaction([this]() {
 		const auto store = getStore();
+		const auto bytes = std::min<uint64_t>(db.getMaxPacketSize(), static_cast<uint64_t>(Database::MAX_QUERY_SIZE));
+		KVDeleteBatch deletes(bytes);
+		auto execute = [this](const std::string &sql) { return db.executeQuery(sql); };
+		// Flush tombstones before the bulk upsert, including any packet-sized
+		// auto-flushes. Never mark the cache clean before the outer commit.
+		for (const auto &[key, entry] : store) {
+			if (entry.first.isDeleted() && !deletes.add(db.escapeString(key), execute)) return false;
+		}
+		if (!deletes.flush(execute)) return false;
+
 		auto update = dbUpdate();
-		if (!std::ranges::all_of(store, [this, &update](const auto &kv) {
-				const auto &[key, value] = kv;
-				return prepareSave(key, value.first, update);
-			})) {
-			return false;
+		for (const auto &[key, entry] : store) {
+			if (!entry.first.isDeleted() && !prepareSave(key, entry.first, update)) return false;
 		}
 		return update.execute();
 	});
 
 	if (!success) {
-		g_logger().error("[{}] Error occurred saving player", __FUNCTION__);
+		g_logger().error("[{}] Error occurred saving global key-value store", __FUNCTION__);
 	}
 
 	return success;

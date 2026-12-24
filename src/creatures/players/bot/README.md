@@ -40,3 +40,5 @@ Implements the autonomous player bot subsystem (`libbot_engine.so` on Linux, sta
 
 ## Verification
 - See the [C++ build and test guide](../../../../tests/README.md#running-tests).
+
+LocalReach uses one byte per cell for a search radius up to 80, remembering rejected cells for that flood. Larger roam radii use sparse membership. The traversal stack, neighbor order, discovery budget, terrain cache lifetime and per-bot portal guards remain in force. Reachability alone does not guarantee a successful crossing.
