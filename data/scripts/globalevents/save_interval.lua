@@ -6,8 +6,11 @@ local function serverSave(interval)
 		cleanMap()
 	end
 
-	saveServer()
-	local message = string.format(SAVE_INTERVAL_CONFIG_TIME > 1 and "Server save complete. Next save in %d %ss!" or "Server save complete. Next save in %d %s!", SAVE_INTERVAL_CONFIG_TIME, SAVE_INTERVAL_TYPE)
+	if not scheduleIntervalSave() then
+		logger.warn("Interval save skipped because a save is pending or the server is not running normally.")
+		return
+	end
+	local message = string.format(SAVE_INTERVAL_CONFIG_TIME > 1 and "Server save started. Next save in %d %ss!" or "Server save started. Next save in %d %s!", SAVE_INTERVAL_CONFIG_TIME, SAVE_INTERVAL_TYPE)
 	Game.broadcastMessage(message, MESSAGE_GAME_HIGHLIGHT)
 	logger.info(message)
 	Webhook.sendMessage("Server save", message, WEBHOOK_COLOR_WARNING)
