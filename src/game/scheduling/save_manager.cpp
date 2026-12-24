@@ -130,9 +130,15 @@ size_t SaveManager::playerFailures(const SaveBatch &batch) {
 
 size_t SaveManager::saveWorld(const SaveBatch &batch) {
 	size_t failures = 0;
+	Benchmark timer;
 	for (const auto& guild : batch.guilds) failures += !saveGuild(guild);
+	const auto guildMs = timer.duration();
+	timer.start();
 	failures += !saveMap(false);
+	const auto mapMs = timer.duration();
+	timer.start();
 	failures += !saveKV(false);
+	logger.info("[WorldSave] guild_ms={} map_ms={} kv_ms={} failures={}", guildMs, mapMs, timer.duration(), failures);
 	return failures;
 }
 

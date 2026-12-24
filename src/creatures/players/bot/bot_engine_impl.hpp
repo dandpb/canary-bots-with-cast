@@ -4395,12 +4395,14 @@ inline std::unordered_map<uint32_t, int64_t> s_idleStartTime;     // guid → wh
 inline std::unordered_set<uint32_t> s_testNoDefense;
 inline std::unordered_map<uint32_t, int64_t> s_partyStartTime;    // guid → when bot joined party
 
+namespace botnav { class ReachGrid; }
+
 class BotEngine : public IBotEngine {
 public:
 	// Declared FIRST because zReachCache_ below uses it, and a member's TYPE must already be
 	// known at its point of declaration. Public because bot_zgraph.cpp's anonymous-namespace
 	// LocalReach shares the engine's flood cache by pointer and must name this type.
-	using ZReachSet = std::shared_ptr<const std::unordered_set<uint64_t>>;
+	using ZReachSet = std::shared_ptr<const botnav::ReachGrid>;
 
 private:
 

@@ -72,3 +72,5 @@ do not confirm progress.
 
 ## Verification
 - See the [C++ build and test guide](../../../tests/README.md#running-tests).
+
+For interval saves, compare [WorldSave] guild_ms, map_ms and kv_ms with the corresponding [HouseSave] info_ms and items_ms. House phases are included in map_ms. Treat a failure flag or retry separately. Player capture, worker completion and polling contribute to different elapsed times. Use dispatcher cycle logs to assess stalls.
