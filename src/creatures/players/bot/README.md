@@ -42,3 +42,27 @@ Implements the autonomous player bot subsystem (`libbot_engine.so` on Linux, sta
 - See the [C++ build and test guide](../../../../tests/README.md#running-tests).
 
 LocalReach uses one byte per cell for a search radius up to 80, remembering rejected cells for that flood. Larger roam radii use sparse membership. The traversal stack, neighbor order, discovery budget, terrain cache lifetime and per-bot portal guards remain in force. Reachability alone does not guarantee a successful crossing.
+
+## Patrol search costs
+
+The hunt scanner keeps the first reachable monster on distance ties. A target
+inside the preferred distance band outranks one outside it. The scan skips a
+path query only when the candidate cannot beat the current reachable target.
+Both the scan and the post-kill check accept the current square if the native
+firing condition passes there. Otherwise the native search still decides.
+This check only answers reachability and never supplies a walk queue.
+
+The standard 512-node movement pool indexes the nearby 101 by 101 square
+directly. A blocked tile is remembered only within that search. The generation
+changes on every reset and clears the slots on wrap. Wider coordinates and
+nonstandard pools use the sparse index. The dense table costs about 40 KiB
+per standard pool and holds no creature or tile references.
+
+For patrols over 10 ms, compare [PATROL_SLOW] and [PROCBOT_SLOW] by bot and
+timestamp. Finished phase costs and the last phase cost are in microseconds.
+The last phase includes the time up to an early return. Movement includes the
+post-kill check, waypoint decisions and dispatch of the walk. Count full turns
+separately from patrols and compare similar populations, scripts and combat loads.
+
+Run `python3 -m pytest -q -s tests/fixture/test_forge_patrol.py` at the repository
+root to compare target choices, tile probes and complete paths.
