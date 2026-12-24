@@ -73,6 +73,7 @@
     <ClInclude Include="..\src\enums\item_attribute.hpp" />
     <ClInclude Include="..\src\game\functions\game_reload.hpp" />
     <ClInclude Include="..\src\creatures\players\bot\bot_loadout.hpp" />
+    <ClInclude Include="..\src\creatures\players\bot\bot_reach_grid.hpp" />
     <ClInclude Include="..\src\game\bot_population.hpp" />
     <ClInclude Include="..\src\game\camera_catalog.hpp" />
     <ClInclude Include="..\src\game\game.hpp" />
@@ -102,6 +103,7 @@
     <ClInclude Include="..\src\io\iologindata.hpp" />
     <ClInclude Include="..\src\io\iomap.hpp" />
     <ClInclude Include="..\src\io\iomapserialize.hpp" />
+    <ClInclude Include="..\src\io\house_tile_snapshot.hpp" />
     <ClInclude Include="..\src\io\iomarket.hpp" />
     <ClInclude Include="..\src\io\ioprey.hpp" />
     <ClInclude Include="..\src\io\io_bosstiary.hpp" />
@@ -132,6 +134,7 @@
     <ClInclude Include="..\src\kv\value_wrapper_proto.hpp" />
     <ClInclude Include="..\src\kv\value_wrapper.hpp" />
     <ClInclude Include="..\src\kv\kv_sql.hpp" />
+    <ClInclude Include="..\src\kv\kv_delete_batch.hpp" />
     <ClInclude Include="..\src\kv\kv.hpp" />
     <ClInclude Include="..\src\lib\di\container.hpp" />
     <ClInclude Include="..\src\lib\di\injector.hpp" />

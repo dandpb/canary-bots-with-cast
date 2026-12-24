@@ -79,7 +79,7 @@ target_sources(
 # Tag-the-contract design from dandpb/canary-bots-with-cast c000a82c7a.
 file(GLOB_RECURSE BOT_ABI_HEADERS CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/src/*.hpp")
 list(FILTER BOT_ABI_HEADERS EXCLUDE REGEX
-     "/players/bot/(bot_engine_impl|bot_pathcore|bot_navdump|bot_zcore)[.]hpp$")
+     "/players/bot/(bot_engine_impl|bot_pathcore|bot_navdump|bot_zcore|bot_reach_grid)[.]hpp$")
 set(BOT_ABI_DIR "${CMAKE_CURRENT_BINARY_DIR}/bot_abi")
 set(BOT_ABI_HEADER_OUT "${BOT_ABI_DIR}/bot_engine_abi_tag.hpp")
 set(BOT_ABI_INPUTS "${BOT_ABI_DIR}/bot_abi_inputs.cmake")
@@ -133,6 +133,7 @@ set(BOT_ENGINE_SOURCES
     players/bot/bot_brain.cpp    # optional asynchronous model controller
     players/bot/bot_liveness.cpp # hibernation/wake liveness
     players/bot/bot_command.cpp  # /cavebot admin + debug commands
+    players/bot/bot_reach_grid.hpp
     players/bot/bot_zgraph.cpp   # TRUE MULTI-FLOOR: portal graph + z-route planner
     players/bot/bot_supply.cpp   # potions, food, rune crafting, fishing
     players/bot/bot_house.cpp    # house visits: idle, hireling, locker, dummy training

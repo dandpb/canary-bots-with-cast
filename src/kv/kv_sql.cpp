@@ -10,7 +10,9 @@
 #include "kv/kv_sql.hpp"
 #include "kv/kv_delete_batch.hpp"
 
-#include <algorithm>
+#ifndef USE_PRECOMPILED_HEADERS
+	#include <algorithm>
+#endif
 
 #include "database/database.hpp"
 #include "kv/value_wrapper_proto.hpp"

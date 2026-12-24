@@ -3,5 +3,6 @@ target_sources(
     PRIVATE value_wrapper.cpp
             value_wrapper_proto.cpp
             kv.cpp
+            kv_delete_batch.hpp
             kv_sql.cpp
 )
