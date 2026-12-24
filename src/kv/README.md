@@ -169,3 +169,5 @@ local someMap = kv.get("some-map")
 kv.set("some-nested", {{"a", {1, "string", 3}}, {"b", {"hehe", 5, 6}}})
 local someNested = kv.get("some-nested")
 ```
+
+During saveAll, deleted keys are escaped and grouped into DELETE statements of at most 256 keys within the connection and query size limits. These run before the bulk upsert in the same transaction. Any failed batch aborts the save. Single-key eviction still uses save. No dirty flags or commit assumptions survive rollback.

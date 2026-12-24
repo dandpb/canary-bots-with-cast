@@ -33,3 +33,13 @@ python3 -m venv .venv
 .venv/bin/pip install --no-deps -e deployment/brain
 .venv/bin/python -m pytest tests/fixture
 ```
+
+## World save and routing regression
+
+Run from the repository root on Linux with g++ and pytest.
+
+    python3 -m pytest -q tests/fixture/test_world_save_routes.py
+    g++ -std=c++20 -O2 -Isrc tests/fixture/reach_grid.cpp -o /tmp/reach-grid
+    /tmp/reach-grid bench
+
+Compare reached cells and terrain probes before interpreting timings. This synthetic flood benchmark excludes path execution. In an isolated pilot compare equal one-minute windows with the same population, separating the first save. Verify house ownership, tile bytes and multiplicity, global values, player progress and final shutdown receipts through restart, rollback and reapply. Keep test accounts and database changes confined to disposable QA.
