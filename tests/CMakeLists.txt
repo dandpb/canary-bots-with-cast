@@ -151,7 +151,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
 endif()
 
 if(UNIX AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
-    foreach(PROBE reach_grid world_save)
+    foreach(PROBE reach_grid world_save forge_patrol)
         add_executable(fixture_${PROBE} fixture/${PROBE}.cpp)
         target_include_directories(fixture_${PROBE} PRIVATE "${CMAKE_SOURCE_DIR}/src")
         target_compile_features(fixture_${PROBE} PRIVATE cxx_std_20)

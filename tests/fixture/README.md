@@ -43,3 +43,11 @@ Run from the repository root on Linux with g++ and pytest.
     /tmp/reach-grid bench
 
 Compare reached cells and terrain probes before interpreting timings. This synthetic flood benchmark excludes path execution. In an isolated pilot compare equal one-minute windows with the same population, separating the first save. Verify house ownership, tile bytes and multiplicity, global values, player progress and final shutdown receipts through restart, rollback and reapply. Keep test accounts and database changes confined to disposable QA.
+
+For the GNU/Linux test preset, build the standalone probes and require their CTest
+entries before deployment. From the repository root, set BUILD to the configured
+test directory and run the following commands.
+
+    cmake --build "$BUILD" --target fixture_forge_patrol fixture_reach_grid fixture_world_save
+    ctest --test-dir "$BUILD" -R '^fixture_forge_patrol$' --no-tests=error --output-on-failure
+    python3 -m pytest -q tests/fixture/test_forge_patrol.py

@@ -1,6 +1,7 @@
 """Compile the production forge and navigation helpers independently."""
 
 from pathlib import Path
+import re
 import shutil
 import subprocess
 
@@ -18,3 +19,11 @@ def test_forge_patrol(tmp_path):
         check=True,
     )
     subprocess.run([binary], check=True, timeout=30)
+
+
+def test_native_probe_registration():
+    """Keep the standalone pytest probes in the GNU CTest target list too."""
+    cmake = Path(__file__).parents[1] / "CMakeLists.txt"
+    probes = re.search(r"(?m)^\s*foreach\s*\(\s*PROBE\s+([^)]+)\)", cmake.read_text(encoding="utf-8"))
+    assert probes, "missing GNU native probe list"
+    assert {"forge_patrol", "reach_grid", "world_save"} <= set(probes[1].split())
