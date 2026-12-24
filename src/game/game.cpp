@@ -12284,7 +12284,7 @@ void Game::updateForgeableMonsters() {
 		createInfluencedMonsters();
 	}
 	const auto elapsed = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - started);
-	g_logger().debug("[ForgeMaintenance] scanned={} fiendish={} influenced={} duration_us={}",
+	g_logger().info("[ForgeMaintenance] scanned={} fiendish={} influenced={} duration_us={}",
 	                 !forgeCandidates.needsRefresh(), fiendishMonsters.size(), influencedMonsters.size(), elapsed.count());
 }
 
