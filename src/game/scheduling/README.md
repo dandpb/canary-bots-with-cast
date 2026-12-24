@@ -26,6 +26,26 @@ Provides the central asynchronous task loop (`Dispatcher` and `Task`), weighted 
 - `SaveManager::enqueuePlayerSave` captures `PlayerSaveSnapshot` on the dispatcher before handing SQL to `playerSavePool_`. Human logout snapshots stay queued until saved. Final snapshots are captured after logout callbacks, and shared shutdown stages wait for all character saves to succeed (`[save_manager.cpp:SaveManager::enqueuePlayerSave]`, `[save_manager.cpp:SaveManager::saveFinal]`).
 - `SaveManager::beginFinalSave` stops ordinary save scheduling. A failed or unconfirmed final write keeps shutdown pending (`[save_manager.cpp:SaveManager::beginFinalSave]`, `[save_manager.cpp:SaveManager::saveFinal]`).
 
+## Interval saves
+
+The interval event calls `scheduleIntervalSave()`. Live human saves finish before
+the dispatcher yields. Guilds, map and KV are saved in the same turn while
+immutable character checkpoints may still be writing. This changes write order
+for interval saves only. There is no transaction spanning all characters and
+the world. The Lua notification reports a start. The server logs completion or
+failure when the existing 250 ms maintenance tick observes every future ready.
+Elapsed time includes polling delay. A second interval cannot replace a pending
+batch. Final shutdown takes over retained work through the serial queue.
+The manual and final save paths keep their original ordering.
+
+Run `python -m pytest tests/fixture/test_interval_maintenance.py -q` with g++
+and LuaJIT. On a pilot compare dispatcher cycle durations, GC steps, save
+counts and failure logs across at least two intervals. Restart and compare
+progress, player inventory, house items and KV before considering rollout.
+For slow bot ticks, compare `before_action_ms` with `duration` and group by
+entry state, hunt script, phase and waypoint. A virtual phase timer restarts
+on wake or a changed hunt identity. Phase age alone does not prove a stuck bot.
+
 ## Periodic bot checkpoints
 
 During normal operation the maintenance lane offers one slot every 250 ms.

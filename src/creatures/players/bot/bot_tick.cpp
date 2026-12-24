@@ -1182,11 +1182,11 @@ void BotEngine::virtualAdvanceHunting(BotState &bot, int64_t elapsed_ms) {
 	// same phase > 30min (warn rate-limited per-bot to 1 per 5min).
 	const int64_t huntVt_now = OTSYS_TIME();
 	const HuntPhase huntVt_prevPhase = bot.huntPhase;
-	int64_t &huntVt_enteredMs = huntPhaseEnteredMs_[bot.guid];
-	if (huntVt_enteredMs == 0) huntVt_enteredMs = huntVt_now;
-	const int64_t huntVt_inPhaseMs = huntVt_now - huntVt_enteredMs;
+	auto &watch = virtualHuntWatch_[bot.guid];
+	watch.observe(bot, huntVt_now);
+	const int64_t huntVt_inPhaseMs = huntVt_now - watch.entered;
 	if (huntVt_inPhaseMs > 1800 * 1000LL) {
-		int64_t &huntVt_lastWarn = lastHuntStuckWarnMs_[bot.guid];
+		int64_t &huntVt_lastWarn = watch.warned;
 		if (huntVt_now - huntVt_lastWarn > 300000) {
 			huntVt_lastWarn = huntVt_now;
 			g_logger().warn("[HUNT:STUCK] bot guid={} name='{}' huntPhase={} huntScriptId={} wpIdx={} prepStep={} in_phase_ms={}",
@@ -1577,7 +1577,7 @@ void BotEngine::virtualAdvanceHunting(BotState &bot, int64_t elapsed_ms) {
 	// need logging. Note: RESUPPLYING done resets huntPhase=PREPARING + state=IDLE,
 	// so the transition log will show 4→0 there.
 	if (bot.huntPhase != huntVt_prevPhase) {
-		huntPhaseEnteredMs_[bot.guid] = huntVt_now;
+		virtualHuntWatch_[bot.guid].observe(bot, huntVt_now);
 		// 2026-06-10 fix: clear leftover-ms on phase transition. Without this, a remainder
 		// from the previous phase (up to 4999ms) carries over and gives the new phase's first
 		// wp a head-start of up to ~half a waypoint. Sonnet-flagged inaccuracy; one-line fix.
@@ -2259,6 +2259,7 @@ void BotEngine::forceDeactivateBot(uint32_t guid) {
 	s_leavingPhaseStart.erase(guid);
 	s_leavingWpTimer.erase(guid);
 	s_huntTravelStart.erase(guid);
+	virtualHuntWatch_.erase(guid);
 	s_walkTargetTimer.erase(guid);
 	s_travelFcRecoveryCount.erase(guid);
 	s_travelStartTime.erase(guid);
@@ -4668,15 +4669,21 @@ void BotEngine::processBot(BotState& bot) {
 		int64_t start;
 		uint32_t guid;
 		std::string name;
+		int state;
+		int phase;
+		uint32_t script;
+		size_t waypoint;
+		int64_t actionStart = 0;
 		~ProcTimer() {
 			int64_t dt = botMonoMs() - start;
 			if (dt > 10) {
-				g_logger().warn("[PROCBOT_SLOW] guid={} name={} duration={}ms",
-					guid, name, dt);
+				g_logger().warn("[PROCBOT_SLOW] guid={} name={} duration={}ms state={} huntPhase={} huntScriptId={} wpIdx={} before_action_ms={}",
+					guid, name, dt, state, phase, script, waypoint, actionStart ? actionStart - start : dt);
 			}
 		}
 	};
-	ProcTimer jitter_p{botMonoMs(), bot.guid, bot.name};
+	ProcTimer jitter_p{botMonoMs(), bot.guid, bot.name, static_cast<int>(bot.state),
+		static_cast<int>(bot.huntPhase), static_cast<uint32_t>(bot.huntScriptId), bot.huntWaypointIdx};
 
 	// MANUAL CONTROL MODE — only command-driven actions are processed.
 	// No autonomous decisions (no random hunts, PK, vigilante, chat, etc.)
@@ -5247,6 +5254,7 @@ void BotEngine::processBot(BotState& bot) {
 	// #120: give a walk that was issued off-screen its observed-tier pause roll on the first tick
 	// it is watched. Before the state handler so a pause it starts is seen by this tick's logic.
 	maybeObservedMidWalkPause(bot, player);
+	jitter_p.actionStart = botMonoMs();
 
 	switch (bot.state) {
 		case BotAIState::IDLE:

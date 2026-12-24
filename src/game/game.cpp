@@ -910,7 +910,10 @@ void Game::start(ServiceManager* manager) {
 		EVENT_CHECK_CREATURE_INTERVAL, [this] { checkCreatures(); }, "Game::checkCreatures"
 	);
 	[[maybe_unused]] auto eventId6 = g_dispatcher().cycleEvent(
-		EVENT_LUA_GARBAGE_COLLECTION, [this] { g_luaEnvironment().collectGarbage(); }, "Calling GC", DispatcherLane::Maintenance
+		EVENT_LUA_GARBAGE_COLLECTION, [] { g_luaEnvironment().requestGarbageCollection(); }, "Lua GC request", DispatcherLane::Maintenance
+	);
+	[[maybe_unused]] auto gcStep = g_dispatcher().cycleEvent(
+		100, [] { g_luaEnvironment().stepGarbageCollection(); }, "Lua GC step", DispatcherLane::Maintenance
 	);
 	auto marketItemsPriceIntervalMinutes = g_configManager().getNumber(MARKET_REFRESH_PRICES);
 	if (marketItemsPriceIntervalMinutes > 0) {
@@ -928,7 +931,10 @@ void Game::start(ServiceManager* manager) {
 	);
 
 	[[maybe_unused]] auto progressEvent = g_dispatcher().cycleEvent(
-		SaveManager::botCheckpointTickMs(), [] { g_saveManager().checkpointBotProgress(); }, "SaveManager::checkpointBotProgress", DispatcherLane::Maintenance
+		SaveManager::botCheckpointTickMs(), [] {
+			g_saveManager().pollIntervalSave();
+			g_saveManager().checkpointBotProgress();
+		}, "SaveManager::checkpointBotProgress", DispatcherLane::Maintenance
 	);
 
 	// Bot AI engine — load shared library (Linux) or bind the statically-linked

@@ -7142,14 +7142,21 @@ private:
 	uint32_t wakeDeferred60s_ = 0;
 	int64_t wakeStatsWindowStartMs_ = 0;
 
-	// HUNT phase-transition diagnostics (2026-06-10). Triangulates why hibernated bots
-	// appear to freeze in HUNT state overnight despite virtualAdvanceHunting being called
-	// every virtualTick visit. huntPhaseEnteredMs_ tracks when each bot last changed
-	// huntPhase; lastHuntStuckWarnMs_ rate-limits per-bot stuck warnings so a chronic
-	// stuck bot doesn't spam. Captures (a) when transitions actually fire (info line)
-	// and (b) which bots have been frozen in a phase > 30 min (warn).
-	std::unordered_map<uint32_t, int64_t> huntPhaseEnteredMs_;
-	std::unordered_map<uint32_t, int64_t> lastHuntStuckWarnMs_;
+	// Age belongs to one continuous virtual observation of one hunt phase.
+	struct VirtualHuntWatch {
+		uint32_t script = 0;
+		int64_t huntStart = 0;
+		HuntPhase phase = HuntPhase::PREPARING;
+		int64_t entered = 0;
+		int64_t warned = 0;
+
+		void observe(const BotState &bot, int64_t now) {
+			if (!entered || script != bot.huntScriptId || huntStart != bot.huntStartTime || phase != bot.huntPhase) {
+				*this = {bot.huntScriptId, bot.huntStartTime, bot.huntPhase, now, 0};
+			}
+		}
+	};
+	std::unordered_map<uint32_t, VirtualHuntWatch> virtualHuntWatch_;
 
 	// advanceWaypointIdx leftover-ms accumulator (2026-06-10 fix). Was: integer-floor
 	// `steps = elapsed_ms / 5000` discarded sub-5s remainders, freezing the index when

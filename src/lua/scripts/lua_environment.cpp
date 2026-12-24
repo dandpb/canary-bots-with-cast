@@ -61,6 +61,7 @@ bool LuaEnvironment::reInitState() {
 }
 
 bool LuaEnvironment::closeState() {
+	pendingGarbageCycles = 0;
 	if (!luaState) {
 		return false;
 	}
@@ -159,10 +160,21 @@ void LuaEnvironment::executeTimerEvent(uint32_t eventIndex) {
 	}
 }
 
+void LuaEnvironment::requestGarbageCollection() {
+	// A uservalue finalized in the first cycle may only be reclaimed in the second.
+	if (luaState && !shuttingDown && !pendingGarbageCycles) pendingGarbageCycles = 2;
+}
+
+void LuaEnvironment::stepGarbageCollection() {
+	if (!pendingGarbageCycles || collecting || !luaState || shuttingDown) return;
+	collecting = true;
+	// Work units, not a time guarantee. Never loop to finish a cycle on this tick.
+	if (lua_gc(luaState, LUA_GCSTEP, 64) && pendingGarbageCycles) --pendingGarbageCycles;
+	collecting = false;
+}
+
 void LuaEnvironment::collectGarbage() const {
-	// prevents recursive collects
-	static bool collecting = false;
-	if (!collecting) {
+	if (luaState && !collecting) {
 		collecting = true;
 
 		// we must collect two times because __gc metamethod

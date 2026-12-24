@@ -76,7 +76,7 @@ SaveManager &SaveManager::getInstance() {
 	return inject<SaveManager>();
 }
 
-SaveManager::SaveBatch SaveManager::captureBatch() {
+SaveManager::SaveBatch SaveManager::captureBatch(bool fenceLivePlayers) {
 	Benchmark captureTimer;
 	SaveBatch batch;
 	batch.final = finalSaving_;
@@ -96,6 +96,7 @@ SaveManager::SaveBatch SaveManager::captureBatch() {
 		}
 		for (const auto& pending : playerSaves_.snapshot()) captured.try_emplace(pending.guid, pending);
 	}
+	std::vector<std::shared_future<bool>> livePlayers;
 	for (const auto& [guid, save] : captured) {
 		if (batch.final || save.logout || !save.player || save.player->isBotPlayer()) {
 			batch.players.emplace_back(enqueuePlayerSave(save), save.player ? save.player->getName() : std::to_string(guid));
@@ -104,17 +105,19 @@ SaveManager::SaveBatch SaveManager::captureBatch() {
 			batch.players.emplace_back(threadPool.submit_task([this, player = save.player] {
 				return doSavePlayer(player);
 			}).share(), save.player->getName());
+			if (fenceLivePlayers) livePlayers.push_back(batch.players.back().first);
 		}
 	}
+	// Only immutable checkpoints may outlive this dispatcher turn.
+	for (const auto &future : livePlayers) future.wait();
 	for (const auto& [_, guild] : game.getGuilds()) batch.guilds.push_back(guild);
 	logger.info("Captured {} players for server save in {} milliseconds", captured.size(), captureTimer.duration());
 	return batch;
 }
 
-bool SaveManager::saveBatch(SaveBatch batch, const std::function<bool()> &saveMotd) {
-	Benchmark timer;
+size_t SaveManager::playerFailures(const SaveBatch &batch) {
 	size_t failures = 0;
-	for (auto& [future, name] : batch.players) {
+	for (const auto& [future, name] : batch.players) {
 		try {
 			if (!future.get()) { ++failures; logger.error("Failed to durably save player {}", name); }
 		} catch (const std::exception& error) {
@@ -122,6 +125,20 @@ bool SaveManager::saveBatch(SaveBatch batch, const std::function<bool()> &saveMo
 			logger.error("Failed to durably save player {}: {}", name, error.what());
 		}
 	}
+	return failures;
+}
+
+size_t SaveManager::saveWorld(const SaveBatch &batch) {
+	size_t failures = 0;
+	for (const auto& guild : batch.guilds) failures += !saveGuild(guild);
+	failures += !saveMap(false);
+	failures += !saveKV(false);
+	return failures;
+}
+
+bool SaveManager::saveBatch(SaveBatch batch, const std::function<bool()> &saveMotd) {
+	Benchmark timer;
+	size_t failures = playerFailures(batch);
 	if (batch.final) {
 		// Checkpoints deferred by settlement can still contribute to global KV on retry.
 		if (!failures && !finalCommitUncertain_) {
@@ -138,9 +155,7 @@ bool SaveManager::saveBatch(SaveBatch batch, const std::function<bool()> &saveMo
 		}
 	} else {
 		if (finalSaving_) return false;
-		for (const auto& guild : batch.guilds) failures += !saveGuild(guild);
-		failures += !saveMap(false);
-		failures += !saveKV(false);
+		failures += saveWorld(batch);
 	}
 	if (batch.final && finalCommitUncertain_) return false;
 	if (failures) logger.error("Server save completed with {} failed writes", failures);
@@ -178,6 +193,8 @@ bool SaveManager::saveBotStates(const BotStateCheckpoint &checkpoint, bool resto
 
 void SaveManager::beginFinalSave() {
 	finalSaving_ = true;
+	// The final save owns all retained and in-flight work via playerSaves_.
+	intervalSave_.reset();
 	finalSaveToken_ = saveReceiptToken();
 	for (auto& entry : playerSaves_.snapshot()) finalPlayers_.emplace(entry.guid, std::move(entry));
 	if (auto* engine = getBotEngineIfLoaded()) {
@@ -224,6 +241,32 @@ void SaveManager::observeFinalOutcome() {
 	if (finalSaving_ && DBTransaction::lastOutcome() == DBTransaction::Outcome::Uncertain) {
 		finalCommitUncertain_ = true;
 	}
+}
+
+bool SaveManager::scheduleIntervalSave() {
+	if (finalSaving_ || intervalSave_ || game.getGameState() != GAME_STATE_NORMAL) return false;
+	const auto start = Rotation::Clock::now();
+	auto batch = captureBatch(true);
+	// Keep the world and the captured characters at the same game tick. No worker
+	// visits a guild or the live map. Only the receipt wait moves off this turn.
+	const auto failures = saveWorld(batch);
+	batch.guilds.clear();
+	intervalSave_.emplace(IntervalSave {std::move(batch), start, failures});
+	pollIntervalSave();
+	return true;
+}
+
+void SaveManager::pollIntervalSave() {
+	if (!intervalSave_ || finalSaving_) return;
+	const auto &save = *intervalSave_;
+	for (const auto &[future, name] : save.batch.players) {
+		if (future.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
+	}
+	const auto failures = save.failures + playerFailures(save.batch);
+	const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(Rotation::Clock::now() - save.start);
+	if (failures) logger.error("Server save completed with {} failed writes", failures);
+	else logger.info("Server saved {} players in {} milliseconds", save.batch.players.size(), elapsed.count());
+	intervalSave_.reset();
 }
 
 void SaveManager::scheduleAll() {
