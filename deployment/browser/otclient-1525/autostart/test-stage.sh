@@ -6,8 +6,9 @@ lab=$(mktemp -d)
 trap 'rm -rf -- "$lab"' EXIT
 mkdir "$lab/src"
 unset GIT_WORK_TREE GIT_DIR GIT_INDEX_FILE
-git archive HEAD:deployment/browser/otclient-1525 | tar -x -C "$lab/src"
+git -C "$(git rev-parse --show-toplevel)" archive HEAD:deployment/browser/otclient-1525 | tar -x -C "$lab/src"
 cd "$lab/src"
+test -f autostart/stage.sh
 git init -q
 git add .
 git -c user.name=Test -c user.email=test@example.invalid commit -qm fixture
