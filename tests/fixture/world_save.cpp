@@ -4,6 +4,7 @@
 #include "kv/kv_prefix_batch.hpp"
 
 #include <cassert>
+#include <iostream>
 #include <vector>
 
 static void testPrefixBatch() {
@@ -17,12 +18,15 @@ static void testPrefixBatch() {
 	auto read = [&](const std::string &sql) {
 		++reads;
 		assert(sql.size() <= 8192);
+		std::cout << sql << '\n';
+		assert(keys.match(prefix(1) + "7", true));
+		assert(keys.match(prefix(10) + "8", true));
 		return true;
 	};
 	assert(keys.read(8192, quote, read));
 	assert(reads == 2);
 	assert(keys.match(prefix(1) + "7"));
-	assert(keys.match(prefix(10) + "8"));
+	assert(!keys.match(prefix(1) + prefix(1) + "42", true));
 	assert(keys.match(prefix(100) + "bad.key"));
 	assert(keys.match(prefix(100) + ""));
 	assert(keys.match(prefix(10) + "8"));
@@ -54,6 +58,22 @@ static void testPrefixBatch() {
 		assert(!invalid.read(8192, quote, read));
 	}
 	assert(reads == 2);
+
+	KVPrefixBatch split;
+	split.request(prefix(1));
+	split.request(prefix(2));
+	int packets = 0;
+	assert(split.read(95, quote, [&](const std::string &sql) {
+		++packets;
+		return sql.size() <= 95;
+	}));
+	assert(packets == 2);
+	KVPrefixBatch ambiguous;
+	ambiguous.request(prefix(2));
+	assert(!ambiguous.read(8192, quote, [&](const std::string &) {
+		return ambiguous.match("PLAYER.2.weapon-proficiency.7", true);
+	}));
+	assert(!ambiguous.find(prefix(2)));
 }
 
 int main() {

@@ -46,6 +46,24 @@ For slow bot ticks, compare `before_action_ms` with `duration` and group by
 entry state, hunt script, phase and waypoint. A virtual phase timer restarts
 on wake or a changed hunt identity. Phase age alone does not prove a stuck bot.
 
+### Interval capture cost
+
+During the interval capture, the dispatcher groups eligible bots' weapon
+proficiency key lookups before it collects individual SQL statements.
+[IntervalProficiency] reports the number of distinct scopes, whether the
+batch succeeded and lookup_ms. That time is part of the Captured players
+duration. The batch contains names only and expires before capture returns.
+Live humans, retained checkpoints, individual periodic saves, manual saves
+and shutdown keep their existing paths.
+
+To measure the pause, pair Captured players and [WorldSave] with the adjacent
+[DISP_SLOW] and [CYCLE_SLOW] entries. With an interval over one minute the
+task is LuaEnvironment::executeTimerEvent. A one-minute pilot calls the save
+directly inside GlobalEvents::think alongside other work. Compare like tasks,
+record the number of players, and track the later Server saved receipt
+separately. Treat a fallback warning, missing completion or failed write as a
+reason to inspect the pilot before rollout.
+
 ## Periodic bot checkpoints
 
 During normal operation the maintenance lane offers one slot every 250 ms.
