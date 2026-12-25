@@ -9,6 +9,7 @@
 
 #include "kv/kv_sql.hpp"
 #include "kv/kv_delete_batch.hpp"
+#include "kv/kv_prefix_batch.hpp"
 
 #ifndef USE_PRECOMPILED_HEADERS
 	#include <algorithm>
@@ -63,6 +64,21 @@ std::vector<std::string> KVSQL::loadPrefix(const std::string &prefix /* = ""*/) 
 	} while (result->next());
 
 	return keys;
+}
+
+bool KVSQL::loadPrefixes(KVPrefixBatch &batch) {
+	const auto limit = std::min<uint64_t>(db.getMaxPacketSize(), static_cast<uint64_t>(Database::MAX_QUERY_SIZE));
+	return batch.read(limit, [this](const std::string &pattern) { return db.escapeString(pattern); }, [this, &batch](const std::string &sql) {
+		bool ok = false;
+		const auto rows = db.storeQuery(sql, ok);
+		if (!ok) return false;
+		if (rows) {
+			do {
+				if (!batch.match(rows->getString("key_name"), true)) return false;
+			} while (rows->next());
+		}
+		return true;
+	});
 }
 
 bool KVSQL::save(const std::string &key, const ValueWrapper &value) {
