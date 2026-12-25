@@ -1,11 +1,83 @@
 #include "io/house_tile_snapshot.hpp"
 
 #include "kv/kv_delete_batch.hpp"
+#include "kv/kv_prefix_batch.hpp"
 
 #include <cassert>
+#include <iostream>
 #include <vector>
 
+static void testPrefixBatch() {
+	const auto prefix = [](int i) { return "player." + std::to_string(i) + ".weapon-proficiency."; };
+	KVPrefixBatch keys;
+	for (int i = 1; i <= 100; ++i) keys.request(prefix(i));
+	keys.request(prefix(1));
+	assert(!keys.find(prefix(1)));
+	int reads = 0;
+	auto quote = [](const std::string &s) { return "'" + s + "'"; };
+	auto read = [&](const std::string &sql) {
+		++reads;
+		assert(sql.size() <= 8192);
+		std::cout << sql << '\n';
+		assert(keys.match(prefix(1) + "7", true));
+		assert(keys.match(prefix(10) + "8", true));
+		return true;
+	};
+	assert(keys.read(8192, quote, read));
+	assert(reads == 2);
+	assert(keys.match(prefix(1) + "7"));
+	assert(!keys.match(prefix(1) + prefix(1) + "42", true));
+	assert(keys.match(prefix(100) + "bad.key"));
+	assert(keys.match(prefix(100) + ""));
+	assert(keys.match(prefix(10) + "8"));
+	assert(!keys.match("player.1.weapon-proficiency-other.8"));
+	assert(!keys.match("player.1000.weapon-proficiency.9"));
+	assert(keys.find(prefix(1))->size() == 1 && keys.find(prefix(1))->contains("7"));
+	assert(keys.find(prefix(10))->size() == 1 && keys.find(prefix(10))->contains("8"));
+	assert(keys.find(prefix(100))->size() == 2 && keys.find(prefix(100))->contains(""));
+	assert(keys.find(prefix(2))->empty() && !keys.find(prefix(101)));
+
+	KVPrefixBatch partial;
+	for (int i = 1; i <= 65; ++i) partial.request(prefix(i));
+	int calls = 0;
+	assert(!partial.read(8192, quote, [&](const std::string &) {
+		partial.match(prefix(1) + "2");
+		return ++calls < 2;
+	}));
+	assert(calls == 2 && !partial.find(prefix(1)) && !partial.find(prefix(65)));
+	KVPrefixBatch tiny;
+	tiny.request(prefix(1));
+	assert(!tiny.read(12, quote, read) && !tiny.find(prefix(1)));
+	KVPrefixBatch overlap;
+	overlap.request("player.");
+	overlap.request(prefix(1));
+	assert(!overlap.read(8192, quote, read));
+	for (const auto *wildcard : { "", "a%b", "ab_", "x\\y" }) {
+		KVPrefixBatch invalid;
+		invalid.request(wildcard);
+		assert(!invalid.read(8192, quote, read));
+	}
+	assert(reads == 2);
+
+	KVPrefixBatch split;
+	split.request(prefix(1));
+	split.request(prefix(2));
+	int packets = 0;
+	assert(split.read(95, quote, [&](const std::string &sql) {
+		++packets;
+		return sql.size() <= 95;
+	}));
+	assert(packets == 2);
+	KVPrefixBatch ambiguous;
+	ambiguous.request(prefix(2));
+	assert(!ambiguous.read(8192, quote, [&](const std::string &) {
+		return ambiguous.match("PLAYER.2.weapon-proficiency.7", true);
+	}));
+	assert(!ambiguous.find(prefix(2)));
+}
+
 int main() {
+	testPrefixBatch();
 	HouseTileSnapshot snapshot;
 	const std::string blob("x\0y", 3);
 	snapshot.remember(1, "abc");

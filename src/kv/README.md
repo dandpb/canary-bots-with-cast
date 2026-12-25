@@ -21,6 +21,27 @@ The Canary KV Library (`src/kv`) provides a thread-safe, strongly-typed, persist
 - `[kv.hpp:KV::generateUUID]` — Protected by `KV::mutex_`; generates strictly monotonic `<20-digit-ms>-<12-digit-counter>` strings by incrementing `counter_` when called multiple times within the same millisecond.
 - `[value_wrapper.cpp:ValueWrapper::ValueWrapper]` — Whenever a `ValueWrapper` is constructed with `timestamp == 0`, `timestamp_` is initialized to `getTimeMsNow()`.
 
+## Interval proficiency keys
+
+KVStore::collectKeys combines stored names and current non-deleted cache
+entries for distinct, disjoint literal prefixes. KVSQL uses at most 64 LIKE
+predicates per statement and checks the connection packet budget. It releases
+the result of each query before the next one. The cache is visited once after
+the reads, under its lock. No SQL is executed under that lock.
+
+KVPrefixBatch belongs to a single synchronous capture. An empty set is a
+successful lookup. A missing prefix or failed batch sends WeaponProficiency
+back to its ordinary keys() path, including ambiguous collation matches. Key
+validation, stale entry removal and serialization still use the character's
+own scope. No prefix index survives into the next save.
+
+Run python3 -m pytest -q tests/fixture/test_world_save_routes.py to check the
+standalone C++ fixture and run its generated predicates on a temporary SQLite
+table. On a disposable MariaDB pilot, insert a malformed weapon suffix for a
+loaded bot and one under a different, inactive ID sharing the same digits.
+After the next interval, verify only the loaded bot's stale key disappeared
+and its valid proficiencies survived.
+
 ## Side Effects
 
 - `[kv.cpp:KVStore::set]` / `[kv.cpp:KVStore::get]` / `[kv.hpp:KVStore::flush]` — Acquires `KVStore::mutex_`, mutates `store_`, `lruQueue_`, and `pendingEvictions_`, and invokes backend `load` / `save` outside the lock.

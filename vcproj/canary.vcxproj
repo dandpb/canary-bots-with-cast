@@ -137,6 +137,7 @@
     <ClInclude Include="..\src\kv\value_wrapper.hpp" />
     <ClInclude Include="..\src\kv\kv_sql.hpp" />
     <ClInclude Include="..\src\kv\kv_delete_batch.hpp" />
+    <ClInclude Include="..\src\kv\kv_prefix_batch.hpp" />
     <ClInclude Include="..\src\kv\kv.hpp" />
     <ClInclude Include="..\src\lib\di\container.hpp" />
     <ClInclude Include="..\src\lib\di\injector.hpp" />

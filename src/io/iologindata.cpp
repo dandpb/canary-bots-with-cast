@@ -201,7 +201,7 @@ void IOLoginData::loadOnlyDataForOnlinePlayer(const std::shared_ptr<Player> &pla
 	IOLoginDataLoad::loadPlayerExivaRestrictions(player);
 }
 
-PlayerSaveSnapshot IOLoginData::capturePlayerSave(const std::shared_ptr<Player>& player, const Position& position) {
+PlayerSaveSnapshot IOLoginData::capturePlayerSave(const std::shared_ptr<Player>& player, const Position& position, const KVPrefixBatch* keys) {
 	PlayerSaveSnapshot snapshot;
 	snapshot.guid = player->getGUID();
 	if (PendingSettlements::has(snapshot.guid)) throw DatabaseException("Financial transaction is awaiting reconciliation");
@@ -211,7 +211,7 @@ PlayerSaveSnapshot IOLoginData::capturePlayerSave(const std::shared_ptr<Player>&
 	Database sink;
 	sink.collectStatements(snapshot.statements);
 	Database::ScopedConnection route(sink);
-	savePlayerGuard(player, position, &snapshot.storage);
+	savePlayerGuard(player, position, &snapshot.storage, keys);
 	if (snapshot.onlineSystems) snapshot.forge = player->forgeHistory().pending();
 	return snapshot;
 }
@@ -284,7 +284,7 @@ bool IOLoginData::savePlayer(const std::shared_ptr<Player> &player, std::optiona
 	return false;
 }
 
-bool IOLoginData::savePlayerGuard(const std::shared_ptr<Player> &player, std::optional<Position> position, PlayerStorage::PlayerStorageDelta* persisted) {
+bool IOLoginData::savePlayerGuard(const std::shared_ptr<Player> &player, std::optional<Position> position, PlayerStorage::PlayerStorageDelta* persisted, const KVPrefixBatch* keys) {
 	if (!player) {
 		throw DatabaseException("Player nullptr in function: " + std::string(__FUNCTION__));
 	}
@@ -335,12 +335,12 @@ bool IOLoginData::savePlayerGuard(const std::shared_ptr<Player> &player, std::op
 
 	// Saves data components that are only valid if the player is online.
 	// Skips execution entirely if the player is offline to avoid overwriting unloaded data.
-	saveOnlyDataForOnlinePlayer(player, persisted);
+	saveOnlyDataForOnlinePlayer(player, persisted, keys);
 
 	return true;
 }
 
-void IOLoginData::saveOnlyDataForOnlinePlayer(const std::shared_ptr<Player> &player, PlayerStorage::PlayerStorageDelta* persisted) {
+void IOLoginData::saveOnlyDataForOnlinePlayer(const std::shared_ptr<Player> &player, PlayerStorage::PlayerStorageDelta* persisted, const KVPrefixBatch* keys) {
 	if (player->isOffline()) {
 		return;
 	}
@@ -362,7 +362,7 @@ void IOLoginData::saveOnlyDataForOnlinePlayer(const std::shared_ptr<Player> &pla
 	player->wheel().saveKVModGrades();
 	player->wheel().saveKVScrolls();
 
-	if (!player->weaponProficiency().saveAll()) {
+	if (!player->weaponProficiency().saveAll(keys)) {
 		throw DatabaseException("[IOLoginData::saveOnlyDataForOnlinePlayer] - Failed to save player weapon proficiency: " + player->getName());
 	}
 

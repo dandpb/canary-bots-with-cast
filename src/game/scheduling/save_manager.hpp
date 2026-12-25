@@ -29,6 +29,7 @@ class KVStore;
 class Logger;
 class Game;
 class Player;
+class KVPrefixBatch;
 class Guild;
 struct PlayerSaveSnapshot;
 
@@ -104,8 +105,8 @@ private:
 	size_t playerFailures(const SaveBatch &batch);
 	SaveBatch captureBatch(bool fenceLivePlayers = false); // Dispatcher only; workers never inspect the engine.
 	bool saveBatch(SaveBatch batch, const std::function<bool()> &saveMotd = {});
-	void captureCheckpoint(PlayerSave &save);
-	std::shared_future<bool> enqueuePlayerSave(PlayerSave save, std::optional<Rotation::Clock::time_point> periodicStart = std::nullopt);
+	void captureCheckpoint(PlayerSave &save, const KVPrefixBatch* keys = nullptr);
+	std::shared_future<bool> enqueuePlayerSave(PlayerSave save, std::optional<Rotation::Clock::time_point> periodicStart = std::nullopt, const KVPrefixBatch* keys = nullptr);
 	void runPlayerSave(uint32_t guid);
 	SerialSaveQueue<PlayerSave> playerSaves_;
 	// Bound DB connections and keep queued saves off the general worker pool.

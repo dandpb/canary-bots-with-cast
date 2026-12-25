@@ -4,5 +4,6 @@ target_sources(
             value_wrapper_proto.cpp
             kv.cpp
             kv_delete_batch.hpp
+            kv_prefix_batch.hpp
             kv_sql.cpp
 )
