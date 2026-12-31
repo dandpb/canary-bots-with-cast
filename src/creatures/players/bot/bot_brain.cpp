@@ -649,6 +649,7 @@ void BotEngine::finishBrain(BotState &bot, const std::string &status, const std:
 	session.failedArrival.reset();
 	session.retreatExit = {};
 	session.farmine = {};
+	session.summit = {};
 	session.retreatProgress = {};
 	session.triedHuntDetour = false;
 	session.skipped = 0;
@@ -1085,7 +1086,8 @@ void BotEngine::tickBrain() {
 				const auto &pos = at;
 				session.farmine.stage = botbrain::FarmineReturn::entry(
 				    { pos.x, pos.y, pos.z }, { home.x, home.y, home.z }, bot->getPlayer()->getStorageValue(botbrain::FarmineReturn::quest));
-				if (session.farmine.stage == botbrain::FarmineReturn::Stage::None
+				session.summit.active = botbrain::SummitReturn::admits({ pos.x, pos.y, pos.z }, { home.x, home.y, home.z });
+				if (!session.summit.active && session.farmine.stage == botbrain::FarmineReturn::Stage::None
 				    && (pos.z != home.z || Position::getDiagonalDistance(pos, home) > 8)) {
 					std::vector<botbrain::RetreatRouteCandidate> candidates;
 					candidates.reserve(huntScripts_.size());
@@ -1446,6 +1448,57 @@ bool BotEngine::brainPartyMove(BotState &bot, const Position &leaderPosition) {
 			}
 			// Don't re-route a solo explorer that arrived within the acknowledgement window.
 			if (solo) return true;
+		}
+		if (soloRetreat && session.summit.active) {
+			using Point = botbrain::RetreatWaypoint;
+			struct Crossing {
+				Point entrance;
+				Point landing;
+				bool ladder = false;
+			};
+			// First leave the summit through its upper ramp. The second leg
+			// follows the ridge to the city approach, then uses normal routing.
+			static constexpr Crossing crossings[] = {
+				{ { 33074, 32169, 4 }, { 33075, 32169, 3 } },
+				{ { 33075, 32166, 3 }, { 33075, 32166, 4 } },
+				{ { 33076, 32166, 4 }, { 33076, 32166, 5 } },
+				{ { 33075, 32166, 5 }, { 33075, 32166, 6 } },
+				{ { 33074, 32167, 6 }, { 33074, 32167, 7 } },
+				{ { 33061, 32166, 7 }, { 33061, 32167, 6 }, true },
+				{ { 33076, 32155, 6 }, { 33076, 32155, 7 } },
+				{ { 33098, 32138, 7 }, { 33098, 32137, 6 } },
+				{ { 33099, 32135, 6 }, { 33099, 32134, 7 } },
+				{ { 33101, 32119, 7 }, { 33101, 32120, 6 }, true },
+				{ { 33098, 32108, 6 }, { 33098, 32108, 7 } },
+				{ { 33101, 32104, 7 }, { 33100, 32104, 6 } },
+				{ { 33099, 32085, 6 }, { 33099, 32084, 7 } },
+			};
+			auto &route = session.summit;
+			if (bot.currentPos != at) return true;
+			const auto &crossing = crossings[route.step];
+			if (route.observe({ at.x, at.y, at.z }, crossing.landing, now)) {
+				castLog(bot, fmt::format("BRAIN: summit landing {} stage {}", route.step, route.step >= botbrain::SummitReturn::exitSteps ? 2 : 1));
+				if (route.step == std::size(crossings)) route.active = false;
+				return true;
+			}
+			if (at.z != crossing.entrance.z || now - route.lastProgress > 20000) {
+				castLog(bot, fmt::format("BRAIN: summit stalled before crossing {}", route.step));
+				finishBrain(bot, "failed", "return_route_unavailable");
+				return true;
+			}
+			if (!player->listWalkDir.empty() || bot.pendingWalkPauseEventId || now - session.lastMove < 500) return true;
+			session.lastMove = now;
+			const Position next(crossing.entrance.x, crossing.entrance.y, crossing.entrance.z);
+			const auto distance = Position::getDiagonalDistance(at, next);
+			if (crossing.ladder && distance <= 1) {
+				tryUseLadder(bot, next, false);
+			} else {
+				const int radius = crossing.ladder ? 1 : 0;
+				if (!goTo(bot, next, radius) && !goToWide(bot, next, radius, "summit") && !lastWideDeferred_) {
+					tryAttackBlockingMonster(bot, &next);
+				}
+			}
+			return true;
 		}
 		if (soloRetreat && session.farmine.stage != botbrain::FarmineReturn::Stage::None) {
 			if (!player->listWalkDir.empty() || bot.pendingWalkPauseEventId != 0 || now - session.lastMove < 500) return true;

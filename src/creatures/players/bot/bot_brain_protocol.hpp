@@ -313,6 +313,37 @@ namespace botbrain {
 
 	// Queue consumption is not proof of motion. Allow small combat jitter and
 	// leave enough time between retries for the shared wide-search cooldown.
+	// A solo return from the western summit must climb before it can descend.
+	// Track confirmed landings, never elapsed waypoints or drained walk queues.
+	struct SummitReturn {
+		static constexpr size_t exitSteps = 5;
+		size_t step = 0;
+		bool active = false;
+		int64_t lastProgress = 0;
+		RetreatWaypoint last {};
+
+		static bool admits(const RetreatWaypoint &at, const RetreatWaypoint &home) {
+			if (home.x != 32957 || home.y != 32076 || home.z != 7 || at.z != 4) return false;
+			switch (at.x) {
+				case 33071: return at.y >= 32170 && at.y <= 32171;
+				case 33072: return at.y >= 32170 && at.y <= 32172;
+				case 33073: return at.y >= 32169 && at.y <= 32173;
+				case 33074: return at.y >= 32170 && at.y <= 32174;
+				default: return false;
+			}
+		}
+
+		bool observe(const RetreatWaypoint &at, const RetreatWaypoint &landing, int64_t now) {
+			if (last.z != at.z || routeDistance(last, at) != 0) {
+				lastProgress = now;
+				last = at;
+			}
+			if (at.z != landing.z || routeDistance(at, landing) > 1) return false;
+			++step;
+			return true;
+		}
+	};
+
 	struct RetreatProgress {
 		enum class Step { Wait, Search, Exhausted };
 
