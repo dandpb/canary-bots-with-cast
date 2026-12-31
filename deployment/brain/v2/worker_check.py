@@ -19,6 +19,7 @@ PYTHON = [sys.executable, "-B", "-m", "canary_brain.cli"]
 RUST = [str(HERE / "target/release/canary-brain")]
 HELLO = {"version": 1, "type": "hello", "world": "lab"}
 HEARTBEAT = dict(HELLO, type="heartbeat")
+TRAVEL_HEARTBEAT = dict(HEARTBEAT, travel_v1=True)
 LIMIT = 32768
 
 
@@ -73,7 +74,9 @@ def receive(server, kind):
         )
         frame = json.loads(payload)
         if frame["type"] == "heartbeat":
-            assert frame == HEARTBEAT, frame
+            assert frame == HEARTBEAT or (
+                frame == TRAVEL_HEARTBEAT and frame["travel_v1"] is True
+            ), frame
             if kind != "heartbeat":
                 continue
         assert frame["type"] == kind, (kind, frame)
@@ -167,6 +170,7 @@ def snapshot(root, proposals):
 
 
 def check(command):
+    expected = TRAVEL_HEARTBEAT if command == RUST else HEARTBEAT
     with tempfile.TemporaryDirectory(prefix="worker-") as folder:
         root = Path(folder)
         config = {
@@ -183,7 +187,7 @@ def check(command):
             # Accepting it would emit a heartbeat for the wrong world.
             send(server, dict(HELLO, world="oversize"), LIMIT + 1)
             send(server, HELLO, LIMIT)
-            receive(server, "heartbeat")
+            assert receive(server, "heartbeat") == expected
             busy = observation(10, "hunt:2")
             busy["bot"]["objective_running"] = True
             send(server, busy)
@@ -202,11 +206,11 @@ def check(command):
             send(server, dict(completed, status="accepted", metrics={}))
             send(server, completed)
             send(server, completed)
-            receive(server, "heartbeat")
+            assert receive(server, "heartbeat") == expected
         first = snapshot(root, [hunt])
         with serve(command, root) as server:
             send(server, HELLO)
-            receive(server, "heartbeat")
+            assert receive(server, "heartbeat") == expected
             send(server, completed)
             order = observation(7, "hold")
             send(server, order)
@@ -215,7 +219,7 @@ def check(command):
             hold = intent(server, order, "hold")
             assert hold["action_id"] != hunt["action_id"]
             send(server, outcome(hold))
-            receive(server, "heartbeat")
+            assert receive(server, "heartbeat") == expected
         final = snapshot(root, [hunt, hold])
         assert final["hunt:1"] == first["hunt:1"]
         return {"reply": reply, "episodes": final}

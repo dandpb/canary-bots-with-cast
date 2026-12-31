@@ -253,7 +253,7 @@ impl Worker {
     fn heartbeat(&self) {
         if !self.world.is_empty() {
             self.endpoint
-                .send(&json!({"version":1,"type":"heartbeat","world":self.world}));
+                .send(&json!({"version":1,"type":"heartbeat","world":self.world,"travel_v1":true}));
         }
     }
     fn packet(&mut self, p: Value) -> Result<()> {

@@ -12,6 +12,7 @@ fn fingerprint(o: &Value, awake: bool) -> Value {
     };
     json!([
         o["world"],
+        o["bot"]["town_id"],
         leader(o),
         o["objective_generation"],
         number(&o["bot"]["health"]) / 25,
@@ -34,6 +35,13 @@ fn automatic_offers(mut o: Value, awake: bool, guide: bool) -> Value {
     let Some(actions) = o["actions"].as_array_mut() else {
         return Value::Null;
     };
+    if solo && !awake && actions.iter().any(|a| a["action"] == "travel") {
+        // Travel is admitted by the server and supervisor. Never ask a
+        // model to override its destination or choose a redundant retreat.
+        actions.retain(|a| a["action"] == "travel");
+        return o;
+    }
+    actions.retain(|a| a["action"] != "travel");
     let work = actions
         .iter()
         .any(|a| matches!(text(&a["action"]), "hunt" | "resupply"));
@@ -117,7 +125,14 @@ impl Worker {
         // Deduplicate the admitted actions: the native list can remain
         // unchanged when a safe arrival guard expires or danger returns.
         let offers = self.supervisor().offers(&o, false)?;
-        if !awake && solo && o["bot"]["objective_running"] != true && !self.frozen() {
+        if !awake
+            && solo
+            && o["bot"]["objective_running"] != true
+            && !self.frozen()
+            && !list(&offers["actions"])
+                .iter()
+                .any(|a| a["action"] == "travel")
+        {
             self.strategy(&offers)?;
         }
         self.schedule_plan(&o)?;
@@ -141,6 +156,7 @@ impl Worker {
 
     fn decide(&mut self, o: Value, awake: bool) -> Result<()> {
         let b = bot(&o);
+        let travel = list(&o["actions"]).iter().all(|a| a["action"] == "travel");
         let ctx = context(&o)?;
         let mut stats = policy(&self.db, b, &ctx)?.actions;
         stats.retain(|key, _| offered(&o, key));
@@ -155,7 +171,7 @@ impl Worker {
         let mut memory = json!({"operator_advice":self.supervisor().advice(b)?,"actions":stats,"strategy_hypothesis":strategy});
         let items = list(&o["actions"]);
         let mut allowed = items.iter().map(|a| text(&a["id"])).collect::<Vec<_>>();
-        if self.combined() {
+        if self.combined() && !travel {
             memory["episodes"] = json!(self.facts(&o, 6)?);
             let compatible = combined::allowed_actions(&o, &memory);
             allowed.retain(|k| compatible.contains(*k));
@@ -180,6 +196,9 @@ impl Worker {
             );
         }
         let data = json!({"decision_id":decision_id,"awake":awake,"memory":memory,"allowed":allowed,"context":ctx});
+        if travel {
+            return self.select(&o, &data, &Value::Null);
+        }
         if let [only] = items {
             return self.select(&o, &data, &json!({"candidate_id":only["id"]}));
         }
@@ -212,21 +231,24 @@ impl Worker {
             .filter_map(Value::as_str)
             .collect::<HashSet<_>>();
         let items = list(&o["actions"]);
-        let (proposed, mut source) = if answer.is_null() && awake {
-            let Some(key) = fallback(o, &allowed) else {
-                return Ok(());
+        let (proposed, mut source) =
+            if answer.is_null() && items.first().is_some_and(|a| a["action"] == "travel") {
+                (text(&items[0]["id"]), "local_policy")
+            } else if answer.is_null() && awake {
+                let Some(key) = fallback(o, &allowed) else {
+                    return Ok(());
+                };
+                (key, "local_policy")
+            } else {
+                (
+                    text(&answer["candidate_id"]),
+                    if items.len() == 1 {
+                        "single_candidate_rule"
+                    } else {
+                        "model"
+                    },
+                )
             };
-            (key, "local_policy")
-        } else {
-            (
-                text(&answer["candidate_id"]),
-                if items.len() == 1 {
-                    "single_candidate_rule"
-                } else {
-                    "model"
-                },
-            )
-        };
         let decision = &data["decision_id"];
         self.emit(b,"decision",json!({"decision_id":decision,"phase":"model_proposed","candidate":proposed,"source":source}),None);
         let veto = if !allowed.contains(proposed) || !offered(o, proposed) {
@@ -257,11 +279,16 @@ impl Worker {
         let mut selection = Value::Null;
         if !self.frozen()
             && (self.cfg["learning"] == true || o["autonomous"] == true)
-            && proposed.starts_with("hunt:")
+            && (proposed.starts_with("hunt:") || travel::destination(proposed).is_some())
         {
+            let kind = if proposed.starts_with("hunt:") {
+                "hunt"
+            } else {
+                "travel"
+            };
             let alternatives = items
                 .iter()
-                .filter(|a| a["action"] == "hunt" && allowed.contains(text(&a["id"])))
+                .filter(|a| a["action"] == kind && allowed.contains(text(&a["id"])))
                 .map(|a| text(&a["id"]))
                 .collect::<Vec<_>>();
             let preferred = (source != "local_policy").then_some(proposed);
