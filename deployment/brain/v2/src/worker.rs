@@ -8,6 +8,7 @@ mod lifecycle;
 mod model;
 mod native_run;
 mod state;
+mod survival;
 use crate::{
     native::{NativeHost, Stops, SupervisedNative},
     operator::OperatorRequest,
@@ -167,6 +168,7 @@ struct Arrival {
 }
 
 struct Live {
+    pressure: survival::Pressure,
     arrival: Option<Arrival>,
     snapshot: Value,
     seen: f64,
@@ -374,8 +376,18 @@ impl Worker {
             order: Value::Null,
             decision: None,
             arrival: None,
+            pressure: survival::Pressure::default(),
         });
         let arrival = live.arrival.take();
+        if o["bot"]["alive"] != true
+            || o["autonomous"] != true
+            || ["lease", "objective_generation"]
+                .iter()
+                .any(|k| live.snapshot[*k] != o[*k])
+            || live.snapshot["bot"]["position"][2] != o["bot"]["position"][2]
+        {
+            live.pressure = survival::Pressure::default();
+        }
         live.seen = now;
         live.snapshot = o.clone();
         if self.supervised() {
@@ -434,6 +446,8 @@ impl Worker {
             );
         }
         if self.supervisor().managed(b)? && o["autonomous"] == true && o["party"].is_null() {
+            self.live.get_mut(&b).ok_or("missing live bot")?.pressure =
+                survival::Pressure::default();
             return Ok(());
         }
         self.schedule(o, awake, arrival)

@@ -252,6 +252,7 @@ mod tests {
                 order: Value::Null,
                 decision: None,
                 arrival: None,
+                pressure: survival::Pressure::default(),
             },
         );
         let mut packet = [0; MAX_PACKET];

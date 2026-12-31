@@ -406,6 +406,7 @@ mod tests {
             order: json!("order"),
             decision: None,
             arrival: None,
+            pressure: survival::Pressure::default(),
         };
         assert!(!stale_order(&o, &m, &live));
         live.order = json!("new");
