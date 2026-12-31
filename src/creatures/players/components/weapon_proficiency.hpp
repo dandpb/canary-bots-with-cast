@@ -18,6 +18,7 @@ enum class BosstiaryRarity_t : uint8_t;
 class Monster;
 class Player;
 class ValueWrapper;
+class KVPrefixBatch;
 
 struct WeaponProficiencyData;
 struct Proficiency;
@@ -32,7 +33,8 @@ public:
 
 	void load();
 	void save(uint16_t weaponId) const;
-	bool saveAll() const;
+	static std::string keyPrefix(uint32_t guid);
+	bool saveAll(const KVPrefixBatch* keys = nullptr) const;
 	[[nodiscard]] std::vector<uint16_t> getTrackedWeaponIds() const;
 
 	static WeaponProficiencyData deserialize(const ValueWrapper &val);

@@ -245,6 +245,72 @@ namespace botbrain {
 
 	enum class RetreatPath { Unavailable, Blocked, Approach, Complete };
 
+	// Shared return corridor of hunts 2068, 2078, 2079 and 2085. The lift
+	// is not a walkable leg. Only stage three of The New Frontier lands
+	// on the floor connected to the Farmine temple.
+	struct FarmineReturn {
+		enum class Stage { None, EastRamp, Ridge, WestRamp, Lift, Boarded, Door, Failed };
+		static constexpr uint32_t quest = 42701;
+		static constexpr uint16_t action = 30002;
+		static constexpr RetreatWaypoint temple { 33023, 31521, 11 };
+		static constexpr RetreatWaypoint platform { 32993, 31547, 4 };
+		static constexpr RetreatWaypoint landing { 33061, 31527, 10 };
+		Stage stage = Stage::None;
+		int64_t deadline = 0;
+
+		static bool near(const RetreatWaypoint &at, const RetreatWaypoint &point, int radius = 0) {
+			return at.z == point.z && routeDistance(at, point) <= radius;
+		}
+
+		static Stage entry(const RetreatWaypoint &at, const RetreatWaypoint &home, int32_t progress) {
+			if (!near(home, temple)) return Stage::None;
+			if (near(at, landing, 1)) return Stage::Door;
+			if (progress < 19) return Stage::None;
+			// Allow a fresh retreat between the authored nodes too. Keep the
+			// bends narrow so unrelated paths stay on the normal planner.
+			if (near(at, { 33026, 31548, 5 }, 2) || near(at, { 33023, 31549, 5 }, 1)
+			    || near(at, { 33020, 31551, 5 }, 2) || near(at, { 33018, 31554, 5 }, 1)
+			    || near(at, { 33014, 31556, 5 }, 2)) return Stage::EastRamp;
+			if (near(at, { 33013, 31554, 4 }, 2) || near(at, { 33008, 31554, 4 }, 2)) return Stage::Ridge;
+			if (near(at, { 33006, 31557, 5 }, 2)) return Stage::WestRamp;
+			if (near(at, { 33003, 31558, 4 }, 2) || near(at, { 33001, 31555, 4 }, 1)
+			    || near(at, { 32998, 31555, 4 }, 2) || near(at, { 32997, 31552, 4 }, 1)
+			    || near(at, { 32995, 31549, 4 }, 2) || near(at, platform, 1)) return Stage::Lift;
+			return Stage::None;
+		}
+
+		// Never infer a floor change from a successful action or an empty walk queue.
+		Stage observe(const RetreatWaypoint &at, int64_t now) {
+			const auto prior = stage;
+			if (deadline && now >= deadline) return stage = Stage::Failed;
+			switch (stage) {
+				case Stage::EastRamp:
+					if (at.z != 5) stage = near(at, { 33013, 31554, 4 }, 1) ? Stage::Ridge : Stage::Failed;
+					break;
+				case Stage::Ridge:
+					if (at.z != 4) stage = near(at, { 33008, 31555, 5 }, 1) ? Stage::WestRamp : Stage::Failed;
+					break;
+				case Stage::WestRamp:
+					if (at.z != 5) stage = near(at, { 33003, 31558, 4 }, 1) ? Stage::Lift : Stage::Failed;
+					break;
+				case Stage::Lift:
+					if (at.z != 4) stage = Stage::Failed;
+					break;
+				case Stage::Boarded:
+					stage = near(at, landing) ? Stage::Door : Stage::Failed;
+					break;
+				case Stage::Door:
+					if (at.z != 10 || at.x < 33060 || at.x > 33062 || at.y < 31526 || at.y > 31531) stage = Stage::Failed;
+					else if (at.y >= 31530) stage = Stage::None;
+					break;
+				default:
+					break;
+			}
+			if (!deadline || prior != stage) deadline = now + 30000;
+			return stage;
+		}
+	};
+
 	// Queue consumption is not proof of motion. Allow small combat jitter and
 	// leave enough time between retries for the shared wide-search cooldown.
 	struct RetreatProgress {

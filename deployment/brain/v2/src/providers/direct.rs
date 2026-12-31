@@ -116,8 +116,20 @@ impl Direct {
         }
         Ok(request.json(body).build()?)
     }
-    fn post(&self, endpoint: &str, body: &Value, timeout: Duration) -> Result<Value> {
-        let request = self.build(endpoint, body, timeout)?;
+    fn post(
+        &self,
+        endpoint: &str,
+        body: &Value,
+        reservation_id: &str,
+        timeout: Duration,
+    ) -> Result<Value> {
+        let mut request = self.build(endpoint, body, timeout)?;
+        if !self.google {
+            request.headers_mut().insert(
+                "x-client-request-id",
+                HeaderValue::from_str(reservation_id)?,
+            );
+        }
         let response = self.client.execute(request).map_err(|e| {
             if e.is_timeout() {
                 "provider deadline"
@@ -195,7 +207,7 @@ impl Transport for Direct {
         &self,
         endpoint: &str,
         body: &Value,
-        _reservation_id: &str,
+        reservation_id: &str,
         timeout: Duration,
     ) -> Result<Value> {
         let mut trace = if self.google {
@@ -203,7 +215,7 @@ impl Transport for Direct {
         } else {
             tracing::model_call(endpoint, body)
         };
-        let result = self.post(endpoint, body, timeout);
+        let result = self.post(endpoint, body, reservation_id, timeout);
         match &result {
             Ok(data) if self.google => trace.output(&json!({"usage":data["usage"]})),
             Ok(data) => trace.output(data),

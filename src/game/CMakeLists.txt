@@ -4,6 +4,7 @@ target_sources(
             camera_catalog.cpp
             camera_catalog.hpp
             functions/game_reload.cpp
+            forge_candidates.hpp
             game.cpp
             game_bot_market.cpp
             bank/bank.cpp

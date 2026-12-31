@@ -51,9 +51,13 @@ public:
 	}
 
 	void collectGarbage() const;
+	void requestGarbageCollection();
+	void stepGarbageCollection();
 
 private:
 	void executeTimerEvent(uint32_t eventIndex);
+	uint8_t pendingGarbageCycles = 0;
+	mutable bool collecting = false;
 
 	std::unordered_map<uint32_t, LuaTimerEventDesc> timerEvents;
 	uint32_t lastEventTimerId = 1;

@@ -8,6 +8,7 @@
  */
 
 #include "kv/kv.hpp"
+#include "kv/kv_prefix_batch.hpp"
 
 #include "lib/di/container.hpp"
 #include "database/database.hpp"
@@ -115,6 +116,17 @@ std::unordered_set<std::string> KVStore::keys(const std::string &prefix /*= ""*/
 	}
 
 	return keys;
+}
+
+bool KVStore::collectKeys(KVPrefixBatch &batch) {
+	// Match keys()'s union of non-deleted memory entries and persisted names.
+	// Database reads must never run under the cache mutex.
+	if (!loadPrefixes(batch)) return false;
+	std::scoped_lock lock(mutex_);
+	for (const auto &[key, entry] : store_) {
+		if (!entry.first.isDeleted()) batch.match(key);
+	}
+	return true;
 }
 
 void KV::remove(const std::string &key) {
