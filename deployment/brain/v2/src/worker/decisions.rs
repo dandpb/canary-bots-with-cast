@@ -218,12 +218,6 @@ impl Worker {
                 return Ok(());
             }
         }
-        if arrival_hunt {
-            allowed.retain(|id| id.starts_with("hunt:"));
-            if allowed.is_empty() {
-                return Ok(());
-            }
-        }
         let decision_id = id();
         if self.recorder.is_some() || self.supervised() {
             let mut observation = o.clone();
@@ -241,6 +235,8 @@ impl Worker {
             );
         }
         let data = json!({"decision_id":decision_id,"awake":awake,"memory":memory,"allowed":allowed,"context":ctx,"arrival_hunt":arrival_hunt});
+        // The local fallback ranks only admitted IDs. An operator's stock
+        // minimum can make resupply the only legal action after a voyage.
         if travel || arrival_hunt {
             return self.select(&o, &data, &Value::Null);
         }

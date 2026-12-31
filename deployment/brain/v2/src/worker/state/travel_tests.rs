@@ -334,3 +334,58 @@ fn travel_arrival_respects_veto_and_an_operator_pause() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn travel_arrival_respects_a_higher_operator_stock_minimum() -> Result<()> {
+    for forbid_buy in [false, true] {
+        let root = tempfile::tempdir()?;
+        let mut w = fixture(root.path())?;
+        w.cfg["brain_policy"] = "combined".into();
+        let peer = UnixDatagram::bind(&w.endpoint.peer)?;
+        peer.set_nonblocking(true)?;
+        sail_to_farmine(&mut w, &peer)?;
+        let advice = if forbid_buy {
+            "Para todas as caças são necessárias 25 poções. Não compre poções."
+        } else {
+            "Para todas as caças são necessárias 25 poções."
+        };
+        put(
+            &w.db,
+            "guidance",
+            "stock",
+            &json!({"bot":7,"text":advice,"at":wall()}),
+        )?;
+        let mut o = farmine();
+        o["bot"]["potions"] = 22.into();
+        o["actions"][3]["description"] = concat!(
+            "Guide a prudent party hunt: Stone Golem Farmine ",
+            "(lvl 50-200, dist 6, same floor, targets: Stone Golem)"
+        )
+        .into();
+        o["actions"][4]["description"] = concat!(
+            "Guide a prudent party hunt: Farmine Gozzlers ",
+            "(lvl 150-200, dist 6, same floor, targets: Gozzler)"
+        )
+        .into();
+        o["actions"].as_array_mut().unwrap().push(
+            json!({"id":"resupply","action":"resupply","description":"restock","ttl_ms":5000}),
+        );
+        let memory = json!({"operator_advice":w.supervisor().advice(7)?});
+        assert_eq!(
+            combined::allowed_actions(&o, &memory),
+            HashSet::from([if forbid_buy { "continue" } else { "resupply" }.to_owned()])
+        );
+        w.packet(o)?;
+        assert!(w.tasks.is_empty());
+        if forbid_buy {
+            assert_eq!(
+                peer.recv(&mut [0; MAX_PACKET]).unwrap_err().kind(),
+                std::io::ErrorKind::WouldBlock
+            );
+        } else {
+            let intent = receive(&peer)?;
+            assert_eq!(intent["candidate_id"], "resupply");
+        }
+    }
+    Ok(())
+}
