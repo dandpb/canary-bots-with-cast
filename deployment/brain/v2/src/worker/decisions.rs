@@ -84,6 +84,31 @@ fn fallback<'a>(o: &'a Value, allowed: &HashSet<&str>) -> Option<&'a str> {
     })
 }
 
+impl Arrival {
+    pub(super) fn ready(&self, o: &Value) -> bool {
+        let bot = &o["bot"];
+        mono() < self.expires
+            && self.world == o["world"]
+            && self.generation == o["objective_generation"]
+            && self.town == bot["town_id"]
+            && o["party"].is_null()
+            && o["autonomous"] == true
+            && bot["objective_running"] == false
+            && bot["objective"] == "follow"
+            && matches!(text(&bot["state"]), "IDLE" | "DWELLING")
+            && number(&bot["health"]) >= 80
+            && number(&bot["potions"]) >= 10
+            && list(&o["messages"]).is_empty()
+            && list(&o["nearby"]).is_empty()
+            && list(&o["actions"]).iter().any(|a| a["action"] == "hunt")
+            && !list(&o["actions"]).iter().any(|a| {
+                a["action"] == "target"
+                    || a["action"] == "travel"
+                    || a["action"] == "resupply" && number(&bot["potions"]) < 20
+            })
+    }
+}
+
 impl Worker {
     pub(super) fn automatic(&self, o: Value, awake: bool) -> Value {
         if awake && o["bot"]["objective_running"] == true {
@@ -102,7 +127,12 @@ impl Worker {
         automatic_offers(o, awake, guide)
     }
 
-    pub(super) fn schedule(&mut self, o: Value, awake: bool) -> Result<()> {
+    pub(super) fn schedule(
+        &mut self,
+        o: Value,
+        awake: bool,
+        arrival: Option<Arrival>,
+    ) -> Result<()> {
         let b = bot(&o);
         for m in list(&o["messages"]) {
             if authorized(&o, m) {
@@ -125,7 +155,15 @@ impl Worker {
         // Deduplicate the admitted actions: the native list can remain
         // unchanged when a safe arrival guard expires or danger returns.
         let offers = self.supervisor().offers(&o, false)?;
-        if !awake
+        let arrival_hunt = !awake
+            && arrival.is_some_and(|a| a.ready(&offers))
+            && self.supervisor().state(b)?["automatic"] != false
+            && !["operator", "dialogue", "replan", "decision"]
+                .iter()
+                .any(|k| self.tasks.contains_key(&(b, *k)))
+            && get::<Value>(&self.db, "plan", &b.to_string())?.is_none();
+        if !arrival_hunt
+            && !awake
             && solo
             && o["bot"]["objective_running"] != true
             && !self.frozen()
@@ -140,9 +178,10 @@ impl Worker {
         let now = mono();
         let live = self.live.get_mut(&b).ok_or("missing live bot")?;
         if self.tasks.contains_key(&(b, "decision"))
-            || live.decision.as_ref().is_some_and(|(previous, time)| {
-                now - *time < if *previous == current { 60. } else { 0.5 }
-            })
+            || !arrival_hunt
+                && live.decision.as_ref().is_some_and(|(previous, time)| {
+                    now - *time < if *previous == current { 60. } else { 0.5 }
+                })
         {
             return Ok(());
         }
@@ -151,10 +190,10 @@ impl Worker {
         if snapshot.is_null() {
             return Ok(());
         }
-        self.decide(snapshot, awake)
+        self.decide(snapshot, awake, arrival_hunt)
     }
 
-    fn decide(&mut self, o: Value, awake: bool) -> Result<()> {
+    fn decide(&mut self, o: Value, awake: bool, arrival_hunt: bool) -> Result<()> {
         let b = bot(&o);
         let travel = list(&o["actions"]).iter().all(|a| a["action"] == "travel");
         let ctx = context(&o)?;
@@ -179,6 +218,12 @@ impl Worker {
                 return Ok(());
             }
         }
+        if arrival_hunt {
+            allowed.retain(|id| id.starts_with("hunt:"));
+            if allowed.is_empty() {
+                return Ok(());
+            }
+        }
         let decision_id = id();
         if self.recorder.is_some() || self.supervised() {
             let mut observation = o.clone();
@@ -195,8 +240,8 @@ impl Worker {
                 None,
             );
         }
-        let data = json!({"decision_id":decision_id,"awake":awake,"memory":memory,"allowed":allowed,"context":ctx});
-        if travel {
+        let data = json!({"decision_id":decision_id,"awake":awake,"memory":memory,"allowed":allowed,"context":ctx,"arrival_hunt":arrival_hunt});
+        if travel || arrival_hunt {
             return self.select(&o, &data, &Value::Null);
         }
         if let [only] = items {
@@ -234,7 +279,7 @@ impl Worker {
         let (proposed, mut source) =
             if answer.is_null() && items.first().is_some_and(|a| a["action"] == "travel") {
                 (text(&items[0]["id"]), "local_policy")
-            } else if answer.is_null() && awake {
+            } else if answer.is_null() && (awake || data["arrival_hunt"] == true) {
                 let Some(key) = fallback(o, &allowed) else {
                     return Ok(());
                 };

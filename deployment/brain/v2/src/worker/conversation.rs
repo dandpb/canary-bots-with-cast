@@ -405,6 +405,7 @@ mod tests {
             awake: false,
             order: json!("order"),
             decision: None,
+            arrival: None,
         };
         assert!(!stale_order(&o, &m, &live));
         live.order = json!("new");

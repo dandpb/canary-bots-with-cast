@@ -378,6 +378,30 @@ impl Worker {
             )?;
             e["reward"] = json!(reward);
         }
+        // A late query may confirm a past voyage. Correlate the original
+        // intent now and check its accepted generation on the next packet.
+        let arrival = if status == "completed"
+            && e["reward"].is_number()
+            && let Some(town) = travel::destination(&candidate)
+            && let Some(pending) = get::<Value>(&tx, "pending", action)?
+            && let intent = &pending["intent"]
+            && intent["candidate_id"] == candidate
+            && ["bot_id", "world", "action_id"]
+                .iter()
+                .all(|k| intent[*k] == o[*k])
+            && let Some(generation) = intent["objective_generation"]
+                .as_u64()
+                .and_then(|n| n.checked_add(1))
+        {
+            Some(Arrival {
+                world: text(&o["world"]).into(),
+                town,
+                generation,
+                expires: mono() + 5.,
+            })
+        } else {
+            None
+        };
         put(&tx, "episode", action, &e)?;
         self.supervisor().outcome(&o)?;
         if terminal {
@@ -419,6 +443,11 @@ impl Worker {
             put(&tx, "pending", action, &pending)?;
         }
         tx.commit()?;
+        if let Some(arrival) = arrival
+            && let Some(live) = self.live.get_mut(&b)
+        {
+            live.arrival = Some(arrival);
+        }
         if terminal
             && !self.frozen()
             && e["tool_call"]
@@ -567,6 +596,7 @@ mod tests {
                 awake: false,
                 order: Value::Null,
                 decision: None,
+                arrival: None,
             },
         );
         let propose = |worker: &mut Worker, key: &str, candidate: &str| {
@@ -722,6 +752,7 @@ mod tests {
                         awake: case == "awake",
                         order: Value::Null,
                         decision: None,
+                        arrival: None,
                     },
                 );
             }

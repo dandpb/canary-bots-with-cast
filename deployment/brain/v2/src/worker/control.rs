@@ -251,6 +251,7 @@ mod tests {
                 awake: false,
                 order: Value::Null,
                 decision: None,
+                arrival: None,
             },
         );
         let mut packet = [0; MAX_PACKET];

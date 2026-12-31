@@ -201,3 +201,136 @@ fn travel_replay_keeps_the_origin_and_learns_failure_once() -> Result<()> {
     );
     Ok(())
 }
+
+fn farmine() -> Value {
+    let mut o = issavi();
+    o["sequence"] = 3.into();
+    o["objective_generation"] = 2.into();
+    o["lease"] = "arrived".into();
+    o["bot"]["town_id"] = 12.into();
+    o["bot"]["position"] = json!([33023, 31521, 11]);
+    o["actions"][3] = json!({"id":"hunt:1223","action":"hunt","description":"Golem","ttl_ms":1500});
+    o["actions"][4] =
+        json!({"id":"hunt:2090","action":"hunt","description":"Gozzlers","ttl_ms":1500});
+    o
+}
+
+fn sail_to_farmine(w: &mut Worker, peer: &UnixDatagram) -> Result<Value> {
+    let mut start = issavi();
+    start["actions"].as_array_mut().unwrap().pop();
+    w.packet(start.clone())?;
+    let intent = receive(peer)?;
+    assert_eq!(intent["candidate_id"], "travel:12");
+    let mut receipt = json!({"type":"outcome","world":"local","action_id":intent["action_id"],"bot_id":7,
+        "status":"accepted","reason":"objective_started","metrics":{}});
+    w.packet(receipt.clone())?;
+    start["sequence"] = 2.into();
+    start["objective_generation"] = 2.into();
+    start["lease"] = "arrived".into();
+    start["bot"]["objective_running"] = true.into();
+    start["bot"]["objective"] = "travel".into();
+    start["bot"]["state"] = "TRAVELING".into();
+    start["actions"].as_array_mut().unwrap().truncate(3);
+    w.live.get_mut(&7).unwrap().decision.as_mut().unwrap().1 -= 1.;
+    w.packet(start)?;
+    receipt["status"] = "completed".into();
+    receipt["reason"] = "hunt_available".into();
+    receipt["metrics"] = json!({"travel_origin":22,"travel_destination":12,
+        "hunt_options":2,"progress":1,"elapsed_seconds":45,"danger":0});
+    w.packet(receipt.clone())?;
+    Ok(receipt)
+}
+
+#[test]
+fn travel_arrival_chooses_one_hunt_locally_despite_fake_continue() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let mut w = fixture(root.path())?;
+    let peer = UnixDatagram::bind(&w.endpoint.peer)?;
+    peer.set_nonblocking(true)?;
+    let receipt = sail_to_farmine(&mut w, &peer)?;
+    w.live.get_mut(&7).unwrap().decision.as_mut().unwrap().1 -= 1.;
+    let o = farmine();
+    w.packet(o.clone())?;
+    assert!(
+        w.tasks.is_empty(),
+        "shouldn't need a provider after confirmed arrival"
+    );
+    let hunt = receive(&peer)?;
+    assert!(matches!(
+        text(&hunt["candidate_id"]),
+        "hunt:1223" | "hunt:2090"
+    ));
+    let ep = get::<Value>(&w.db, "episode", text(&hunt["action_id"]))?.unwrap();
+    assert_eq!(
+        ep["selection"]["offered"],
+        json!(["hunt:1223", "hunt:2090"])
+    );
+    assert_eq!(ep["context"], "v1:3:4:1:11:257:246");
+    w.packet(receipt)?;
+    w.packet(o)?;
+    assert!(peer.recv(&mut [0; MAX_PACKET]).is_err());
+    Ok(())
+}
+
+#[test]
+fn travel_arrival_requires_matching_safe_context_and_expires() {
+    let mut arrival = Arrival {
+        world: "local".into(),
+        town: 12,
+        generation: 2,
+        expires: mono() + 5.,
+    };
+    assert!(arrival.ready(&farmine()));
+    for (path, value) in [
+        ("/world", json!("another")),
+        ("/objective_generation", json!(3)),
+        ("/bot/town_id", json!(17)),
+        ("/bot/health", json!(79)),
+        ("/bot/potions", json!(9)),
+        ("/bot/state", json!("TRAVELING")),
+        ("/bot/objective_running", json!(true)),
+        ("/bot/objective", json!("hold")),
+        ("/messages", json!([{"id":"wait"}])),
+        ("/nearby", json!([{"id":1}])),
+        ("/party", json!({"leader_id":1})),
+        ("/actions", json!([])),
+    ] {
+        let mut o = farmine();
+        *o.pointer_mut(path).unwrap() = value;
+        assert!(!arrival.ready(&o), "{path}");
+    }
+    arrival.expires = mono();
+    assert!(!arrival.ready(&farmine()));
+}
+
+#[test]
+fn travel_arrival_respects_veto_and_an_operator_pause() -> Result<()> {
+    for paused in [true, false] {
+        let root = tempfile::tempdir()?;
+        let mut w = fixture(root.path())?;
+        let peer = UnixDatagram::bind(&w.endpoint.peer)?;
+        peer.set_nonblocking(true)?;
+        sail_to_farmine(&mut w, &peer)?;
+        put(
+            &w.db,
+            "supervision",
+            "7",
+            &json!({
+               "paused":paused,"phase":if paused {"paused"} else {"idle"},
+               "next_hold":wall()+100., "avoided":{"hunt:1223":{"until":wall()+300.}}
+            }),
+        )?;
+        w.packet(farmine())?;
+        assert!(w.live[&7].arrival.is_none());
+        if paused {
+            assert!(peer.recv(&mut [0; MAX_PACKET]).is_err());
+        } else {
+            let hunt = receive(&peer)?;
+            assert_eq!(hunt["candidate_id"], "hunt:2090");
+            let ep = get::<Value>(&w.db, "episode", text(&hunt["action_id"]))?.unwrap();
+            assert_eq!(ep["selection"]["offered"], json!(["hunt:2090"]));
+        }
+        assert!(w.tasks.is_empty());
+    }
+    Ok(())
+}
