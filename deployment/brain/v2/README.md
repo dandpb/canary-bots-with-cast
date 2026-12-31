@@ -15,6 +15,14 @@ The last two programs print private data including leases. Never forward their o
 
 Direct providers use Rust HTTP clients for OpenAI Decisions and Responses and Google Decisions. Existing reporting labels ending in SDK are retained for comparison with older records. The optional LiteLLM gateway and its plug-in run outside the worker. The image embeds the shared dashboard assets and capture Lua script. Python tests and host operations scripts are outside the image.
 
+## Autonomous travel for a solo explorer
+
+The Rust worker announces `travel_v1` in its heartbeat. The game offers `travel:<town_id>` only to the configured explorer with native fallback enabled. The explorer must be idle and safe at the local temple. A hunt compatible with the explorer's level and vocation keeps the explorer in town even if another player has temporarily claimed the route. A destination needs boat connections and at least one available hunt passing the route checks from its temple.
+
+The worker chooses among the offered towns locally. Its policy groups previous trips by origin town, vocation and 50-level band. A missed departure, a blocked route or an arrival without an available hunt earns zero on a failed trip. A cancellation earns no sample. A confirmed `hunt_available` receipt scores the number of options (up to two), travel time and danger. Subsequent combat and XP belong to a separate hunt episode. An observation of the native travel state alone cannot demonstrate a learned choice.
+
+For rehearsal, start an idle solo knight below level 500 at the Issavi temple with learning enabled and the fake provider. Check the offered towns, accepted action, departure at the dock, arrival at the destination temple and an available hunt there. Verify a single update to the travel policy per completed trip. Repeat with a compatible local hunt, an explicit hold and an occupied destination to exercise the guards.
+
 ## Reconciling provider timeouts
 
 A late response with valid usage settles its cost even though the decision expires. A recording failure before dispatch settles at zero. After dispatch, missing or invalid usage keeps the entire reservation against the cap, even after restart or month rollover. This Rust version retains open request diagnostics when pruning history. Before rolling back to an older worker, preserve a private snapshot. Earlier versions may prune diagnostics while a reservation remains open.
