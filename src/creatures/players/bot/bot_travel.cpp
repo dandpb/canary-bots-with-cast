@@ -101,11 +101,12 @@ void BotEngine::stepBrainTravel(BotState &bot) {
 		finishBrain(bot, "completed", "travel_arrived");
 		return;
 	}
-	if (at != bot.currentPos || !player->listWalkDir.empty() || bot.pendingWalkPauseEventId) return;
 	const Position goal = landed ? town->getTemplePosition() : brainBoat(travelPositions_, session.travelOrigin);
 	if (!goal.x || !goal.y) return fail();
 	const bool docked = !landed && at.z == goal.z && Position::getDiagonalDistance(at, goal) <= 2;
+	// Observe departures even while the walker is busy or its position is stale.
 	if (session.travelBoardAt > 0 && !docked) return fail();
+	if (at != bot.currentPos || !player->listWalkDir.empty() || bot.pendingWalkPauseEventId) return;
 	if (!docked) {
 		if (now - session.lastMove < 500) return;
 		session.lastMove = now;

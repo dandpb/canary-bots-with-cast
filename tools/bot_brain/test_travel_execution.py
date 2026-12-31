@@ -163,12 +163,15 @@ struct Trip {
         engine.stepBrainTravel(bot);
         assert(engine.goal==portA && game.transfers==0);
     }
-    void atDock() {
+    void startBoarding() {
         depart();
         now+=1000;
         bot.arrive(portA);
         engine.stepBrainTravel(bot);
         assert(game.greetings==1 && !game.transfers);
+    }
+    void atDock() {
+        startBoarding();
         now+=2999; engine.stepBrainTravel(bot);
         assert(game.transfers==0);
         ++now;
@@ -214,6 +217,23 @@ int main() {
       assert(!game.transfers && t.engine.status=="failed"); }
     { Trip t;t.atDock();t.bot.arrive(issavi);t.engine.stepBrainTravel(t.bot);
       assert(!game.transfers && t.engine.status=="failed"); }
+    // A real departure invalidates the wait even if the walker is busy or
+    // the cached bot position still says docked. Returning at 3 s cannot board.
+    for (int gate : {0,1,2}) {
+        Trip t; t.startBoarding();
+        now+=1000;
+        t.bot.player->pos.x+=3;
+        if (gate!=2) t.bot.currentPos=t.bot.player->pos;
+        if (gate==0) t.bot.player->listWalkDir={1};
+        if (gate==1) t.bot.pendingWalkPauseEventId=1;
+        t.engine.stepBrainTravel(t.bot);
+        t.bot.player->listWalkDir.clear();
+        t.bot.pendingWalkPauseEventId=0;
+        t.bot.arrive(portA);
+        now+=2000;
+        if (t.engine.status.empty()) t.engine.stepBrainTravel(t.bot);
+        assert(!game.transfers && t.engine.status=="failed" && !t.s.travelBoardAt);
+    }
     { Trip t;t.atDock();t.engine.unsafe=true;t.engine.stepBrainTravel(t.bot);
       assert(!game.transfers && t.engine.status=="failed"); }
     { Trip t;t.atDock();game.succeeds=false;t.engine.stepBrainTravel(t.bot);
