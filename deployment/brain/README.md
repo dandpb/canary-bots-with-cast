@@ -431,3 +431,50 @@ at least 0.70. Other actions, uncertain answers and proxy failures defer to the
 existing route. Budget denial stops the request. The controller and game retain
 authority, freshness and eligibility checks. No autonomous or tactical decisions
 use this classifier. Run `python -m pytest -q tests/test_decision2.py` in this directory.
+
+### Venore stress replay (isolated, before Port Hope integration)
+
+Revision `18e79d426` was compared with the summit route at `f4f6b3c11`
+and worker at `c3034bd77`. Both rounds used an isolated real map and
+server with a fake general decision provider. No operator selected retreat.
+The matrix is one exposure per origin and profile, not a survival guarantee.
+For a deterministic local regression, run
+`python3 tools/bot_brain/test_navigation_objective.py` with
+`CANARY_TEST_INCLUDE` pointing to the nlohmann include root, then
+`python3 tools/bot_brain/test_movement.py` from the repository root.
+These tests simulate engine boundaries and do not replay the live matrix.
+
+To reproduce the exposure design in a disposable lab, start from an accepted
+solo hunt 403 with a level 161 knight (2,585 HP). In order, use floor 4 at
+x=33072 with y=32170 through 32172, then x=33073 with y=32170 through
+32173. Apply the starting HP before placement and once at placement.
+Keep three ramp approaches and the upper landing guarded for 12 seconds.
+Keep native healing and item cooldowns. Apply 12 direct hits even if
+retreat has begun. Regular hits are 200 ms apart. A burst uses 100 ms
+intervals up to 600 ms, then 200 ms intervals from 1,400 through 2,400 ms.
+
+| Inventory | Regular profiles (start HP %, damage per hit) | Burst profiles |
+| --- | --- | --- |
+| Empty, both knight potion thresholds zero | 30 with 52, 78 or 104 HP and 55 with 104 HP | 30 or 55 with 104 HP |
+| Empty, automatic replacement enabled | 30 with 52, 78 or 104 HP and 55 with 104 HP | None |
+| 40 potions | 30 with 104 HP | None |
+
+Follow accepted retreats to their terminal receipts. Record no retreat
+separately after 25 seconds. Reset only between exposures. Shop failures
+and contested hunts required fresh copies for unstarted cases. Minimum
+HP is sampled, including pre-heal and pre-potion logs, not continuous.
+
+| Outcome | First round | 18e79d426 |
+| --- | ---: | ---: |
+| Protected arrivals / accepted retreats | 34/37 | 68/69 |
+| Adaptive retreats | 32 | 69 |
+| No retreat in the window | 40 | 8 |
+| Observed HP below 10% | 4 | 5 |
+| Observed deaths | 0 | 0 |
+
+The earlier failures (empty without potions, 78 HP at origin 3 and 104 HP
+at origins 2 and 7) completed all 14 crossings. A different case, 104 HP
+with replacement at origin 4, stopped before crossing eight after 40 seconds
+without displacement. Six consecutive 104 HP hits from 776 HP without
+recovery leave 152 HP. Earlier retreat did not prevent this in four bursts
+and one stocked regular run. Timing and monster behavior varied across runs.

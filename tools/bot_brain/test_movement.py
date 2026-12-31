@@ -32,6 +32,9 @@ source = r'''
 #include <string>
 #include <unordered_map>
 ''' + "namespace botbrain {\n" + routes + "}\n" + r'''
+namespace fmt {
+ template<class... Args> std::string format(const char* message, Args&&...) {return message;}
+}
 static int64_t nowMs=1000;
 int64_t botMonoMs(){ return nowMs; }
 int64_t OTSYS_TIME(){ return nowMs; }
@@ -68,6 +71,7 @@ struct Session {
  std::optional<botbrain::RetreatWaypoint> alternateHome,failedArrival;
  uint32_t lastHuntScript=0;
  botbrain::FarmineReturn farmine;
+ botbrain::SummitReturn summit;
  botbrain::RetreatExit retreatExit;
  botbrain::RetreatProgress retreatProgress;
  std::optional<botbrain::PatrolRope> patrolRope;
@@ -113,6 +117,14 @@ public:
  bool brainOwns(uint32_t){return true;} bool brainSafetyPause(BotState&){return false;}
  void finishBrain(BotState&,const char* result,const char* why){status=result;reason=why;completed++;runtime.sessions[1].actionId.clear();}
  bool planScopedWalk(BotState&,const Position& at,int range){radius=range;destination=at;plans++;return plans>blockedPlans;}
+ int probes=0,attacks=0;
+ bool searched=false;
+ bool goTo(BotState&,const Position& pos,int range){destination=pos;radius=range;return true;}
+ bool goToWide(BotState&,const Position&,int,const char*,bool* ran,botbrain::RetreatPath* status){
+  ++probes;*ran=searched;*status=botbrain::RetreatPath::Blocked;return false;
+ }
+ bool tryAttackBlockingMonster(BotState&,const Position*){++attacks;return true;}
+ bool tryUseLadder(BotState&,const Position&,bool){assert(false);return false;}
  bool goToWithDoors(BotState&,const Position&,int){plans++;return true;}
  bool tryFollowLeaderTrail(BotState&,std::shared_ptr<Player>){return false;}
  void castLog(BotState&,const std::string&){}
@@ -198,6 +210,24 @@ void testPatrolRope(){
  }
 }
 int main(){
+ // The eighth Venore crossing can stall with a nonempty walk queue.
+ // A deferred search grants no attack, and retries never renew the deadline.
+ {
+  BotEngine e;BotState b;auto& s=e.runtime.sessions.at(1);
+  constexpr Position home{32957,32076,7};
+  nowMs=6000;s.started=nowMs;s_plannerStuck.clear();
+  s.summit.active=true;s.summit.step=7;
+  b.currentPos=b.player->position={33084,32141,7};b.player->tile.protectedZone=false;
+  auto tick=[&](int delay){nowMs+=delay;assert(e.brainPartyMove(b,home));};
+  tick(0);b.player->listWalkDir={1,1};tick(2999);
+  assert(!e.probes && !e.attacks);
+  b.player->listWalkDir.pop_front();tick(1);
+  assert(e.probes==1 && !e.attacks && e.replans==1 && s.summit.step==7);
+  e.searched=true;tick(3000);
+  assert(e.probes==2 && e.attacks==1 && s.summit.step==7);
+  tick(34001);
+  assert(e.completed==1 && e.status=="failed" && e.reason=="return_route_unavailable");
+ }
  testPatrolRope();
  Position home{30,30,6};
  {BotEngine e;BotState b;b.player->listWalkDir={1,1};s_plannerStuck.clear();nowMs=1000;
@@ -240,7 +270,7 @@ int main(){
   const auto first=e.destination;assert(e.plans==2 && e.completed==0);
   nowMs+=500;e.brainPartyMove(b,home);
   assert(first!=e.destination && e.plans==3 && e.completed==1 && e.reason=="return_route_unavailable");}
- std::cout<<"PASS: patrol rope waits for verified landing, blocked walk recovers, progressing walk and pending pause wait, arrival stops movement\n";
+ std::cout<<"PASS: summit retry respects budget and expiry, patrol rope waits for verified landing, blocked walk recovers, progressing walk and pending pause wait, arrival stops movement\n";
 }
 '''
 with tempfile.TemporaryDirectory() as directory:
