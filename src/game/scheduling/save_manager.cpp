@@ -20,6 +20,7 @@
 #include "io/iomapserialize.hpp"
 #include "game/bank/pending_settlements.hpp"
 #include "kv/kv.hpp"
+#include "kv/kv_prefix_batch.hpp"
 #include "lib/di/container.hpp"
 #include "creatures/players/player.hpp"
 #include "utils/tools.hpp"
@@ -76,7 +77,7 @@ SaveManager &SaveManager::getInstance() {
 	return inject<SaveManager>();
 }
 
-SaveManager::SaveBatch SaveManager::captureBatch() {
+SaveManager::SaveBatch SaveManager::captureBatch(bool fenceLivePlayers) {
 	Benchmark captureTimer;
 	SaveBatch batch;
 	batch.final = finalSaving_;
@@ -96,25 +97,45 @@ SaveManager::SaveBatch SaveManager::captureBatch() {
 		}
 		for (const auto& pending : playerSaves_.snapshot()) captured.try_emplace(pending.guid, pending);
 	}
+	// Read disjoint bot scopes once on the dispatcher. The batch is borrowed
+	// only during capture, never copied into a queue entry or a worker task.
+	KVPrefixBatch proficiency;
+	const KVPrefixBatch* keys = nullptr;
+	if (fenceLivePlayers && !batch.final) {
+		Benchmark lookup;
+		for (const auto &[guid, save] : captured) {
+			if (save.player && save.player->isBotPlayer() && !save.checkpoint && !save.player->isOffline()) {
+				proficiency.request(WeaponProficiency::keyPrefix(guid));
+			}
+		}
+		if (proficiency.size() > 1) {
+			if (kv.collectKeys(proficiency)) keys = &proficiency;
+			else logger.warn("Interval proficiency lookup failed, using individual reads");
+			logger.info("[IntervalProficiency] scopes={} batched={} lookup_ms={}", proficiency.size(), keys != nullptr, lookup.duration());
+		}
+	}
+	std::vector<std::shared_future<bool>> livePlayers;
 	for (const auto& [guid, save] : captured) {
 		if (batch.final || save.logout || !save.player || save.player->isBotPlayer()) {
-			batch.players.emplace_back(enqueuePlayerSave(save), save.player ? save.player->getName() : std::to_string(guid));
+			batch.players.emplace_back(enqueuePlayerSave(save, std::nullopt, keys), save.player ? save.player->getName() : std::to_string(guid));
 		} else {
 			save.player->loginPosition = save.position;
 			batch.players.emplace_back(threadPool.submit_task([this, player = save.player] {
 				return doSavePlayer(player);
 			}).share(), save.player->getName());
+			if (fenceLivePlayers) livePlayers.push_back(batch.players.back().first);
 		}
 	}
+	// Only immutable checkpoints may outlive this dispatcher turn.
+	for (const auto &future : livePlayers) future.wait();
 	for (const auto& [_, guild] : game.getGuilds()) batch.guilds.push_back(guild);
 	logger.info("Captured {} players for server save in {} milliseconds", captured.size(), captureTimer.duration());
 	return batch;
 }
 
-bool SaveManager::saveBatch(SaveBatch batch, const std::function<bool()> &saveMotd) {
-	Benchmark timer;
+size_t SaveManager::playerFailures(const SaveBatch &batch) {
 	size_t failures = 0;
-	for (auto& [future, name] : batch.players) {
+	for (const auto& [future, name] : batch.players) {
 		try {
 			if (!future.get()) { ++failures; logger.error("Failed to durably save player {}", name); }
 		} catch (const std::exception& error) {
@@ -122,6 +143,26 @@ bool SaveManager::saveBatch(SaveBatch batch, const std::function<bool()> &saveMo
 			logger.error("Failed to durably save player {}: {}", name, error.what());
 		}
 	}
+	return failures;
+}
+
+size_t SaveManager::saveWorld(const SaveBatch &batch) {
+	size_t failures = 0;
+	Benchmark timer;
+	for (const auto& guild : batch.guilds) failures += !saveGuild(guild);
+	const auto guildMs = timer.duration();
+	timer.start();
+	failures += !saveMap(false);
+	const auto mapMs = timer.duration();
+	timer.start();
+	failures += !saveKV(false);
+	logger.info("[WorldSave] guild_ms={} map_ms={} kv_ms={} failures={}", guildMs, mapMs, timer.duration(), failures);
+	return failures;
+}
+
+bool SaveManager::saveBatch(SaveBatch batch, const std::function<bool()> &saveMotd) {
+	Benchmark timer;
+	size_t failures = playerFailures(batch);
 	if (batch.final) {
 		// Checkpoints deferred by settlement can still contribute to global KV on retry.
 		if (!failures && !finalCommitUncertain_) {
@@ -138,9 +179,7 @@ bool SaveManager::saveBatch(SaveBatch batch, const std::function<bool()> &saveMo
 		}
 	} else {
 		if (finalSaving_) return false;
-		for (const auto& guild : batch.guilds) failures += !saveGuild(guild);
-		failures += !saveMap(false);
-		failures += !saveKV(false);
+		failures += saveWorld(batch);
 	}
 	if (batch.final && finalCommitUncertain_) return false;
 	if (failures) logger.error("Server save completed with {} failed writes", failures);
@@ -178,6 +217,8 @@ bool SaveManager::saveBotStates(const BotStateCheckpoint &checkpoint, bool resto
 
 void SaveManager::beginFinalSave() {
 	finalSaving_ = true;
+	// The final save owns all retained and in-flight work via playerSaves_.
+	intervalSave_.reset();
 	finalSaveToken_ = saveReceiptToken();
 	for (auto& entry : playerSaves_.snapshot()) finalPlayers_.emplace(entry.guid, std::move(entry));
 	if (auto* engine = getBotEngineIfLoaded()) {
@@ -226,6 +267,32 @@ void SaveManager::observeFinalOutcome() {
 	}
 }
 
+bool SaveManager::scheduleIntervalSave() {
+	if (finalSaving_ || intervalSave_ || game.getGameState() != GAME_STATE_NORMAL) return false;
+	const auto start = Rotation::Clock::now();
+	auto batch = captureBatch(true);
+	// Keep the world and the captured characters at the same game tick. No worker
+	// visits a guild or the live map. Only the receipt wait moves off this turn.
+	const auto failures = saveWorld(batch);
+	batch.guilds.clear();
+	intervalSave_.emplace(IntervalSave {std::move(batch), start, failures});
+	pollIntervalSave();
+	return true;
+}
+
+void SaveManager::pollIntervalSave() {
+	if (!intervalSave_ || finalSaving_) return;
+	const auto &save = *intervalSave_;
+	for (const auto &[future, name] : save.batch.players) {
+		if (future.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
+	}
+	const auto failures = save.failures + playerFailures(save.batch);
+	const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(Rotation::Clock::now() - save.start);
+	if (failures) logger.error("Server save completed with {} failed writes", failures);
+	else logger.info("Server saved {} players in {} milliseconds", save.batch.players.size(), elapsed.count());
+	intervalSave_.reset();
+}
+
 void SaveManager::scheduleAll() {
 	if (finalSaving_) return;
 	// Dependencies are queued before the batch waiter on the FIFO worker pool.
@@ -267,11 +334,11 @@ void SaveManager::checkpointBotProgress() {
 	}
 }
 
-void SaveManager::captureCheckpoint(PlayerSave &save) {
+void SaveManager::captureCheckpoint(PlayerSave &save, const KVPrefixBatch* keys) {
 	// This runs on the dispatcher before any reactivation can mutate the object.
 	if (save.player && !save.checkpoint && !PendingSettlements::has(save.guid)) {
 		try {
-			save.checkpoint = std::make_shared<const PlayerSaveSnapshot>(IOLoginData::capturePlayerSave(save.player, save.position));
+			save.checkpoint = std::make_shared<const PlayerSaveSnapshot>(IOLoginData::capturePlayerSave(save.player, save.position, keys));
 			if (save.player->isBotPlayer()) save.progress = std::make_shared<const BotProgress>(progressOf(*save.player));
 		} catch (const std::exception& error) {
 			logger.error("Could not capture player {} checkpoint: {}", save.guid, error.what());
@@ -279,14 +346,14 @@ void SaveManager::captureCheckpoint(PlayerSave &save) {
 	}
 }
 
-std::shared_future<bool> SaveManager::enqueuePlayerSave(PlayerSave save, std::optional<Rotation::Clock::time_point> periodicStart) {
+std::shared_future<bool> SaveManager::enqueuePlayerSave(PlayerSave save, std::optional<Rotation::Clock::time_point> periodicStart, const KVPrefixBatch* keys) {
 	// A global or final save may resubmit a retained checkpoint. Its origin
 	// and timer belong to this submission, not to the previous attempt.
 	save.periodicStart = periodicStart;
 	const auto player = save.player;
 	std::optional<Player::PlayerLock> lock;
 	if (player && !save.checkpoint && !save.receipt.empty()) lock.emplace(player);
-	captureCheckpoint(save);
+	captureCheckpoint(save, keys);
 	const auto guid = save.guid;
 	auto requested = playerSaves_.request(guid, std::move(save));
 	if (requested.start) playerSavePool_.detach_task([this, guid] { runPlayerSave(guid); });

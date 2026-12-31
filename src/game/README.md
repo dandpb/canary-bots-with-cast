@@ -31,3 +31,22 @@ Coordinates the authoritative world simulation (`Game`), managing the lifecycle 
 
 ## Verification
 - See the [C++ build and test guide](../../tests/README.md#running-tests).
+
+## Forge maintenance
+
+Every ten seconds the dispatcher invalidates the ordered candidate IDs and checks both
+sets of classified monsters for dead IDs. A full quota needs no world scan. The first
+vacancy rebuilds the list from the live monster vector, even if the request comes
+from Lua or a timer between ticks. Both classifications share that snapshot until
+the next invalidation. An empty scan is final for the interval. An explicit refresh
+still builds the list before clearing any fiendish status.
+
+The list stores IDs alone. Selection rechecks the monster, its tile and the no-logout
+flag before promotion. Uniform and normal draws keep their original order. Erasure
+preserves the relative ordering of the remaining candidates.
+
+Compare the duration_us field of [ForgeMaintenance] with the dispatcher cycle log.
+The scanned flag counts a rebuild inside that tick only. A vacancy outside the tick
+can still pay for one scan. Check both quotas and the no-progress warnings before
+interpreting a short tick as a gain. The standalone regression suite runs with
+`python3 -m pytest -q tests/fixture/test_forge_patrol.py` from the repository root.

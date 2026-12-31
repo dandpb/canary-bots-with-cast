@@ -1,5 +1,7 @@
 # OTClient Redemption 4.2
 
+For WSL, you can also [play or watch in a browser and switch back to Windows](../browser/otclient-1525/README.md).
+
 Use [the OTClient fork’s main branch](https://github.com/dandpb/tibia-otclient/tree/main)
 for the local 15.25 preset and the OpenAL fallback. Select game protocol `1525`. Install the matching 15.25 assets using the
 client's asset setup. A manual installation belongs under `data/things/1525/`

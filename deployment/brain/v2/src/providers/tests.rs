@@ -277,6 +277,7 @@ fn direct_openai_and_google_share_budget() {
         headers.contains("post /v1beta/decisions ") && headers.contains("x-goog-api-key: offline")
     );
     assert!(!headers.contains("authorization:"));
+    assert!(!headers.contains("x-client-request-id:"));
     assert!(!wire.to_string().contains("PRIVATE"));
     assert_eq!(wire["questions"]["actionable"]["type"], "noul");
     assert_eq!(
@@ -341,8 +342,10 @@ fn redirects_http_errors_absent_usage_and_identity_mismatch() {
 }
 
 #[test]
-fn timeout_holds_reservation_and_only_blocks_tactical_calls() {
-    let mut db = database();
+fn timeout_holds_reservation_and_only_blocks_tactical_calls() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("budget.sqlite3");
+    let mut db = crate::storage::open(&path)?;
     let (p, peer, listener) = http_fixture(
         false,
         200,
@@ -357,13 +360,83 @@ fn timeout_holds_reservation_and_only_blocks_tactical_calls() {
         p.request(&mut db, r).unwrap_err().to_string(),
         "provider backoff"
     );
-    assert_ne!(totals(&db)["reserved"], 0);
+    assert_ne!(ledger::budget(&db, &month_now())?["reserved"], 0);
     let guard = p.backoff.lock().unwrap();
     assert!(guard.contains_key("decisions:tactical"));
     assert!(!guard.contains_key("decisions"));
-    peer.join().unwrap();
+    let (headers, _) = peer.join().unwrap();
     assert_no_retry(listener);
+    let (id, month): (String, String) = db.query_row(
+        "SELECT id, month FROM requests WHERE spent IS NULL",
+        [],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    assert!(headers.contains(&format!("x-client-request-id: {id}\r\n")));
+    drop(db);
+    let proof = "c".repeat(64);
+    let cmd = [
+        "reconcile-timeout",
+        "--state",
+        path.to_str().unwrap(),
+        "--id",
+        &id,
+        "--month",
+        &month,
+        "--nanousd",
+        "100",
+        "--receipt-sha256",
+        &proof,
+    ];
+    crate::runtime_config::admin(&cmd.map(str::to_owned))?;
+    let db = crate::storage::open(&path)?;
+    let budget = ledger::budget(&db, &month)?;
+    assert_eq!(budget["spent"], 100);
+    assert_eq!(budget["reserved"], 0);
+    Ok(())
 }
+
+#[test]
+fn late_usage_settles_once_without_returning_a_stale_decision() -> Result<()> {
+    struct Late;
+    impl Transport for Late {
+        fn transmit(&self, _: &str, _: &Value, _: &str, timeout: Duration) -> Result<Value> {
+            thread::sleep(timeout + Duration::from_millis(5));
+            Ok(json!({"model":MODEL,"usage":{"input_tokens":10},
+            "effective_model":"real-model","gateway":{"deployment_id":"pilot"},"id":"provider-1"}))
+        }
+    }
+    let mut db = database();
+    let p = Provider::new(Late, MODEL, Prices::luna(), 1, 1)?;
+    let mut r = request();
+    r.timeout = Duration::from_millis(150);
+    let mut events = Vec::new();
+    let mut record = |event| {
+        events.push(event);
+        Ok(())
+    };
+    let mut ctx = context(&mut db);
+    ctx.record = Some(&mut record);
+    let err = p.send(&mut ctx, r, None).unwrap_err();
+    assert_eq!(err.to_string(), "provider deadline");
+    assert_eq!(totals(&db)["spent"], 1000);
+    assert_eq!(totals(&db)["reserved"], 0);
+    assert_eq!(events.len(), 2);
+    let failed = &events[1];
+    assert_eq!(failed["phase"], "failed");
+    assert_eq!(failed["error"], "TimeoutError");
+    assert_eq!(failed["unsettled"], false);
+    assert_eq!(failed["spent_nanousd"], 1000);
+    assert_eq!(failed["effective_model"], "real-model");
+    assert_eq!(failed["gateway"]["deployment_id"], "pilot");
+    assert_eq!(failed["provider_request_id"], "provider-1");
+    let meta: Value =
+        crate::session::get(&db, "request", failed["request_id"].as_str().unwrap())?.unwrap();
+    assert_eq!(meta["spent"], 1000);
+    assert_eq!(meta["usage"]["input_tokens"], 10);
+    assert_eq!(meta["reserved_nanousd"], 0);
+    Ok(())
+}
+
 struct Deny;
 impl Transport for Deny {
     fn transmit(&self, _: &str, _: &Value, _: &str, _: Duration) -> Result<Value> {
@@ -429,7 +502,8 @@ fn recording_failure_never_transmits() {
         None,
     );
     assert_eq!(result.unwrap_err().to_string(), "recorder refused");
-    assert_ne!(totals(&db)["reserved"], 0);
+    assert_eq!(totals(&db)["reserved"], 0);
+    assert_eq!(totals(&db)["spent"], 0);
 }
 
 #[test]

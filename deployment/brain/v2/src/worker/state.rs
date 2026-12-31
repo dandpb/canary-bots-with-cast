@@ -241,12 +241,14 @@ impl Worker {
                 drop(tx);
                 return finish(self, "vetoed", "expired", None);
             }
-            put(
-                &tx,
-                "pending",
-                &a,
-                &json!({"intent":intent,"attempts":1,"status":"proposed","at":mono(),"local_expires_at":mono()+remaining}),
-            )?;
+            let mut record = json!({"intent":intent,"attempts":1,"status":"proposed",
+                "at":mono(),"local_expires_at":mono()+remaining});
+            // Keep the last observed departure with its action, off the wire.
+            let latest = &self.live[&b].snapshot;
+            if candidate == "retreat" && latest["autonomous"] == true && latest["party"].is_null() {
+                record["retreat_from"] = latest["bot"]["position"].clone();
+            }
+            put(&tx, "pending", &a, &record)?;
             if q.awake.is_some() {
                 put(
                     &tx,
@@ -447,7 +449,7 @@ mod tests {
     }
 
     #[test]
-    fn retreat_reopens_as_soon_as_the_bot_leaves_the_temple() -> Result<()> {
+    fn short_retreat_does_not_recall_idle_walkers_back_at_their_departure() -> Result<()> {
         let root = tempfile::tempdir()?;
         let mut w = fixture(root.path())?;
         let peer = UnixDatagram::bind(&w.endpoint.peer)?;
@@ -457,7 +459,7 @@ mod tests {
             "autonomous":true,"party":null,"lease":"solo","sequence":1,"objective_generation":1,
             "captured_ms":1000,"nearby":[],"messages":[],
             "bot":{"id":7,"name":"Test","level":80,"vocation":1,"state":"IDLE",
-                "position":[120,100,7],"health":80,"mana":70,"xp":100,"potions":40,
+                "position":[93,105,7],"health":80,"mana":70,"xp":100,"potions":40,
                 "alive":true,"objective":"follow","objective_running":false,"objective_defeats":0},
             "actions":[{"id":"continue","action":"continue","description":"wait","ttl_ms":1500},
                        {"id":"hold","action":"hold","description":"hold","ttl_ms":1500},
@@ -468,6 +470,7 @@ mod tests {
         let n = peer.recv(&mut buf)?;
         let first: Value = serde_json::from_slice(&buf[..n])?;
         assert_eq!(first["candidate_id"], "retreat");
+        assert!(first.get("retreat_from").is_none());
         o["objective_generation"] = json!(2);
         o["lease"] = json!("solo2");
         o["bot"]["objective_running"] = json!(true);
@@ -476,27 +479,33 @@ mod tests {
         o["sequence"] = json!(2);
         w.observe(o.clone())?;
         w.outcome(json!({"bot_id":7,"world":"local","action_id":first["action_id"],"status":"completed",
-            "reason":"temple_reached","metrics":{"retreat_arrived":1,"retreat_protected":1,
+            "reason":"temple_reached","metrics":{"retreat_arrived":1,"retreat_protected":1,"elapsed_seconds":5.106,
             "retreat_x":103,"retreat_y":100,"retreat_z":7,"temple_x":100,"temple_y":100,"temple_z":7}}))?;
         o["bot"]["objective_running"] = json!(false);
         o["bot"]["objective"] = json!("follow");
-        o["bot"]["position"] = json!([104, 100, 7]);
-        o["sequence"] = json!(3);
-        w.live.get_mut(&7).unwrap().decision.as_mut().unwrap().1 -= 6.;
-        w.observe(o.clone())?;
-        assert_eq!(
-            peer.recv(&mut buf).unwrap_err().kind(),
-            std::io::ErrorKind::WouldBlock
-        );
+        // Krailos idle walk crossed the six-tile radius at (-7, +5).
+        for (sequence, position) in [(3, [104, 100, 7]), (4, [93, 105, 7]), (5, [90, 105, 7])] {
+            o["bot"]["position"] = json!(position);
+            o["sequence"] = json!(sequence);
+            w.live.get_mut(&7).unwrap().decision.as_mut().unwrap().1 -= 6.;
+            w.observe(o.clone())?;
+            match peer.recv(&mut buf) {
+                Err(e) => assert_eq!(e.kind(), std::io::ErrorKind::WouldBlock),
+                Ok(n) => {
+                    let packet: Value = serde_json::from_slice(&buf[..n])?;
+                    panic!("unexpected {} at {position:?}", packet["candidate_id"]);
+                }
+            }
+        }
         // Same native offers and health bucket, well inside the 60s dedup interval.
         w.live.get_mut(&7).unwrap().decision.as_mut().unwrap().1 -= 2.;
-        o["bot"]["position"] = json!([108, 100, 7]);
-        o["sequence"] = json!(4);
+        o["bot"]["position"] = json!([89, 105, 7]);
+        o["sequence"] = json!(6);
         w.observe(o)?;
         let n = peer.recv(&mut buf)?;
         let away: Value = serde_json::from_slice(&buf[..n])?;
         assert_eq!(away["candidate_id"], "retreat");
-        assert_eq!(away["observation_sequence"], 4);
+        assert_eq!(away["observation_sequence"], 6);
         Ok(())
     }
 

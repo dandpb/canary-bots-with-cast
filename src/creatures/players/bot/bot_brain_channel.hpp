@@ -304,6 +304,7 @@ namespace botbrain {
 		RouteCooldown failedRoutes;
 		std::optional<RetreatWaypoint> alternateHome;
 		std::optional<RetreatWaypoint> failedArrival;
+		FarmineReturn farmine;
 		RetreatExit retreatExit;
 		RetreatProgress retreatProgress;
 		bool triedHuntDetour = false;

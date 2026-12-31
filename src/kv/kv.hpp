@@ -23,6 +23,8 @@
 
 #include "kv/value_wrapper.hpp"
 
+class KVPrefixBatch;
+
 class KV : public std::enable_shared_from_this<KV> {
 public:
 	virtual ~KV() = default;
@@ -105,6 +107,7 @@ public:
 
 	std::shared_ptr<KV> scoped(const std::string &scope) final;
 	std::unordered_set<std::string> keys(const std::string &prefix = "") override;
+	bool collectKeys(KVPrefixBatch &batch);
 
 protected:
 	phmap::parallel_flat_hash_map<std::string, std::pair<ValueWrapper, std::list<std::string>::iterator>> getStore() {
@@ -122,6 +125,9 @@ protected:
 	virtual std::optional<ValueWrapper> load(const std::string &key) = 0;
 	virtual bool save(const std::string &key, const ValueWrapper &value) = 0;
 	virtual std::vector<std::string> loadPrefix(const std::string &prefix = "") = 0;
+	virtual bool loadPrefixes(KVPrefixBatch &) {
+		return false;
+	}
 
 private:
 	void setLocked(const std::string &key, const ValueWrapper &value);

@@ -23,6 +23,7 @@ struct PlayerSaveSnapshot {
 };
 
 class Player;
+class KVPrefixBatch;
 class Item;
 class DBResult;
 
@@ -56,7 +57,7 @@ public:
 
 	static bool savePlayer(const std::shared_ptr<Player> &player, std::optional<Position> position = std::nullopt);
 	// Capture on the dispatcher. Persist only immutable values on the SQL worker.
-	static PlayerSaveSnapshot capturePlayerSave(const std::shared_ptr<Player>& player, const Position& position);
+	static PlayerSaveSnapshot capturePlayerSave(const std::shared_ptr<Player>& player, const Position& position, const KVPrefixBatch* keys = nullptr);
 	// fullCommit excludes login-only updates and replay of a previously committed receipt.
 	static bool persistPlayerSave(const PlayerSaveSnapshot& snapshot, bool *fullCommit = nullptr);
 	static void acknowledgePlayerSave(const std::shared_ptr<Player>& player, const PlayerSaveSnapshot& snapshot);
@@ -76,7 +77,7 @@ public:
 	 *
 	 * @param player A shared pointer to the Player instance. Must not be nullptr.
 	 */
-	static void saveOnlyDataForOnlinePlayer(const std::shared_ptr<Player> &player, PlayerStorage::PlayerStorageDelta* persisted = nullptr);
+	static void saveOnlyDataForOnlinePlayer(const std::shared_ptr<Player> &player, PlayerStorage::PlayerStorageDelta* persisted = nullptr, const KVPrefixBatch* keys = nullptr);
 	static uint32_t getGuidByName(const std::string &name);
 	static bool getGuidByNameEx(uint32_t &guid, bool &specialVip, std::string &name);
 	static std::string getNameByGuid(uint32_t guid);
@@ -95,5 +96,5 @@ public:
 	static void removeGuidVIPGroupEntry(uint32_t accountId, uint32_t guid);
 
 private:
-	static bool savePlayerGuard(const std::shared_ptr<Player> &player, std::optional<Position> position = std::nullopt, PlayerStorage::PlayerStorageDelta* persisted = nullptr);
+	static bool savePlayerGuard(const std::shared_ptr<Player> &player, std::optional<Position> position = std::nullopt, PlayerStorage::PlayerStorageDelta* persisted = nullptr, const KVPrefixBatch* keys = nullptr);
 };

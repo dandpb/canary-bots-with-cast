@@ -52,6 +52,7 @@ void GlobalFunctions::init(lua_State* L) {
 	lua_register(L, "isMovable", GlobalFunctions::luaIsMovable);
 	lua_register(L, "isValidUID", GlobalFunctions::luaIsValidUID);
 	lua_register(L, "saveServer", GlobalFunctions::luaSaveServer);
+	lua_register(L, "scheduleIntervalSave", GlobalFunctions::luaScheduleIntervalSave);
 	lua_register(L, "sendChannelMessage", GlobalFunctions::luaSendChannelMessage);
 	lua_register(L, "sendGuildChannelMessage", GlobalFunctions::luaSendGuildChannelMessage);
 	lua_register(L, "stopEvent", GlobalFunctions::luaStopEvent);
@@ -755,6 +756,12 @@ int GlobalFunctions::luaStopEvent(lua_State* L) {
 	}
 
 	Lua::pushBoolean(L, true);
+	return 1;
+}
+
+int GlobalFunctions::luaScheduleIntervalSave(lua_State* L) {
+	g_globalEvents().save();
+	Lua::pushBoolean(L, g_saveManager().scheduleIntervalSave());
 	return 1;
 }
 
