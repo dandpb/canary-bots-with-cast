@@ -313,8 +313,8 @@ namespace botbrain {
 
 	// A successful potion can buy one heal slot (200 ms). Keep a spell
 	// available for a second hit instead of spending both cooldowns at once.
-	inline bool holdHealAfterPotion(int32_t hp, int32_t maximum, bool paralyzed) {
-		return !paralyzed && maximum > 0 && int64_t(hp) * 100 >= int64_t(maximum) * 55;
+	inline bool holdHealAfterPotion(int32_t before, int32_t hp, int32_t maximum, bool paralyzed) {
+		return !paralyzed && hp > before && maximum > 0 && int64_t(hp) * 100 >= int64_t(maximum) * 55;
 	}
 
 	// A solo return from the western summit must climb before it can descend.

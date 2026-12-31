@@ -220,8 +220,8 @@ effect without rebuilding or restarting either process.
   for the first five crossings and 40 on the ridge, allowing two 15-second
   search cooldowns. A `stalled before crossing` index counts completed
   crossings from zero. Index 7 therefore identifies the eighth crossing.
-  During solo explorer hunts and retreats a potion that leaves at least
-  55% health can save the healing spell for the next 200 ms slot. Paralysis
+  During solo explorer hunts and retreats a potion that raises health to
+  at least 55% health can save the healing spell for the next 200 ms slot. Paralysis
   still gets immediate attention. Native spell and item restrictions apply.
   To replay in an isolated server with the matching map, pause an autonomous
   solo bot whose home is Venore, place it in the western pocket, verify its

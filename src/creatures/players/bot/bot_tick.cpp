@@ -4408,6 +4408,8 @@ void BotEngine::tick() {
 		if ((bot.tickCounter % TICK_FREQ_HEAL) == 0 && !s_testNoDefense.contains(bot.guid)) {
 			// #187: a potion first (its own exhaust, like a second hotkey), so the heal spell
 			// below can pay with the mana it just gave.
+			const auto healingPlayer = bot.getPlayer();
+			const int32_t hpBefore = healingPlayer ? healingPlayer->getHealth() : 0;
 			const bool drank = maybeNeedPotion(bot);
 			bool holdHeal = false;
 			if (drank && brainOwns(bot.guid) && bot.guid == brain_->autonomous) {
@@ -4415,7 +4417,7 @@ void BotEngine::tick() {
 				const auto player = bot.getPlayer();
 				if (player && !player->getParty() && !session.actionId.empty()
 				    && (session.action == "hunt" || session.action == "retreat")) {
-					holdHeal = botbrain::holdHealAfterPotion(player->getHealth(), player->getMaxHealth(),
+					holdHeal = botbrain::holdHealAfterPotion(hpBefore, player->getHealth(), player->getMaxHealth(),
 					                                         player->hasCondition(CONDITION_PARALYZE));
 				}
 			}

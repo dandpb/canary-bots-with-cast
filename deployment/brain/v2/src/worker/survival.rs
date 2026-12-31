@@ -4,9 +4,12 @@ use state::Proposal;
 
 #[derive(Default)]
 pub(super) struct Pressure {
+    observed: bool,
     since: u64,
     last: u64,
     previous: u64,
+    low_peak: u64,
+    low_peak_at: u64,
     peak: u64,
     peak_at: u64,
     sent: Option<u64>,
@@ -34,7 +37,7 @@ fn danger(o: &Value) -> Option<usize> {
         || b["alive"] != true
         || b["objective"] != "hunt"
         || b["objective_running"] != true
-        || !(1..=55).contains(&b["health"].as_u64()?)
+        || b["health"].as_u64()? > 55
         || !list(&o["messages"]).is_empty()
         || !list(&o["actions"])
             .iter()
@@ -71,11 +74,12 @@ impl Pressure {
             *self = Self::default();
             return None;
         }
-        if self.peak != 0 && now <= self.last {
+        if self.observed && now <= self.last {
             return self.sent.map(|_| "pending");
         }
-        if self.peak == 0 || now - self.last > 1000 {
+        if !self.observed || now - self.last > 1000 {
             *self = Self {
+                observed: true,
                 since: now,
                 peak: hp,
                 peak_at: now,
@@ -84,6 +88,13 @@ impl Pressure {
         }
         if hp >= 40 || self.previous >= 40 {
             self.since = now;
+        }
+        // Keep the low-health damage window independent of the wider forecast.
+        if hp >= 40 {
+            self.low_peak = 0;
+        } else if hp >= self.low_peak || now - self.low_peak_at > 1200 {
+            self.low_peak = hp;
+            self.low_peak_at = now;
         }
         // A partial heal cancels the old slope, but cannot hide sustained low HP.
         if hp >= self.peak || hp > self.previous || now - self.peak_at > 1200 {
@@ -112,7 +123,7 @@ impl Pressure {
         if hp >= 40 {
             return projected.filter(|&next| next < 40).map(|_| "reserve");
         }
-        if self.peak < 40 && self.peak - hp >= if enemies >= 2 { 8 } else { 12 } {
+        if self.low_peak - hp >= if enemies >= 2 { 8 } else { 12 } {
             return Some("damage");
         }
         let grace = if exhausted || low_mana {
@@ -185,6 +196,23 @@ impl Worker {
 mod tests {
     use super::*;
     #[test]
+    fn survival_living_below_one_percent() {
+        let mut o = json!({"bot":{"alive":true,"health":0,"position":[1,2,3],
+            "objective":"hunt","objective_running":true},"autonomous":true,
+            "actions":[{"id":"retreat","action":"retreat"}],"captured_ms":100,
+            "nearby":[{"position":[2,2,3]}]});
+        let mut state = Pressure::default();
+        assert_eq!(danger(&o), Some(1));
+        assert_eq!(state.update(&o, 1), Some("critical"));
+        assert_eq!(state.update(&o, 1), None);
+        o["bot"]["alive"] = json!(false);
+        assert_eq!(danger(&o), None);
+        o["bot"]["alive"] = json!(true);
+        o["bot"]["health"] = Value::Null;
+        assert_eq!(danger(&o), None);
+    }
+
+    #[test]
     fn survival_risk_boundaries() {
         let mut o = json!({"bot":{"health":30,"mana":6,"potions":1},"captured_ms":1000});
         let mut state = Pressure::default();
@@ -208,6 +236,15 @@ mod tests {
         o["bot"]["health"] = json!(15);
         o["captured_ms"] = json!(4000);
         assert_eq!(state.update(&o, 1), Some("critical"));
+    }
+
+    #[test]
+    fn survival_keeps_damage_window_when_crossing_forty() {
+        let mut state = Pressure::default();
+        for (t, hp, expected) in [(100, 45, None), (500, 39, None), (1100, 31, Some("damage"))] {
+            let o = json!({"bot":{"health":hp,"mana":90,"potions":20},"captured_ms":t});
+            assert_eq!(state.update(&o, 2), expected);
+        }
     }
 
     #[test]

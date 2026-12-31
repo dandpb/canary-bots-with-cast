@@ -801,11 +801,12 @@ TEST(BotBrainProtocol, SummitReturnNeedsRealLandingsBeforeTheHomeLeg) {
 
 TEST(BotBrainProtocol, SoloPotionKeepsTheNextSpellOnlyAfterRecovery) {
 	using botbrain::holdHealAfterPotion;
-	EXPECT_FALSE(holdHealAfterPotion(54, 100, false));
-	EXPECT_TRUE(holdHealAfterPotion(55, 100, false));
-	EXPECT_FALSE(holdHealAfterPotion(85, 100, true));
-	EXPECT_FALSE(holdHealAfterPotion(0, 0, false));
-	EXPECT_TRUE(holdHealAfterPotion(INT32_MAX, INT32_MAX, false));
+	EXPECT_FALSE(holdHealAfterPotion(65, 65, 100, false)); // Mana only.
+	EXPECT_FALSE(holdHealAfterPotion(20, 54, 100, false));
+	EXPECT_TRUE(holdHealAfterPotion(20, 55, 100, false));
+	EXPECT_FALSE(holdHealAfterPotion(20, 85, 100, true));
+	EXPECT_FALSE(holdHealAfterPotion(0, 0, 0, false));
+	EXPECT_TRUE(holdHealAfterPotion(20, INT32_MAX, INT32_MAX, false));
 }
 
 TEST(BotBrainProtocol, SummitProbesCannotAdvanceOrExtendTheDeadline) {
