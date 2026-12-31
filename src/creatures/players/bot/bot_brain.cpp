@@ -1561,7 +1561,7 @@ bool BotEngine::brainPartyMove(BotState &bot, const Position &leaderPosition) {
 		                         !player->isRemoved() && player->getHealth() > 0,
 		                         arrivalTile && arrivalTile->hasFlag(TILESTATE_PROTECTIONZONE))
 		    : bot.currentPos.z == leaderPosition.z && Position::getDiagonalDistance(bot.currentPos, leaderPosition) <= 3;
-		if (arrived) {
+		if (arrived && !session.patrolRope) {
 			if (now - session.started >= 5000) {
 				finishBrain(bot, "completed", soloRetreat ? "temple_reached" : "party_rejoined");
 				return true;
@@ -1596,6 +1596,17 @@ bool BotEngine::brainPartyMove(BotState &bot, const Position &leaderPosition) {
 			if (rope.usedAt) {
 				if (now - rope.usedAt >= 3000) fail();
 				return true;
+			}
+			// A planner can accept work without moving the player. Observe real
+			// displacement even while a queued walk is still pending.
+			const auto progress = session.retreatProgress.observe({ at.x, at.y, at.z }, now);
+			if (progress == botbrain::RetreatProgress::Step::Exhausted) {
+				fail();
+				return true;
+			}
+			if (progress == botbrain::RetreatProgress::Step::Search) {
+				plannerReplan(bot, player);
+				session.retreatProgress.recordSearch();
 			}
 			if (at != bot.currentPos || !player->listWalkDir.empty() || bot.pendingWalkPauseEventId || now - session.lastMove < 500) return true;
 			session.lastMove = now;

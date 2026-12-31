@@ -69,6 +69,7 @@ struct Session {
  uint32_t lastHuntScript=0;
  botbrain::FarmineReturn farmine;
  botbrain::RetreatExit retreatExit;
+ botbrain::RetreatProgress retreatProgress;
  std::optional<botbrain::PatrolRope> patrolRope;
 };
 enum class WaypointType { NODE, ROPE };
@@ -168,6 +169,17 @@ void testPatrolRope(){
   assert(!r.s.patrolRope && r.e.completed==0 && r.e.actions==1);
   if(!r.e.exposedSteps) r.tick();
   assert(r.e.exposedSteps==2 && r.e.actions==1 && r.e.completed==0);}
+ // A successful plan with no displacement must not consume the entire objective.
+ {R r;r.b.currentPos=r.b.player->position={32904,32887,10};
+  for(int i=0;i<90 && !r.e.completed;++i) r.tick();
+  r.failed(0);assert(r.e.replans==2);}
+ // A long approach with real progress remains admissible.
+ {R r;r.b.currentPos=r.b.player->position={32904,32887,10};
+  for(int i=0;i<6;++i){r.tick(10000);r.pending(0);r.b.currentPos.x-=2;r.b.player->position=r.b.currentPos;}
+  r.b.currentPos=r.b.player->position=R::near;r.tick();r.pending(1);}
+ // A rescue to a protected temple cannot validate a pending climb.
+ {R r;r.b.currentPos=r.b.player->position=R::home;r.b.player->tile.protectedZone=true;
+  r.tick();r.failed(0);}
  // A failed approach cannot discard the rope and start following the return.
  {R r;r.b.currentPos=r.b.player->position={32904,32887,10};r.e.blockedPlans=1;
   r.tick();r.failed(0);assert(r.e.plans==1);}
