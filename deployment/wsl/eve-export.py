@@ -101,6 +101,7 @@ REASONS = {
 # and steps still contribute their actual statuses, including failures.
 JOBS = {
     "Canary quality",
+    "Rust (Brain v2 + Python parity)",
     "Lua standalone (Lua 5.1 + LuaJIT)",
     "Python (brain + fixtures, ruff, mypy)",
     "C++ build + unit tests (Linux x64, GCC 13)",
@@ -124,6 +125,8 @@ STEPS = {
     "Require all test jobs for this revision",
     "Run standalone regression tests",
     "Brain test suite",
+    "Test the Rust worker, monitor and providers",
+    "Check offline parity, migration, dialogue and worker behavior",
     "Offline release and camera tests",
     "Fixture test suite (offline)",
     "Verify market arithmetic and negative controls",

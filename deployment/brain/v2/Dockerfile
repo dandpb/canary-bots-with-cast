@@ -13,8 +13,12 @@ COPY src/canary_brain/dashboard ../src/canary_brain/dashboard
 COPY src/canary_brain/visual_capture.lua ../src/canary_brain/
 RUN --network=none cargo build --frozen --release --bins -j 2 && \
     install -D target/release/brain-v2 /out/brain-v2 && \
-    for file in src/bin/*.rs; do \
-        name=$(basename "$file" .rs); \
+    for file in src/bin/*.rs src/bin/*/main.rs; do \
+        [ -f "$file" ] || continue; \
+        case "$file" in \
+            */main.rs) name=$(basename "$(dirname "$file")") ;; \
+            *) name=$(basename "$file" .rs) ;; \
+        esac; \
         install "target/release/$name" /out/ || exit 1; \
     done
 
