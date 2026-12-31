@@ -1472,6 +1472,7 @@ bool BotEngine::brainPartyMove(BotState &bot, const Position &leaderPosition) {
 				{ { 33098, 32108, 6 }, { 33098, 32108, 7 } },
 				{ { 33101, 32104, 7 }, { 33100, 32104, 6 } },
 				{ { 33099, 32085, 6 }, { 33099, 32084, 7 } },
+				{ { 33032, 32096, 7 }, { 33032, 32097, 6 }, true },
 			};
 			auto &route = session.summit;
 			if (bot.currentPos != at) return true;
@@ -1488,13 +1489,23 @@ bool BotEngine::brainPartyMove(BotState &bot, const Position &leaderPosition) {
 			}
 			if (!player->listWalkDir.empty() || bot.pendingWalkPauseEventId || now - session.lastMove < 500) return true;
 			session.lastMove = now;
-			const Position next(crossing.entrance.x, crossing.entrance.y, crossing.entrance.z);
+			// Record the approach floor so resumeRetreat can validate a nearby
+			// return node as soon as the player lands above the city ladder.
+			session.retreatProgress.observe({ at.x, at.y, at.z }, now);
+			Position next(crossing.entrance.x, crossing.entrance.y, crossing.entrance.z);
+			// Split the long westbound leg at the bends in the causeway.
+			if (route.step + 1 == std::size(crossings)) {
+				if (at.x > 33080) next = Position(33078, 32089, 7);
+				else if (at.x > 33056) next = Position(33054, 32095, 7);
+			}
+			const bool atLadder = crossing.ladder && next.x == crossing.entrance.x && next.y == crossing.entrance.y;
 			const auto distance = Position::getDiagonalDistance(at, next);
-			if (crossing.ladder && distance <= 1) {
+			if (atLadder && distance <= 1) {
 				tryUseLadder(bot, next, false);
 			} else {
 				const int radius = crossing.ladder ? 1 : 0;
-				if (!goTo(bot, next, radius) && !goToWide(bot, next, radius, "summit") && !lastWideDeferred_) {
+				bool searched = false;
+				if (!goTo(bot, next, radius) && !goToWide(bot, next, radius, "summit", &searched) && searched) {
 					tryAttackBlockingMonster(bot, &next);
 				}
 			}
