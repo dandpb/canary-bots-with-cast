@@ -1128,6 +1128,11 @@ void BotEngine::tickBrain() {
 				bot->getPlayer()->listWalkDir.clear();
 				bot->getPlayer()->stopEventWalk();
 				bot->hasWalkTarget = false;
+				// The explorer has its first task. Its next idle tick may be minutes
+				// later, far from home, and must not trigger the cold-start rescue.
+				if (guid == brain_->autonomous && (action == "travel" || action == "hunt")) {
+					bot->activatedAt = 0;
+				}
 				if (action == "hunt") bot->huntIgnoredMonsters.clear();
 			}
 			if (action == "hunt") {

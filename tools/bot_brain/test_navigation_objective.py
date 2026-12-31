@@ -54,6 +54,8 @@ intent_start = brain_source.index(
 )
 intent_end = brain_source.index("\n\t\t} catch (const std::exception &)", intent_start)
 admission = brain_source[intent_start:intent_end]
+activation_start = tick_source.index("if (bot.activatedAt > 0 && OTSYS_TIME()", tick_source.index("void BotEngine::doIdle("))
+activation_fallback = tick_source[activation_start:tick_source.index("bool pzLocked =", activation_start)]
 remember = function_source(brain_source, "\tvoid rememberOutcome(", "\t")
 start_floor_change = function_source(tick_source, "void BotEngine::startFloorChange(")
 wide_helper = function_source(nav_source, "bool BotEngine::goToWide(")
@@ -105,6 +107,7 @@ enum class FloorChangeState { NONE,SCANNING };
 enum class BotAIState { IDLE,TRAVELING,HUNTING };
 struct ZTransition {};
 struct BotState {
+ int64_t activatedAt=0;
  uint32_t guid=1,huntScriptId=0,huntTargetId=0;bool hasWalkTarget=false,followingCityRoute=false;
  BotAIState state=BotAIState::IDLE;Position currentPos{32372,32103,7},fcTargetPos;
  FloorChangeState fcState=FloorChangeState::NONE;bool fcGoDown=false;
@@ -186,6 +189,13 @@ struct BotEngine {
  Runtime runtime;Runtime* brain_=&runtime;BotState bot;Json current;
  bool owned=true;int replans=0;
  int trips=0;
+ int rescues=0;
+ void teleportToTemple(BotState&) { ++rescues; }
+ void firstIdleTick(BotState& bot) {
+"""
+source += activation_fallback
+source += r"""
+ }
  void beginBrainTravel(BotState& b,uint32_t town) { assert(&b==&bot && town==12); ++trips; }
  bool brainOwns(uint32_t) { return owned; }
  Json observeBrain(BotState&) { return current; }
@@ -264,6 +274,32 @@ int main(int argc,char** argv) {
   // A different accepted ID grants one new per-bot budget.
   auto next=offer(engine);engine.accept({intent(next,candidate,"next")});
   assert(s_fcConsecutiveFailures.erasures==2 && engine.replans==2);
+ } else if(scenario.starts_with("cold_")) {
+  engine.bot.activatedAt=nowMs;
+  if(scenario=="cold_travel" || scenario=="cold_travel_hunt") {
+   engine.accept({intent(observation,"travel:12")});
+   assert(engine.brain_->channel->sent.back().at("status")=="accepted");
+   nowMs+=63000;
+  }
+  if(scenario=="cold_hunt" || scenario=="cold_travel_hunt") {
+   engine.accept({intent(offer(engine),"hunt:77","hunt")});
+   assert(engine.brain_->channel->sent.back().at("status")=="accepted");
+   nowMs+=300000;
+  }
+  if(scenario=="cold_idle" || scenario=="cold_rejected") {
+   if(scenario=="cold_rejected") {
+    engine.current["actions"]=Json::array();
+    engine.accept({intent(observation,"travel:12")});
+    assert(engine.brain_->channel->sent.back().at("status")=="rejected");
+   }
+   nowMs+=60000;
+   engine.firstIdleTick(engine.bot);
+   assert(engine.rescues==0);
+   ++nowMs;
+  }
+  engine.firstIdleTick(engine.bot);
+  assert(engine.rescues==(scenario=="cold_idle" || scenario=="cold_rejected" ? 1 : 0));
+  assert(engine.bot.activatedAt==0);
  } else if(scenario=="withdrawn_travel" || scenario=="moved_before_travel") {
   auto packet=intent(observation,"travel:12");
   if(scenario=="withdrawn_travel") engine.current["actions"]=Json::array();
@@ -316,6 +352,11 @@ scenarios = (
     "new_resupply",
     "new_follow",
     "new_travel",
+    "cold_travel",
+    "cold_hunt",
+    "cold_travel_hunt",
+    "cold_idle",
+    "cold_rejected",
     "withdrawn_travel",
     "moved_before_travel",
     "duplicate",
