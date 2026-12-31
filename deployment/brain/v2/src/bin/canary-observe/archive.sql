@@ -5,7 +5,7 @@ SELECT a.id,a.created,a.endpoint,a.reserved,a.spent,
        CASE WHEN r.data IS NOT NULL THEN coalesce(json_extract(r.data,'$.error'),'') <> '' END,
        instr(lower(coalesce(json_extract(r.data,'$.error'),'')),'timeout')>0,
        json_extract(r.data,'$.usage.input_tokens'),json_extract(r.data,'$.usage.output_tokens')
-FROM src.requests a LEFT JOIN src.records r ON r.kind='request' AND r.key=a.id
+FROM ledger.requests a LEFT JOIN ledger.records r ON r.kind='request' AND r.key=a.id
 WHERE a.created >= (SELECT start FROM window) AND a.created < (SELECT stop FROM window)
 ON CONFLICT(id) DO UPDATE SET
     spent=coalesce(excluded.spent,calls.spent),

@@ -4,7 +4,9 @@
 O serviço existente continua responsável pelos relatórios especializados.
 O binário novo não instala timers nem substitui os arquivos do acompanhamento em curso.
 O host precisa do Docker, do utilitário GNU `timeout` e de espaço em `/dev/shm`
-para uma cópia do snapshot. A coleta não envia comandos ao jogo nem faz chamadas a provedores.
+para as cópias de estado e de custos. A imagem do worker inclui o executável
+para reprodução offline. Execute a coleta ao vivo no host, onde o Docker já está disponível.
+A coleta não envia comandos ao jogo nem faz chamadas a provedores.
 
 A partir da raiz do repositório, use um diretório privado **novo** e guarde o instante inicial.
 Na retomada, repita apenas o comando do coletor com os mesmos parâmetros.
@@ -21,7 +23,9 @@ python3 deployment/wsl/observation_report.py "$dir"
 `--once` executa o minuto corrente se ainda estiver pendente.
 Para um ensaio curto use `--seconds 180` em todas as chamadas da mesma janela.
 Para reproduzir uma captura, acrescente `--replay-snapshot /caminho/copia.db`
-em **outro diretório**. Forneça uma cópia SQLite fechada, autônoma, sem WAL pendente.
+em **outro diretório**. Para bancos separados, acrescente também
+`--replay-ledger /caminho/ledger.sqlite3`. Sem essa opção, a reprodução interpreta
+a cópia como banco único. Use cópias SQLite fechadas, autônomas, sem WAL pendente.
 Esse modo não consulta os serviços. Uma reprodução não comprova cobertura no tempo.
 
 ## Contrato v1
@@ -41,8 +45,12 @@ Esse modo não consulta os serviços. Uma reprodução não comprova cobertura n
 * A coleta simples lê o inventário, a API local do Brain (8091) e os valores salvos
   de Grizzle no MariaDB em transação de leitura. A primeira coleta, a retomada após
   lacuna, as coletas a cada três minutos e o fechamento também consultam o painel
-  (8092), o total nativo (7173), os recursos do Brain e uma cópia imutável do snapshot.
-  O censo do painel fornece a divisão entre humanos e bots.
+  (8092), o total nativo (7173), os recursos do Brain e as duas cópias publicadas
+  pelo monitor. O estado, os episódios e o aprendizado vêm de `state.sqlite3`.
+  As chamadas e os totais mensais vêm de `ledger.sqlite3`, mesmo quando o worker
+  usa banco único. Se uma das cópias faltar ou estiver inválida, o coletor registra
+  o erro de snapshot e tenta de novo no próximo minuto. O censo do painel fornece
+  a divisão entre humanos e bots.
 * A primeira cópia válida fixa os episódios anteriores ainda abertos em `handover`.
   Inicie no começo da campanha. Uma primeira leitura tardia não reconstrói episódios
   já encerrados ou removidos. A cópia não possui um cursor incremental confiável.

@@ -125,10 +125,25 @@ impl Run {
         ))
     }
 
-    fn save(&mut self, slot: i64, mut row: Value, path: Option<&Path>) -> Result<bool> {
-        let attached = path.is_some_and(|p| snapshot::attach(&self.db, p).is_ok());
+    fn save(&mut self, slot: i64, row: Value, copies: Option<(&Path, &Path)>) -> Result<bool> {
+        let attached =
+            copies.map(|(state, ledger)| snapshot::attach(&self.db, state, ledger).is_ok());
+        let result = self.store(slot, row, attached);
+        if attached == Some(true) {
+            self.db
+                .execute_batch("DETACH DATABASE ledger; DETACH DATABASE src")?;
+        }
+        result
+    }
+
+    fn store(
+        &mut self,
+        slot: i64,
+        mut row: Value,
+        snapshot_attached: Option<bool>,
+    ) -> Result<bool> {
         let mut tx = self.db.transaction()?;
-        if path.is_some() {
+        if let Some(attached) = snapshot_attached {
             let mut sp = tx.savepoint()?;
             let result = if attached {
                 snapshot::analyze(&sp, self.w, row["at"].as_i64().ok_or("missing time")?)
@@ -155,9 +170,6 @@ impl Run {
             params![slot, row["at"].as_i64(), row.to_string()],
         )?;
         tx.commit()?;
-        if attached {
-            self.db.execute_batch("DETACH DATABASE src")?;
-        }
         let valid = row["errors"] == json!({});
         println!("{}", json!({"slot":slot,"errors":row["errors"]}));
         Ok(valid)
@@ -174,6 +186,7 @@ fn main() -> Result<()> {
     }
     let mut args = env::args().skip(1);
     let (mut dir, mut replay, mut start, mut seconds, mut once) = (None, None, None, 86400, false);
+    let mut replay_ledger = None;
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--directory" => dir = Some(PathBuf::from(args.next().ok_or("missing directory")?)),
@@ -182,9 +195,15 @@ fn main() -> Result<()> {
             "--replay-snapshot" => {
                 replay = Some(PathBuf::from(args.next().ok_or("missing snapshot")?))
             }
+            "--replay-ledger" => {
+                replay_ledger = Some(PathBuf::from(args.next().ok_or("missing ledger")?))
+            }
             "--once" => once = true,
             _ => return Err("invalid canary-observe option".into()),
         }
+    }
+    if replay_ledger.is_some() && replay.is_none() {
+        return Err("--replay-ledger requires --replay-snapshot".into());
     }
     let w = Window::new(start.ok_or("missing --start")?, seconds)?;
     let mut run = Run::open(&dir.ok_or("missing --directory")?, w, replay.is_some())?;
@@ -194,7 +213,8 @@ fn main() -> Result<()> {
         }
         let mut row = sample(now(), true);
         row["sources"]["snapshot"] = row["at"].clone();
-        if !run.save(w.start, row, Some(&path))? {
+        let ledger = replay_ledger.as_deref().unwrap_or(&path);
+        if !run.save(w.start, row, Some((&path, ledger)))? {
             return Err("snapshot failed".into());
         }
         return Ok(());
@@ -209,8 +229,17 @@ fn main() -> Result<()> {
         {
             let mut row = sample(time, deep);
             let copy = sources::capture(&mut row, w);
-            let path = copy.as_ref().map(|d| d.path().join("copy.db"));
-            let valid = run.save(slot, row, path.as_deref())?;
+            let paths = copy.as_ref().map(|d| {
+                (
+                    d.path().join("state.sqlite3"),
+                    d.path().join("ledger.sqlite3"),
+                )
+            });
+            let valid = run.save(
+                slot,
+                row,
+                paths.as_ref().map(|(s, l)| (s.as_path(), l.as_path())),
+            )?;
             if once && !valid {
                 return Err("incomplete observation".into());
             }

@@ -3,13 +3,23 @@ use rusqlite::{Connection, params};
 use serde_json::{Value, json};
 use std::path::Path;
 
-pub fn attach(db: &Connection, file: &Path) -> Result<()> {
+fn immutable(file: &Path) -> Result<reqwest::Url> {
     if !file.is_file() {
         return Err("missing snapshot".into());
     }
     let mut url = reqwest::Url::from_file_path(file.canonicalize()?).map_err(|_| "invalid path")?;
     url.set_query(Some("mode=ro&immutable=1"));
-    db.execute("ATTACH DATABASE ? AS src", [url.as_str()])?;
+    Ok(url)
+}
+
+pub fn attach(db: &Connection, state: &Path, ledger: &Path) -> Result<()> {
+    let state = immutable(state)?;
+    let ledger = immutable(ledger)?;
+    db.execute("ATTACH DATABASE ? AS src", [state.as_str()])?;
+    if let Err(error) = db.execute("ATTACH DATABASE ? AS ledger", [ledger.as_str()]) {
+        db.execute_batch("DETACH DATABASE src")?;
+        return Err(error.into());
+    }
     Ok(())
 }
 
@@ -33,17 +43,17 @@ pub fn analyze(tx: &Connection, w: Window, at: i64) -> Result<Value> {
             .ok_or("missing observation")?;
     let ledger = monthly(
         tx,
-        "SELECT month,spent,reserved FROM src.brain_monthly ORDER BY month",
+        "SELECT month,spent,reserved FROM ledger.brain_monthly ORDER BY month",
     )?;
     let sums = monthly(
         tx,
         "SELECT month,coalesce(sum(spent),0),sum(CASE WHEN spent IS NULL THEN reserved ELSE 0 END)
-        FROM src.requests GROUP BY month ORDER BY month",
+        FROM ledger.requests GROUP BY month ORDER BY month",
     )?;
     let (count, spent, pending, old): (i64, i64, i64, i64) = tx.query_row(
         "SELECT count(*),coalesce(sum(spent),0),count(*)-count(spent),
          count(*) FILTER (WHERE spent IS NULL AND created<?3-300)
-         FROM src.requests WHERE created>=?1 AND created<?2",
+         FROM ledger.requests WHERE created>=?1 AND created<?2",
         params![w.start, w.stop, at],
         |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
     )?;

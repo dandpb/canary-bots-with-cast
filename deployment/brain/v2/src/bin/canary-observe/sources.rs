@@ -208,11 +208,17 @@ pub fn capture(row: &mut Value, w: Window) -> Option<tempfile::TempDir> {
         row["sources"]["snapshot"] = json!(now());
         let snapshot = || -> Result<tempfile::TempDir> {
             let dir = tempfile::tempdir_in("/dev/shm")?;
-            docker(&[
-                "cp",
-                "canary-bots-wsl-monitor-snapshot-1:/var/lib/canary-monitor/snapshot/state.sqlite3",
-                dir.path().join("copy.db").to_str().ok_or("path")?,
-            ])?;
+            // The publisher also supplies ledger.sqlite3 for a shared database.
+            // Never interpret a missing or withdrawn ledger as zero spend.
+            for name in ["state.sqlite3", "ledger.sqlite3"] {
+                docker(&[
+                    "cp",
+                    &format!(
+                        "canary-bots-wsl-monitor-snapshot-1:/var/lib/canary-monitor/snapshot/{name}"
+                    ),
+                    dir.path().join(name).to_str().ok_or("path")?,
+                ])?;
+            }
             Ok(dir)
         };
         match snapshot() {

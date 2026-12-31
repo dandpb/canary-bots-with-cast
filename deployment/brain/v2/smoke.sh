@@ -15,6 +15,7 @@ docker run -i --rm --pull never --network none --read-only --cap-drop ALL \
     --entrypoint timeout "$1" -k 5 75 bash -seuo pipefail <<'SMOKE'
 umask 077
 cd /tmp
+command -v canary-observe >/dev/null
 mkdir state snapshot ipc
 cat >worker.json <<'JSON'
 {"provider":"fake","mode":"shadow","bots":[65001],"socket_directory":"/tmp/ipc",
