@@ -52,6 +52,7 @@ HIBERNATION_ACCESS(PartyHuntTick, BotEngine::doPartyHunt);
 HIBERNATION_ACCESS(HuntScripts, BotEngine::huntScripts_);
 HIBERNATION_ACCESS(TravelPositions, BotEngine::travelPositions_);
 HIBERNATION_ACCESS(AdvanceTravel, BotEngine::virtualAdvanceTraveling);
+HIBERNATION_ACCESS(AdvanceHunt, BotEngine::virtualAdvanceHunting);
 HIBERNATION_ACCESS(DissolveVirtual, BotEngine::dissolveVirtualPartyHunt);
 HIBERNATION_ACCESS(Dissolve, BotEngine::dissolvePartyHunt);
 HIBERNATION_ACCESS(Experience, Player::experience);
@@ -589,6 +590,50 @@ TEST_F(BotHibernation, MidAssemblyStartsTravelToReservedHuntInAnotherTown) {
 	((*engine).*accessMember(PartyHuntTick {}))(bot(support));
 	EXPECT_EQ(bot(support).partyHuntId, hunt);
 	((*engine).*accessMember(Dissolve {}))(hunt, "fixture");
+}
+
+TEST(BotHuntClockTest, PartyBudgetEndsAt210MinutesAndDoesNotCarryToNextHunt) {
+	constexpr int64_t start = 1000;
+	BotHuntClock clock { start, BotHuntClock::Origin::Party };
+	EXPECT_FALSE(clock.expired(start + 169 * 60000LL + 55 * 5000LL, false));
+	EXPECT_FALSE(clock.expired(start + 173 * 60000LL + 24 * 5000LL, false));
+	EXPECT_FALSE(clock.expired(start + 210 * 60000LL, false));
+	EXPECT_TRUE(clock.expired(start + 210 * 60000LL + 1, false));
+
+	clock = { start };
+	for (bool quest : { false, true }) {
+		EXPECT_FALSE(clock.expired(start + 90 * 60000LL, quest));
+		EXPECT_TRUE(clock.expired(start + 90 * 60000LL + 1, quest));
+	}
+}
+
+TEST_F(BotHibernation, DisbandedLeaderKeepsOriginalClockThroughReturnAndWake) {
+	ASSERT_NO_FATAL_FAILURE(placeInWorld());
+	formGroup(false);
+	auto &chief = bot(leader);
+	auto &script = state(HuntScripts {}).emplace_back();
+	script.id = 74010;
+	script.townId = chief.townId = 1;
+	script.travelFromWaypoints.resize(55);
+	for (auto &waypoint : script.travelFromWaypoints) {
+		waypoint.pos = chief.currentPos;
+	}
+	chief.huntScriptId = s_partyHuntScript[hunt] = script.id;
+	chief.huntPhase = HuntPhase::LEAVING;
+	UPDATE_OTSYS_TIME();
+	const auto start = OTSYS_TIME() - 169 * 60000LL;
+	chief.huntClock = { start, BotHuntClock::Origin::Party };
+	ASSERT_TRUE(engine->hibernateBot(leader));
+	((*engine).*accessMember(DissolveVirtual {}))(hunt, "virtual_leaving_timer");
+	ASSERT_FALSE(chief.isPartyHuntLeader);
+	ASSERT_EQ(chief.partyHuntId, 0u);
+	((*engine).*accessMember(AdvanceHunt {}))(chief, 5000);
+	ASSERT_EQ(chief.huntWaypointIdx, 1u);
+	((*engine).*accessMember(AdvanceHunt {}))(chief, 54 * 5000);
+	ASSERT_EQ(chief.huntPhase, HuntPhase::RESUPPLYING);
+	ASSERT_TRUE(engine->wakeBot(leader));
+	EXPECT_EQ(chief.huntClock.startedAt, start);
+	EXPECT_FALSE(chief.huntClock.expired(start + 173 * 60000LL, false));
 }
 
 TEST_F(BotHibernation, VirtualDissolutionReturnsOnlyInactiveRecruitToRoster) {

@@ -2440,9 +2440,9 @@ inline constexpr int64_t NPC_APPROACH_GRACE_MS = 8000;
 //
 // ---------------------------------------------------------------------------
 // Absolute hunt ceilings — the same interlock, for the other two script kinds.
-// All three are read at exactly ONE place: doHunting's safety check in bot_hunt.cpp.
+// BotHuntClock selects the same ceiling for live and virtual ticks, even after disbanding.
 //
-// ORDINARY HUNT (HUNT_SAFETY_TIMEOUT = 5400):
+// ORDINARY HUNT (BotHuntClock::SOLO_SECONDS = 5400):
 //   PREPARING   <= 300s   (RESUPPLY_TIMEOUT, own clock)
 //   TRAVEL_TO   <= 300s   (HUNT_TRAVEL_MAX_MS, own clock)
 //   PATROLLING  until huntEndTime = huntStartTime + botHuntTimeMin..MaxSec (1200-2400s),
@@ -2454,14 +2454,14 @@ inline constexpr int64_t NPC_APPROACH_GRACE_MS = 8000;
 //   The binding constraint is NOT the live path (which lands near 3000s) but the VIRTUAL sim,
 //   which enforces none of the above and whose joint worst case is 4030s. => 1370s slack.
 //
-// PARTY HUNT (PARTY_SAFETY_TIMEOUT = 12600):
+// PARTY HUNT (BotHuntClock::PARTY_SECONDS = 12600):
 //   PATROLLING  until huntEndTime = huntStartTime + PARTY_HUNT_TIME_MIN..MAX (7200-10800s)
 //   + the same four 300s phase clocks + a lap remainder  => 1800s reserved above the max.
-//   Before 2026-08-05 this was HUNT_SAFETY_TIMEOUT, which is LOWER than PARTY_HUNT_TIME_MIN,
+//   Before 2026-08-05 this was BotHuntClock::SOLO_SECONDS, which is LOWER than PARTY_HUNT_TIME_MIN,
 //   so no party hunt ever reached its own huntEndTime.
 // ---------------------------------------------------------------------------
 // ============================================================================
-inline constexpr int32_t QUEST_SAFETY_TIMEOUT = 5400;      // 90 min absolute ceiling (same value as hunts since 2026-08-05, independent constant)
+inline constexpr int32_t QUEST_SAFETY_TIMEOUT = BotHuntClock::QUEST_SECONDS;
 inline constexpr int32_t QUEST_END_MARGIN_SEC = 1800;      // 30 min reserved for TRAVEL_TO + LEAVING
 inline constexpr int64_t QUEST_TRAVEL_MAX_MS = 1200000;    // 20 min in TRAVEL_TO
 inline constexpr int64_t QUEST_LEAVING_MAX_MS = 1200000;   // 20 min in LEAVING
@@ -7160,8 +7160,8 @@ private:
 		int64_t warned = 0;
 
 		void observe(const BotState &bot, int64_t now) {
-			if (!entered || script != bot.huntScriptId || huntStart != bot.huntStartTime || phase != bot.huntPhase) {
-				*this = {bot.huntScriptId, bot.huntStartTime, bot.huntPhase, now, 0};
+			if (!entered || script != bot.huntScriptId || huntStart != bot.huntClock.startedAt || phase != bot.huntPhase) {
+				*this = {bot.huntScriptId, bot.huntClock.startedAt, bot.huntPhase, now, 0};
 			}
 		}
 	};
@@ -7282,28 +7282,6 @@ private:
 	static constexpr int32_t PK_TIMEOUT = 60;
 	static constexpr int64_t PK_MAX_DURATION_MIN_MS = 60000;  // #172 per-fight cap, lower bound
 	static constexpr int64_t PK_MAX_DURATION_MAX_MS = 360000; // #172 per-fight cap, upper bound
-	// Absolute ceiling for an ordinary hunt, measured from huntStartTime. Raised 3600 -> 5400 on
-	// 2026-08-05; see the "Absolute hunt ceilings" table above bot_engine_impl.hpp's quest budgets
-	// for the arithmetic that forces this value. Two independent reasons:
-	//   1. The VIRTUAL sim enforces none of the live per-phase budgets — it just walks the index at
-	//      VIRTUAL_MS_PER_WAYPOINT. Joint worst case over the enabled non-quest scripts (2081
-	//      "Asura Palace Cave -2", travel_to 131 + travel_from 135 wps) is 1330s of legs + a 2400s
-	//      patrol clock + 300s resupply = 4030s. 8 of 220 scripts exceeded 3600 and were therefore
-	//      aborted on their FIRST live tick after waking, whatever the bot was doing.
-	//   2. The loop-boundary hunt end (doHuntPatrol) deliberately lets PATROLLING run past
-	//      huntEndTime by the remainder of the current lap, and PATROLLING is the only phase with
-	//      no per-phase clock of its own.
-	// COST, stated plainly: a bot genuinely stuck in PATROLLING now squats its spawn reservation
-	// for up to 90 min instead of 60. The other four phases are each independently capped at
-	// RESUPPLY_TIMEOUT / HUNT_TRAVEL_MAX_MS / LEAVING_PHASE_MAX_MS and are NOT loosened by this.
-	static constexpr int32_t HUNT_SAFETY_TIMEOUT = 5400;
-	// A party hunt sets huntEndTime from PARTY_HUNT_TIME_MIN/MAX (7200-10800s), which the 3600s
-	// hunt ceiling always preempted — so every party hunt died at exactly 1h via
-	// abortHunt("safety timeout") and those two constants were dead config. This ceiling is
-	// PARTY_HUNT_TIME_MAX + 1800s for TRAVEL_TO + LEAVING + RESUPPLYING. Selected in doHunting on
-	// bot.isPartyHuntLeader — followers never reach doHunting at all (state PARTY dispatches to
-	// doParty/doPartyHunt), and isPartyHuntLeader is always cleared atomically with partyHuntId.
-	static constexpr int32_t PARTY_SAFETY_TIMEOUT = 12600;
 	static constexpr int32_t HUNT_HP_STUCK_TIMEOUT = 10; // seconds: abandon target if HP not decreasing
 	static constexpr int32_t Z_CHANGE_GRACE_MS = 2000;  // 2s grace: no attack attempts after z-change
 	static constexpr int32_t HUNT_STUCK_THRESHOLD = 30;
