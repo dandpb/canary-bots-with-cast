@@ -118,7 +118,7 @@ int reloadProgress(lua_State* state) {
 		if (operation == "regularCollision") bot->huntScriptId = 1;
 		bot->huntWaypointIdx = guid == 65001 ? 1 : 2;
 		bot->huntKillCount = guid == 65001 ? 5 : 7;
-		bot->huntStartTime = OTSYS_TIME() - 1000;
+		bot->huntClock = { OTSYS_TIME() - 1000 };
 		bot->huntEndTime = OTSYS_TIME() + 300000;
 	} else if (operation == "questCompleted") {
 		// The journey is not simulated here: drive the real completion/reroll

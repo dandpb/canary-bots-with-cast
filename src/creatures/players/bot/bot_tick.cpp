@@ -1438,10 +1438,7 @@ void BotEngine::virtualAdvanceHunting(BotState &bot, int64_t elapsed_ms) {
 			if (script->travelFromWaypoints.empty()) {
 				// No return route — skip straight to resupply at current position
 				bot.huntWaypointIdx = 0;
-				bot.huntResupplyStart = OTSYS_TIME();
-				bot.huntResupplyPhase = 0;
-				bot.prepareStep = 0;
-				bot.prepareWaitUntil = OTSYS_TIME() + uniform_random(30, 90) * 1000LL;
+				bot.startResupply(huntVt_now, huntVt_now + uniform_random(30, 90) * 1000LL);
 				bot.huntPhase = HuntPhase::RESUPPLYING;
 				break;
 			}
@@ -1466,10 +1463,7 @@ void BotEngine::virtualAdvanceHunting(BotState &bot, int64_t elapsed_ms) {
 				}
 				syncTownIdToPos(bot);
 				bot.huntWaypointIdx = 0;
-				bot.huntResupplyStart = OTSYS_TIME();
-				bot.huntResupplyPhase = 0;
-				bot.prepareStep = 0;
-				bot.prepareWaitUntil = OTSYS_TIME() + uniform_random(30, 90) * 1000LL;
+				bot.startResupply(huntVt_now, huntVt_now + uniform_random(30, 90) * 1000LL);
 				bot.huntPhase = HuntPhase::RESUPPLYING;
 			}
 			break;

@@ -53,6 +53,7 @@ HIBERNATION_ACCESS(HuntScripts, BotEngine::huntScripts_);
 HIBERNATION_ACCESS(TravelPositions, BotEngine::travelPositions_);
 HIBERNATION_ACCESS(AdvanceTravel, BotEngine::virtualAdvanceTraveling);
 HIBERNATION_ACCESS(AdvanceHunt, BotEngine::virtualAdvanceHunting);
+HIBERNATION_ACCESS(LiveHunt, BotEngine::doHunting);
 HIBERNATION_ACCESS(DissolveVirtual, BotEngine::dissolveVirtualPartyHunt);
 HIBERNATION_ACCESS(Dissolve, BotEngine::dissolvePartyHunt);
 HIBERNATION_ACCESS(Experience, Player::experience);
@@ -614,24 +615,40 @@ TEST_F(BotHibernation, DisbandedLeaderKeepsOriginalClockThroughReturnAndWake) {
 	auto &script = state(HuntScripts {}).emplace_back();
 	script.id = 74010;
 	script.townId = chief.townId = 1;
+	script.patrolWaypoints.emplace_back(chief.currentPos);
 	script.travelFromWaypoints.resize(55);
 	for (auto &waypoint : script.travelFromWaypoints) {
 		waypoint.pos = chief.currentPos;
 	}
 	chief.huntScriptId = s_partyHuntScript[hunt] = script.id;
-	chief.huntPhase = HuntPhase::LEAVING;
+	chief.huntPhase = HuntPhase::PATROLLING;
 	UPDATE_OTSYS_TIME();
 	const auto start = OTSYS_TIME() - 169 * 60000LL;
 	chief.huntClock = { start, BotHuntClock::Origin::Party };
+	chief.huntEndTime = OTSYS_TIME() - 1;
+	chief.prepareStartTime = start;
 	ASSERT_TRUE(engine->hibernateBot(leader));
-	((*engine).*accessMember(DissolveVirtual {}))(hunt, "virtual_leaving_timer");
+	((*engine).*accessMember(AdvanceHunt {}))(chief, 5000);
+	ASSERT_EQ(chief.huntPhase, HuntPhase::LEAVING);
 	ASSERT_FALSE(chief.isPartyHuntLeader);
 	ASSERT_EQ(chief.partyHuntId, 0u);
 	((*engine).*accessMember(AdvanceHunt {}))(chief, 5000);
 	ASSERT_EQ(chief.huntWaypointIdx, 1u);
 	((*engine).*accessMember(AdvanceHunt {}))(chief, 54 * 5000);
 	ASSERT_EQ(chief.huntPhase, HuntPhase::RESUPPLYING);
+	ASSERT_EQ(chief.prepareStartTime, chief.huntResupplyStart);
+	ASSERT_GT(chief.prepareStartTime, start);
+	ASSERT_FALSE(chief.prepareHasTarget);
+	ASSERT_FALSE(chief.resupplyRerolled);
 	ASSERT_TRUE(engine->wakeBot(leader));
+	ASSERT_TRUE(chief.getPlayer());
+	// Keep the depot wait active so this tick needs no authored shop route.
+	chief.prepareStep = 1;
+	chief.prepareWaitUntil = OTSYS_TIME() + 30000;
+	((*engine).*accessMember(LiveHunt {}))(chief);
+	EXPECT_EQ(chief.huntPhase, HuntPhase::RESUPPLYING);
+	EXPECT_EQ(chief.prepareStep, 1);
+	EXPECT_EQ(chief.huntScriptId, script.id);
 	EXPECT_EQ(chief.huntClock.startedAt, start);
 	EXPECT_FALSE(chief.huntClock.expired(start + 173 * 60000LL, false));
 }

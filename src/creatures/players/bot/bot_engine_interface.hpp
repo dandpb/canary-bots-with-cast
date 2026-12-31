@@ -507,6 +507,17 @@ struct BotState {
 	// multiple dispatcher windows instead of stacking 13 simultaneous AI ticks. Heal still runs.
 	uint8_t wakeQuietTicks = 0;
 
+	// A virtual return can wake into the live depot logic, which checks both timers.
+	void startResupply(int64_t now, int64_t waitUntil) {
+		huntResupplyStart = now;
+		huntResupplyPhase = 0;
+		resupplyRerolled = false;
+		prepareStartTime = now;
+		prepareStep = 0;
+		prepareWaitUntil = waitUntil;
+		prepareHasTarget = false;
+	}
+
 	// Helpers
 	std::shared_ptr<Player> getPlayer() const {
 		return playerRef.lock();

@@ -381,13 +381,7 @@ void BotEngine::beginHuntPhase(BotState& bot, HuntPhase phase, size_t preChosenP
 			// caller is the one that needed it.
 			syncTownIdToPos(bot);
 			// Initialize resupply with preparation state machine (depot + shop)
-			bot.huntResupplyStart = OTSYS_TIME();
-			bot.huntResupplyPhase = 0;
-			bot.resupplyRerolled = false;
-			bot.prepareStartTime = OTSYS_TIME();
-			bot.prepareStep = 0;  // 0=walk_depot
-			bot.prepareWaitUntil = 0;
-			bot.prepareHasTarget = false;
+			bot.startResupply(OTSYS_TIME(), 0);
 			castLog(bot, "RESUPPLY: Starting resupply (depot + shop)");
 			break;
 	}
