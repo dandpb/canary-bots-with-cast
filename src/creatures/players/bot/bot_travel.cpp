@@ -21,6 +21,143 @@
 // Travel system (Phase 5)
 // ============================================================================
 
+namespace {
+	// Unlike ambient travel, a selected trip uses one deterministic boat on
+	// each side. Missing ports never authorize a transfer from the temple.
+	Position brainBoat(const auto &positions, uint32_t townId) {
+		if (const auto town = positions.find(townId); town != positions.end()) {
+			for (const auto &[pos, kind] : town->second) {
+				if (kind == "boat" && pos.x && pos.y && g_game().map.getTile(pos)) return pos;
+			}
+		}
+		return {};
+	}
+
+	bool brainAtTemple(const std::shared_ptr<Player> &player, const Position &temple) {
+		const auto at = player->getPosition();
+		const auto tile = player->getTile();
+		return botbrain::atTemple({ at.x, at.y, at.z }, { temple.x, temple.y, temple.z },
+		                          !player->isRemoved() && player->getHealth() > 0,
+		                          tile && tile->hasFlag(TILESTATE_PROTECTIONZONE));
+	}
+}
+
+bool BotEngine::brainTravelReady(const BotState &bot) const {
+	if (bot.state != BotAIState::IDLE || !soloExplorer(bot) || !brainOwns(bot.guid) || !brain_->travelV1
+	    || !brain_->sessions.at(bot.guid).actionId.empty() || bot.aiPaused
+	    || bot.stopCooldownUntil > OTSYS_TIME() || bot.huntCooldownUntil > OTSYS_TIME()
+	    || bot.huntScriptId || bot.travelDestTownId || bot.pendingHuntAfterTravel
+	    || bot.hasWalkTarget || bot.followingCityRoute || bot.hasDepotTarget
+	    || bot.pendingWalkPauseEventId || bot.fcState != FloorChangeState::NONE
+	    || bot.attackerId || bot.huntTargetId || isBotPzLocked(bot) || isRoamingActive(bot.guid)
+	    || s_debugPinned.count(bot.guid) || s_rvMember.count(bot.guid) || s_reclaimToInactive.count(bot.guid)
+	    || s_gangByGuid.count(bot.guid) || isSparring(bot.guid) || pendingRescues_.count(bot.guid)) return false;
+	const auto player = bot.getPlayer();
+	const auto town = g_game().map.towns.getTown(bot.townId);
+	return player && town && !player->isPzLocked() && !player->getAttackedCreature()
+	    && int64_t(player->getHealth()) * 100 >= int64_t(player->getMaxHealth()) * 80
+	    && player->listWalkDir.empty() && brainAtTemple(player, town->getTemplePosition());
+}
+
+bool BotEngine::canBrainTravel(const BotState &bot, uint32_t destTownId) const {
+	if (!destTownId || destTownId == bot.townId || destTownId == botbrain::eventRoomTown
+	    || !bot.pendingNavDest.empty() || !brainTravelReady(bot)) return false;
+	const auto options = travelDestinationsCache_.find(bot.townId);
+	if (options == travelDestinationsCache_.end() || std::ranges::find(options->second, destTownId) == options->second.end()) return false;
+	const auto destination = g_game().map.towns.getTown(destTownId);
+	if (!destination || !destination->getTemplePosition().x || !destination->getTemplePosition().y) return false;
+	const auto src = brainBoat(travelPositions_, bot.townId);
+	const auto dst = brainBoat(travelPositions_, destTownId);
+	return src.x && dst.x && src != dst;
+}
+
+void BotEngine::beginBrainTravel(BotState &bot, uint32_t destTownId) {
+	auto &session = brain_->sessions.at(bot.guid);
+	session.travelOrigin = bot.townId;
+	session.travelTown = destTownId;
+	session.travelBoardAt = 0;
+	session.travelOfferUntil = 0;
+	session.lastMove = 0;
+}
+
+void BotEngine::stepBrainTravel(BotState &bot) {
+	auto &session = brain_->sessions.at(bot.guid);
+	const auto now = botMonoMs();
+	const auto player = bot.getPlayer();
+	const auto town = g_game().map.towns.getTown(session.travelTown);
+	const auto fail = [&] { finishBrain(bot, "failed", "travel_route_unavailable"); };
+	if (!player || !town || player->isRemoved() || player->getHealth() <= 0) return fail();
+	if (!brain_->travelV1 || !soloExplorer(bot) || bot.stopCooldownUntil > OTSYS_TIME()
+	    || s_debugPinned.count(bot.guid) || s_rvMember.count(bot.guid)
+	    || bot.hasWalkTarget || bot.followingCityRoute || bot.travelDestTownId || bot.huntScriptId) {
+		finishBrain(bot, "cancelled", "authority_changed");
+		return;
+	}
+	if (player->isPzLocked() || isBotPzLocked(bot) || now - session.started >= 300000
+	    || int64_t(player->getHealth()) * 100 < int64_t(player->getMaxHealth()) * 80) return fail();
+	const auto at = player->getPosition();
+	const bool landed = session.travelBoardAt < 0;
+	if (landed && bot.townId == session.travelTown && brainAtTemple(player, town->getTemplePosition())) {
+		finishBrain(bot, "completed", "travel_arrived");
+		return;
+	}
+	if (at != bot.currentPos || !player->listWalkDir.empty() || bot.pendingWalkPauseEventId) return;
+	const Position goal = landed ? town->getTemplePosition() : brainBoat(travelPositions_, session.travelOrigin);
+	if (!goal.x || !goal.y) return fail();
+	const bool docked = !landed && at.z == goal.z && Position::getDiagonalDistance(at, goal) <= 2;
+	if (session.travelBoardAt > 0 && !docked) return fail();
+	if (!docked) {
+		if (now - session.lastMove < 500) return;
+		session.lastMove = now;
+		if (!planScopedWalk(bot, goal, landed ? 0 : 1)) return fail();
+		return;
+	}
+
+	// Board only after a continuous wait at the origin dock, and only once.
+	// Never use the ambient trip's temple fallback, even for a blocked dock.
+	if (session.travelBoardAt == 0) {
+		session.travelBoardAt = now + 3000;
+		g_game().internalCreatureSay(player, TALKTYPE_SAY, "hi", false);
+		return;
+	}
+	if (now < session.travelBoardAt) return;
+	const auto dock = brainBoat(travelPositions_, session.travelTown);
+	if (!dock.x || dock == goal) return fail();
+	auto landing = dock;
+	if (isUnsafeWakeTile(bot, dock)) {
+		std::unordered_set<uint64_t> reserved;
+		landing = safePlacementTail(bot, dock, reserved, false, false, "brainBoat");
+	}
+	if (!landing.x || !landing.y || landing.z != dock.z || Position::getDiagonalDistance(landing, dock) > 3) return fail();
+	clearPlannerWalk(bot.guid);
+	if (BOT_TELEPORT(player, landing, true) != RETURNVALUE_NOERROR || player->getPosition() != landing) return fail();
+	session.travelBoardAt = -1;
+	bot.currentPos = landing;
+	bot.townId = session.travelTown;
+	bot.townName = town->getName();
+}
+
+void BotEngine::endBrainTravel(BotState &bot) {
+	auto &session = brain_->sessions.at(bot.guid);
+	session.travelTown = session.travelOrigin = 0;
+	session.travelBoardAt = 0;
+	// Native commands can replace the trip between worker observations.
+	if (bot.hasWalkTarget || bot.followingCityRoute || bot.travelDestTownId || bot.huntScriptId) return;
+	if (bot.pendingWalkPauseEventId) {
+		g_dispatcher().stopEvent(bot.pendingWalkPauseEventId);
+		bot.pendingWalkPauseEventId = 0;
+		walkPauseInfo_.erase(bot.guid);
+	}
+	s_walkObsPending.erase(bot.guid);
+	if (auto player = bot.getPlayer()) {
+		player->listWalkDir.clear();
+		player->stopEventWalk();
+	}
+	clearPlannerWalk(bot.guid);
+	resetFloorChange(bot);
+	bot.nextRerollTime = std::max<int64_t>(bot.nextRerollTime, OTSYS_TIME() + 5000);
+}
+
 void BotEngine::startTravel(BotState& bot, uint32_t destTownId) {
 	// 2026-06-10 drift cleanup: reset hunt-phase scratch state BEFORE the early-return
 	// guard, so a pre-existing state=TRAVELING + huntPhase=RESUPPLYING strand (observed

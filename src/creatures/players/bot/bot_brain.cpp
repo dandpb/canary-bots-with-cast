@@ -4,6 +4,7 @@
  */
 
 #include "creatures/players/bot/bot_engine_impl.hpp"
+#include "creatures/players/bot/bot_brain_travel_catalog.hpp"
 #include "creatures/players/bot/bot_potions.hpp"
 #include "lua/scripts/scripts.hpp"
 #ifndef USE_PRECOMPILED_HEADERS
@@ -376,6 +377,32 @@ std::shared_ptr<Npc> BotEngine::brainShop(BotState &bot) {
 	return chosen;
 }
 
+// Share live eligibility between local offers, arrival checks and the
+// destination preview. Never reserve a hunt while the explorer is at sea.
+bool BotEngine::brainHuntReachable(const HuntScript &script, const Position &position, uint32_t guid) {
+	if (activeHunts_.count(script.id) || (!script.spawnGroup.empty() && activeSpawnGroups_.count(script.spawnGroup))
+	    || isScriptPlayerClaimed(script.id, script.spawnGroup) || isScriptHuntRepelled(script)
+	    || brain_->sessions.at(guid).failedRoutes.blocked(script.id, botMonoMs())) return false;
+	const auto &entry = script.travelToWaypoints.empty() ? script.patrolWaypoints.front() : script.travelToWaypoints.front();
+	const auto distance = Position::getDiagonalDistance(entry.pos, position);
+	const auto floors = std::abs(static_cast<int>(entry.pos.z) - static_cast<int>(position.z));
+	if (floors > 1 || distance > (floors == 0 ? 200 : 120)) return false;
+	const auto town = g_game().map.towns.getTown(script.townId);
+	return town && inspectHuntRoute(script, position, town->getTemplePosition(), zGraphReady_ ? &zGraph_ : nullptr).eligible;
+}
+
+uint32_t BotEngine::brainAvailableHunts(BotState &bot) {
+	const auto player = bot.getPlayer();
+	if (!player || player->getParty() || player->getHealth() * 100LL < player->getMaxHealth() * 80LL
+	    || brainPotions(player) < 10 || !brainCanStartSoloObjective(bot)) return 0;
+	const uint32_t level = player->getLevel();
+	const auto mask = 1U << (getBaseVocation(bot.vocationId) - 1);
+	return static_cast<uint32_t>(std::count_if(huntScripts_.begin(), huntScripts_.end(), [&](const HuntScript &script) {
+		return script.townId == bot.townId && botbrain::compatibleHunt(script, level, level, mask)
+		    && brainHuntReachable(script, player->getPosition(), bot.guid);
+	}));
+}
+
 Json BotEngine::observeBrain(BotState &bot) {
 	auto player = bot.getPlayer();
 	if (!player) {
@@ -412,6 +439,9 @@ Json BotEngine::observeBrain(BotState &bot) {
 	const bool awakePilot = brain_->isAwakePilot(bot.guid);
 	const bool autonomous = brain_->autonomous == bot.guid || (awakePilot && !party);
 	const bool solo = autonomous && !party;
+	const auto now = botMonoMs();
+	const bool travelEnabled = solo && brain_->keepsExplorerPlaying(bot.guid) && brain_->travelV1
+	                           && now - brain_->heartbeat <= 5000 && bot.townId != 0;
 	const bool soloCanStart = solo && (!brain_->usesNativeFallback(bot.guid) || !session.actionId.empty() || brainCanStartSoloObjective(bot));
 	const uint32_t leaderGuid = leader ? leader->getGUID() : 0;
 	if (session.leader != leaderGuid) {
@@ -513,21 +543,10 @@ Json BotEngine::observeBrain(BotState &bot) {
 						break;
 					}
 					const bool matchingTown = script.townId == bot.townId || (currentTownId != 0 && script.townId == currentTownId);
-					if (!script.enabled || script.isQuest || script.scriptCategory != "hunt" || script.patrolWaypoints.empty()
-					    || !matchingTown || (script.levelMin && minimumLevel < script.levelMin)
-					    || (script.levelMax && maximumLevel > script.levelMax)
-					    || (script.vocationMask && !(script.vocationMask & effectiveVocMask))
-					    || activeHunts_.count(script.id) || (!script.spawnGroup.empty() && activeSpawnGroups_.count(script.spawnGroup))
-					    || isScriptPlayerClaimed(script.id, script.spawnGroup) || isScriptHuntRepelled(script)) {
-						continue;
-					}
+					if (!matchingTown || !botbrain::compatibleHunt(script, minimumLevel, maximumLevel, effectiveVocMask)
+					    || !brainHuntReachable(script, position, bot.guid)) continue;
 					const auto &entry = script.travelToWaypoints.empty() ? script.patrolWaypoints.front() : script.travelToWaypoints.front();
 					const int32_t entryDist = Position::getDiagonalDistance(entry.pos, position);
-					const int floorDelta = std::abs(static_cast<int>(entry.pos.z) - static_cast<int>(position.z));
-					const bool reachableEntry = (floorDelta == 0 && entryDist <= 200) || (floorDelta == 1 && entryDist <= 120);
-					if (!reachableEntry || session.failedRoutes.blocked(script.id, botMonoMs())) continue;
-					const auto town = g_game().map.towns.getTown(script.townId);
-					if (!town || !inspectHuntRoute(script, position, town->getTemplePosition(), zGraphReady_ ? &zGraph_ : nullptr).eligible) continue;
 					add(
 						"hunt:" + std::to_string(script.id),
 						"hunt",
@@ -560,12 +579,38 @@ Json BotEngine::observeBrain(BotState &bot) {
 			add("target:" + std::to_string(monster->getID()), "target", "Prioritize visible monster " + monster->getName(), 1000);
 		}
 	}
+	// Briefly defer native rerolls for a live worker. If it declines, let the
+	// regular activity engine run between offer windows. Rebuild on acceptance
+	// too, since destination reservations can change after publication.
+	if (travelEnabled && soloCanStart && health >= 80 && potions >= 10 && nearby.empty()
+	    && (now < session.travelOfferUntil || now >= session.nextTravelOffer)
+	    && brainTravelReady(bot) && findNearestTown(position) == bot.townId) {
+		const auto mask = 1U << (getBaseVocation(bot.vocationId) - 1);
+		const auto destinations = botbrain::huntDestinations(
+			huntScripts_, bot.townId, player->getLevel(), mask,
+			[&](uint32_t town) { return canBrainTravel(bot, town); },
+			[&](const HuntScript &script) {
+				const auto town = g_game().map.towns.getTown(script.townId);
+				return town && brainHuntReachable(script, town->getTemplePosition(), bot.guid);
+			});
+		if (now >= session.nextTravelOffer) {
+			session.nextTravelOffer = now + 15000;
+			session.travelOfferUntil = destinations.empty() ? 0 : now + 3000;
+		}
+		for (const auto &destination : destinations) {
+			const auto town = g_game().map.towns.getTown(destination.townId);
+			add("travel:" + std::to_string(destination.townId), "travel",
+			    fmt::format("Sail to {} for {} compatible hunts", town->getName(), destination.huntOptions), 1500);
+		}
+	}
 	session.danger = std::max(session.danger, 1.0 - health / 100.0);
-	return botbrain::observation(brain_->world, ++session.sequence, botMonoMs(), session.lease, session.generation, brain_->mode,
+	auto snapshot = botbrain::observation(brain_->world, ++session.sequence, botMonoMs(), session.lease, session.generation, brain_->mode,
 		botbrain::observationBot(bot.guid, bot.name, player->getLevel(), bot.vocationId, botStateName(bot.state), { position.x, position.y, position.z },
 			health, mana, potions, player->getExperience(), player->getHealth() > 0, session.action, !session.actionId.empty(),
 			brainCombat.count(bot.guid) ? brainCombat.at(bot.guid).defeats : 0),
 		partyState, autonomous, actions, nearby, session.messages);
+	if (travelEnabled) snapshot["bot"]["town_id"] = bot.townId;
+	return snapshot;
 }
 
 void BotEngine::finishBrain(BotState &bot, const std::string &status, const std::string &reason) {
@@ -620,6 +665,23 @@ void BotEngine::finishBrain(BotState &bot, const std::string &status, const std:
 			metrics["temple_x"] = session.home[0];
 			metrics["temple_y"] = session.home[1];
 			metrics["temple_z"] = session.home[2];
+		}
+		if (session.action == "travel") {
+			auto &metrics = outcome["metrics"];
+			metrics["travel_origin"] = session.travelOrigin;
+			metrics["travel_destination"] = session.travelTown;
+			const bool arrived = status == "completed" && reason == "travel_arrived" && session.travelTown == bot.townId;
+			endBrainTravel(bot);
+			const uint32_t options = arrived ? brainAvailableHunts(bot) : 0;
+			metrics["hunt_options"] = options;
+			if (status == "completed") {
+				outcome["status"] = options ? "completed" : "failed";
+				outcome["reason"] = options ? "hunt_available" : "hunt_unavailable";
+				metrics["progress"] = options ? 1.0 : 0.0;
+			}
+			// Leave a decision slot to choose the hunt on arrival.
+			session.travelOfferUntil = options ? finishedAt + 3000 : 0;
+			session.nextTravelOffer = finishedAt + 15000;
 		}
 		rememberOutcome(session, session.actionId, outcome);
 		brain_->channel->send(outcome);
@@ -770,6 +832,7 @@ void BotEngine::tickBrain() {
 		if (packet.is_object() && packet.value("version", Json()) == 1
 		    && packet.value("world", Json()) == brain_->world && packet.value("type", Json()) == "heartbeat") {
 			brain_->heartbeat = now;
+			brain_->travelV1 = packet.contains("travel_v1") && packet.at("travel_v1") == true;
 		}
 	}
 	if (brain_->awakeAutonomy && brain_->awakeAutonomyPercent > 0) {
@@ -1122,7 +1185,10 @@ void BotEngine::tickBrain() {
 				session.supplyStep = ApproachingShop;
 				session.lastMove = 0;
 			}
-			if (action == "hunt" || action == "resupply" || action == "retreat" || action == "follow") {
+			if (action == "travel") {
+				beginBrainTravel(*bot, static_cast<uint32_t>(std::stoul(candidate.substr(7))));
+			}
+			if (action == "hunt" || action == "resupply" || action == "retreat" || action == "follow" || action == "travel") {
 				// Only a newly accepted navigation intent gets a fresh per-bot attempt.
 				// Global portal quarantine and the wide-search CPU cooldown remain intact.
 				plannerReplan(*bot, bot->getPlayer());
@@ -1428,6 +1494,10 @@ bool BotEngine::brainPartyMove(BotState &bot, const Position &leaderPosition) {
 	if (!player->listWalkDir.empty() && plannerWalkBlocked(bot, player)) {
 		castLog(bot, "BRAIN: blocked walk; replanning route");
 		plannerReplan(bot, player);
+	}
+	if (session.action == "travel") {
+		stepBrainTravel(bot);
+		return true;
 	}
 	if (session.action == "follow" || session.action == "retreat") {
 		const bool solo = !player->getParty() && brain_->isAutonomous(bot.guid);

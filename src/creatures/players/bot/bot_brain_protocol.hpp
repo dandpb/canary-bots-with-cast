@@ -926,6 +926,14 @@ namespace botbrain {
 			if (action == actions.end()) {
 				return "unknown_candidate";
 			}
+			if (action->value("action", "") == "travel") {
+				const auto &origin = offered.at("bot").at("town_id");
+				if (!offered.at("party").is_null() || !current.at("party").is_null()
+				    || offered.at("bot").at("objective_running") != false || current.at("bot").at("objective_running") != false
+				    || !origin.is_number_integer() || origin <= 0 || origin != current.at("bot").at("town_id")) {
+					return "departure_changed";
+				}
+			}
 			const auto &fresh = current.at("actions");
 			if (std::none_of(fresh.begin(), fresh.end(), [&](const auto &item) { return item.at("id") == id; })) {
 				return "candidate_no_longer_eligible";

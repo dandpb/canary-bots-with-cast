@@ -4656,6 +4656,13 @@ public:
 	bool brainPartyMove(BotState &bot, const Position &leaderPosition);
 	bool brainOwns(uint32_t guid) const;
 	bool brainCanStartSoloObjective(const BotState &bot) const;
+	bool brainHuntReachable(const HuntScript &script, const Position &position, uint32_t guid);
+	uint32_t brainAvailableHunts(BotState &bot);
+	bool brainTravelReady(const BotState &bot) const;
+	bool canBrainTravel(const BotState &bot, uint32_t destTownId) const;
+	void beginBrainTravel(BotState &bot, uint32_t destTownId);
+	void stepBrainTravel(BotState &bot);
+	void endBrainTravel(BotState &bot);
 	uint32_t brainPotions(const std::shared_ptr<Player> &player) const;
 	std::shared_ptr<Npc> brainShop(BotState &bot);
 	std::string brainCommand(const std::string &botName, const std::string &command);

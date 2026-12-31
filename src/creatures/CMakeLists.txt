@@ -131,6 +131,7 @@ set(BOT_ENGINE_SOURCES
     players/bot/bot_party.cpp    # party + autonomous party hunt
     players/bot/bot_chat.cpp     # chat subsystem
     players/bot/bot_brain.cpp    # optional asynchronous model controller
+    players/bot/bot_brain_travel_catalog.hpp
     players/bot/bot_liveness.cpp # hibernation/wake liveness
     players/bot/bot_command.cpp  # /cavebot admin + debug commands
     players/bot/bot_patrol.hpp

@@ -55,6 +55,8 @@ jobs:
       - name: Hunt alternatives and planned portals (offline)
         run: |
           python tools/bot_brain/test_hunt_alternatives.py
+          python tools/bot_brain/test_travel_catalog.py
+          python tools/bot_brain/test_travel_execution.py
           python tools/bot_brain/test_planned_portal.py
       - name: Secondary reflection block (offline)
         # Compiles the Game::combatBlockHit reflection excerpt with the
