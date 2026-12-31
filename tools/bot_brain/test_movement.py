@@ -69,8 +69,9 @@ struct Session {
  uint32_t lastHuntScript=0;
  botbrain::FarmineReturn farmine;
  botbrain::RetreatExit retreatExit;
+ std::optional<botbrain::PatrolRope> patrolRope;
 };
-enum class WaypointType { NODE };
+enum class WaypointType { NODE, ROPE };
 struct Waypoint { Position pos; bool isWalkOnFc=false; WaypointType type=WaypointType::NODE;
  uint32_t itemId=0; std::string extraData; };
 struct HuntScript { uint32_t id; std::vector<Waypoint> travelFromWaypoints; };
@@ -94,10 +95,14 @@ public:
  std::vector<HuntScript> huntScripts_;
  size_t exposedSteps=0;int blockedPlans=0;Position destination;std::string reason;
  void clearPlannerWalk(uint32_t){}
- int travelSteps=0;
+ int travelSteps=0,resumes=0,actions=0,radius=-1;
+ Waypoint action;std::string status;
+ // Native ROPE returns false even if useItemEx was called. The bool reports a marker.
+ bool marker=false;
+ bool handleActionWaypoint(BotState&,const Waypoint& wp){action=wp;++actions;return marker;}
  void stepBrainTravel(BotState&) {++travelSteps;}
  bool followFarmineReturn(BotState&,int64_t) {assert(false);return false;}
- bool resumeRetreat(BotState&,const Position&,int64_t) {return false;}
+ bool resumeRetreat(BotState&,const Position&,int64_t) {++resumes;return false;}
  bool tryRetreatExit(BotState&) {return false;}
  bool isUnsafeWakeTile(BotState&,Position) {return false;}
  FollowResult followWaypoints(BotState&, const std::vector<Waypoint>& steps, size_t& index,
@@ -105,8 +110,8 @@ public:
   exposedSteps=steps.size();index=steps.size();return {false};
  }
  bool brainOwns(uint32_t){return true;} bool brainSafetyPause(BotState&){return false;}
- void finishBrain(BotState&,const char*,const char* why){reason=why;completed++;runtime.sessions[1].actionId.clear();}
- bool planScopedWalk(BotState&,const Position& at,int){destination=at;plans++;return plans>blockedPlans;}
+ void finishBrain(BotState&,const char* result,const char* why){status=result;reason=why;completed++;runtime.sessions[1].actionId.clear();}
+ bool planScopedWalk(BotState&,const Position& at,int range){radius=range;destination=at;plans++;return plans>blockedPlans;}
  bool goToWithDoors(BotState&,const Position&,int){plans++;return true;}
  bool tryFollowLeaderTrail(BotState&,std::shared_ptr<Player>){return false;}
  void castLog(BotState&,const std::string&){}
@@ -117,7 +122,71 @@ public:
 '''
 source += f"constexpr int64_t PLANNER_STUCK_MS={threshold};\n" + detector + movement
 source += r'''
+// Port Hope hunt 378 ends one floor below its return. Only the native
+// player position can confirm the rope action; the follower consumes its
+// entire input in one call, so handing off the prefix early fails here.
+struct RopeRetreat {
+ static constexpr Position home{32594,32745,7}, spot{32888,32872,10}, near{32889,32872,10};
+ static constexpr Position landing{32888,32873,9}, first{32886,32876,9};
+ BotEngine e;
+ BotState b;
+ Session& s=e.runtime.sessions.at(1);
+ RopeRetreat(){
+  nowMs=6000;s_plannerStuck.clear();
+  s.lastHuntScript=s.retreatScript=378;s.retreatLimit=2;
+  s.patrolRope=botbrain::PatrolRope{{spot.x,spot.y,spot.z},{landing.x,landing.y,landing.z},s.retreatLimit};
+  e.huntScripts_={{378,{{first},{{32881,32876,9}}}}};
+  b.currentPos=b.player->position=near;b.player->tile.protectedZone=false;
+ }
+ void tick(int delay=500){nowMs+=delay;assert(e.brainPartyMove(b,home));}
+ void pending(int uses) const {
+  assert(s.patrolRope && s.retreatScript==378 && s.retreatWaypoint==0 && s.retreatLimit==2);
+  assert(e.exposedSteps==0 && e.resumes==0 && e.completed==0 && e.actions==uses);
+  if(uses) assert(e.action.type==WaypointType::ROPE && e.action.pos==spot);
+ }
+ void failed(int uses=1) const {
+  assert(e.completed==1 && e.status=="failed" && e.reason=="return_route_unavailable");
+  assert(e.exposedSteps==0 && e.resumes==0 && e.actions==uses);
+ }
+};
+void testPatrolRope(){
+ using R=RopeRetreat;
+ for(Position landed : {R::landing,R::first}){ // exact landing and radius 3
+  R r;
+  r.b.player->position={32904,32887,10}; // cached position is already next to the rope
+  r.tick();r.pending(0);assert(r.e.plans==0);
+  r.b.currentPos=r.b.player->position;
+  r.tick();assert(r.e.plans==1 && r.e.destination==R::spot && r.e.radius==1);r.pending(0);
+  r.b.currentPos=r.b.player->position=R::near;r.b.player->listWalkDir={1};
+  r.tick();r.pending(0);
+  r.b.player->listWalkDir.clear();r.b.pendingWalkPauseEventId=99;
+  r.tick();r.pending(0);assert(r.e.plans==1);
+  r.b.pendingWalkPauseEventId=0;r.tick();r.pending(1);
+  r.b.currentPos=R::landing; // stale cache, live player is still downstairs
+  r.tick();r.pending(1);assert(r.e.plans==1);
+  r.b.currentPos=r.b.player->position=landed;r.tick();
+  assert(!r.s.patrolRope && r.e.completed==0 && r.e.actions==1);
+  if(!r.e.exposedSteps) r.tick();
+  assert(r.e.exposedSteps==2 && r.e.actions==1 && r.e.completed==0);}
+ // A failed approach cannot discard the rope and start following the return.
+ {R r;r.b.currentPos=r.b.player->position={32904,32887,10};r.e.blockedPlans=1;
+  r.tick();r.failed(0);assert(r.e.plans==1);}
+ {R r;r.e.runtime.autonomous=0;r.tick();
+  assert(r.e.completed==1 && r.e.status=="cancelled" && r.e.reason=="authority_changed");
+  assert(r.e.actions==0 && r.e.exposedSteps==0 && r.e.plans==0);}
+ // Reaching the landing before using the rope cannot attest this crossing.
+ {R r;r.b.currentPos=r.b.player->position=R::landing;r.tick();r.failed(0);}
+ // The action handler's return value is not evidence of a floor change.
+ for(bool marker : {false,true}){
+  R r;r.e.marker=marker;r.tick();r.pending(1);
+  r.tick(2500);r.pending(1);r.tick();r.failed();}
+ for(Position wrong : {Position{32892,32873,9},Position{32888,32873,8}}){
+  R r;r.tick();r.pending(1);
+  r.b.currentPos=R::landing;r.b.player->position=wrong;r.tick();r.failed();
+ }
+}
 int main(){
+ testPatrolRope();
  Position home{30,30,6};
  {BotEngine e;BotState b;b.player->listWalkDir={1,1};s_plannerStuck.clear();nowMs=1000;
   e.brainPartyMove(b,home);assert(e.plans==0);nowMs+=PLANNER_STUCK_MS+1;
@@ -159,7 +228,7 @@ int main(){
   const auto first=e.destination;assert(e.plans==2 && e.completed==0);
   nowMs+=500;e.brainPartyMove(b,home);
   assert(first!=e.destination && e.plans==3 && e.completed==1 && e.reason=="return_route_unavailable");}
- std::cout<<"PASS: blocked walk recovers, progressing walk and pending pause wait, arrival stops movement\n";
+ std::cout<<"PASS: patrol rope waits for verified landing, blocked walk recovers, progressing walk and pending pause wait, arrival stops movement\n";
 }
 '''
 with tempfile.TemporaryDirectory() as directory:
