@@ -178,7 +178,7 @@ pub(super) fn merge_roster(mut bots: Vec<Value>, frame: Option<Frame>) -> Vec<Va
     bots
 }
 
-fn native(address: &(String, u16)) -> Fallible<Value> {
+pub(super) fn native(address: &(String, u16)) -> Fallible<Value> {
     let deadline = Instant::now() + Duration::from_millis(1500);
     let remaining = || {
         deadline

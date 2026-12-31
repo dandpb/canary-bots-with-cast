@@ -1,6 +1,6 @@
 # Brain v2 for Linux
 
-The Rust release contains six programs. Python remains the differential reference and the rollback image. [Build and rehearsal instructions](BUILD.md) cover the three runtime services. The default Compose configuration remains unchanged.
+Python remains the differential reference and the rollback image. [Build and rehearsal instructions](BUILD.md) cover the three runtime services. The default Compose configuration remains unchanged.
 
 | Program | Purpose |
 | --- | --- |
@@ -8,6 +8,7 @@ The Rust release contains six programs. Python remains the differential referenc
 | `canary-monitor` | Read-only dashboard. The separate `snapshot` process publishes SQLite copies and game sources. |
 | `brain-archive` | Recordings, ZIP import and export, HTML reports, local playback and visual replay. Multi-disk and ZIP64 directories are unsupported. |
 | `brain-campaign` | Experiment preflight, runs, summary and synthetic demos. Explicit `--live` is required for real game or provider execution. Use the host Docker CLI for orchestrated campaigns. |
+| `canary-observe` | [Opt-in Linux host collector](../../wsl/observation-rust.md) for resumable windows. Offline replay supports separate state and ledger snapshots. |
 | `brain-v2` | Offline fallback and socket microbenchmark. |
 | `brain-replay` | Offline deterministic policy and receipt simulation. |
 
