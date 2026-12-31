@@ -755,3 +755,46 @@ TEST(BotBrainProtocol, FarmineResumesBetweenNodesWithoutAdmittingOtherFloors) {
 	EXPECT_EQ(Route::entry({ 33018, 31556, 5 }, Route::temple, 19), Stage::None);
 	EXPECT_EQ(Route::entry({ 32996, 31550, 5 }, Route::temple, 19), Stage::None);
 }
+
+TEST(BotBrainProtocol, SummitReturnRequiresTheWesternPocketAndVenoreTemple) {
+	using namespace botbrain;
+	const RetreatWaypoint home { 32957, 32076, 7 };
+	size_t admitted = 0;
+	for (uint16_t x = 33069; x <= 33077; ++x) {
+		for (uint16_t y = 32167; y <= 32177; ++y) {
+			if (SummitReturn::admits({ x, y, 4 }, home)) ++admitted;
+		}
+	}
+	EXPECT_EQ(admitted, 15U);
+	EXPECT_TRUE(SummitReturn::admits({ 33071, 32171, 4 }, home));
+	EXPECT_TRUE(SummitReturn::admits({ 33074, 32174, 4 }, home));
+	EXPECT_FALSE(SummitReturn::admits({ 33074, 32169, 4 }, home)); // ramp
+	EXPECT_FALSE(SummitReturn::admits({ 33075, 32170, 4 }, home)); // wall
+	EXPECT_FALSE(SummitReturn::admits({ 33076, 32170, 4 }, home)); // opposite room
+	EXPECT_FALSE(SummitReturn::admits({ 33073, 32171, 3 }, home));
+	EXPECT_FALSE(SummitReturn::admits({ 33073, 32171, 4 }, { 32957, 32076, 6 }));
+	EXPECT_FALSE(SummitReturn::admits({ 33073, 32171, 4 }, { 32958, 32076, 7 }));
+}
+
+TEST(BotBrainProtocol, SummitReturnNeedsRealLandingsBeforeTheHomeLeg) {
+	using namespace botbrain;
+	SummitReturn route;
+	const RetreatWaypoint ramp { 33075, 32169, 3 };
+	const RetreatWaypoint origin { 33073, 32170, 4 };
+	EXPECT_FALSE(route.observe(origin, ramp, 10));
+	// A queued move, an empty queue or a deferred retry leaves the player here.
+	EXPECT_FALSE(route.observe(origin, ramp, 19000));
+	EXPECT_EQ(route.lastProgress, 10);
+	EXPECT_EQ(route.step, 0U);
+	EXPECT_FALSE(route.observe({ 33075, 32174, 3 }, ramp, 19500));
+	EXPECT_TRUE(route.observe(ramp, ramp, 20000));
+	const RetreatWaypoint next { 33075, 32166, 4 };
+	EXPECT_FALSE(route.observe(ramp, next, 20500));
+	EXPECT_TRUE(route.observe(next, next, 21000));
+	EXPECT_TRUE(route.observe({ 33076, 32166, 5 }, { 33076, 32166, 5 }, 22000));
+	EXPECT_TRUE(route.observe({ 33075, 32166, 6 }, { 33075, 32166, 6 }, 23000));
+	EXPECT_LT(route.step, SummitReturn::exitSteps);
+	EXPECT_TRUE(route.observe({ 33074, 32167, 7 }, { 33074, 32167, 7 }, 24000));
+	EXPECT_EQ(route.step, SummitReturn::exitSteps);
+	EXPECT_FALSE(atTemple({ 33074, 32167, 7 }, { 32957, 32076, 7 }, true, true));
+}

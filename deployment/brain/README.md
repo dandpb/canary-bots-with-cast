@@ -198,12 +198,28 @@ effect without rebuilding or restarting either process.
   The engine switches the destination to Thais only after observing the
   exact exit. The approach and the entrance step are each attempted once.
   Other transfers and the hunt admission filter are unchanged.
-  A living solo explorer must be observed on the temple floor and within
-  three tiles when the objective is at least five seconds old. A successful
+  A living solo explorer must be observed on a protected tile on the
+  temple floor within three tiles of the center when the objective is at
+  least five seconds old. A successful
   receipt carries `temple_reached`, live and temple coordinates, and separate
   numeric flags for arrival, protection zone and confirmed portal use. The
   monitor counts protected arrivals separately. A party still follows its
   leader and reports `party_rejoined`.
+- **Venore summit retreat**. Only a solo retreat to Venore from the western
+  pocket on floor 4 uses this route. The nearby downstairs tile is behind
+  a wall. The bot first climbs the ramp to floor 3 and descends through
+  four trapdoors. It then follows the ridge across nine more crossings
+  and hands movement back to the normal planner above the city ladder.
+  Each crossing requires the live player to reach the expected floor within
+  one tile of the landing. An unexpected floor or over 20 seconds without
+  displacement ends the attempt with `return_route_unavailable`.
+  To replay in an isolated server with the matching map, pause an autonomous
+  solo bot whose home is Venore, place it in the western pocket, verify its
+  position and issue one `retreat` from the operator. With verbose logging,
+  check `summit landing` entries 1 through 14, then verify a new
+  `temple_reached` receipt with both `retreat_arrived` and
+  `retreat_protected` set to 1 and zero deaths. Keep the bot under native
+  control throughout the retreat.
 - **Reward-aware hunt hiatus** (`Supervisor.reward_hiatus`): for a solo bot under
   automatic supervision with unfrozen memory, a hunt with at least 8 learned
   samples in the current context and a mean reward `<= 0.25` receives a hiatus
