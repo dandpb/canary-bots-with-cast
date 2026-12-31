@@ -672,6 +672,33 @@ TEST(BotBrainProtocol, RecoveryPrefersHuntOverStaleNavigationAndRespawn) {
 	EXPECT_EQ(botbrain::recoveryTown(99, 0, 23, available), 0U);
 }
 
+TEST(BotBrainProtocol, TravelIsBoundToTheSoloDepartureTown) {
+	using nlohmann::json;
+	auto bot = botbrain::observationBot(65001, "Test", 177, 4, "IDLE", { 33921, 31477, 5 }, 100, 90, 40, 0, true, "follow", false, 0);
+	bot["town_id"] = 22;
+	const json travel = { { "id", "travel:17" }, { "action", "travel" }, { "ttl_ms", 1500 } };
+	const auto offer = botbrain::observation("w", 42, 1000, "l", 1, "active", bot, nullptr, true, json::array({ travel }), {}, {});
+	const json intent = { { "version", 1 }, { "type", "intent" }, { "world", "w" }, { "lease", "l" }, { "action_id", "t" },
+	                      { "bot_id", 65001 }, { "objective_generation", 1 }, { "observation_sequence", 42 }, { "candidate_id", "travel:17" }, { "expires_ms", 2200 } };
+	EXPECT_EQ(botbrain::validate(intent, offer, offer, 1100), "");
+	auto current = offer;
+	current["bot"]["town_id"] = 13;
+	EXPECT_EQ(botbrain::validate(intent, offer, current, 1100), "departure_changed");
+	current = offer;
+	current["bot"]["objective_running"] = true;
+	EXPECT_NE(botbrain::validate(intent, offer, current, 1100), "");
+	current = offer;
+	current["party"] = { { "leader_id", 9 } };
+	EXPECT_NE(botbrain::validate(intent, current, current, 1100), "");
+	current = offer;
+	current["bot"].erase("town_id");
+	EXPECT_NE(botbrain::validate(intent, current, current, 1100), "");
+	current = offer;
+	current["actions"] = json::array();
+	EXPECT_EQ(botbrain::validate(intent, offer, current, 1100), "candidate_no_longer_eligible");
+	EXPECT_EQ(botbrain::objectiveTimeoutMs("travel", 0), 300000);
+}
+
 TEST(BotBrainProtocol, FarmineReturnChecksAccessAndBothSidesOfTheLift) {
 	using Route = botbrain::FarmineReturn;
 	using Stage = Route::Stage;
@@ -727,31 +754,4 @@ TEST(BotBrainProtocol, FarmineResumesBetweenNodesWithoutAdmittingOtherFloors) {
 	}
 	EXPECT_EQ(Route::entry({ 33018, 31556, 5 }, Route::temple, 19), Stage::None);
 	EXPECT_EQ(Route::entry({ 32996, 31550, 5 }, Route::temple, 19), Stage::None);
-}
-
-TEST(BotBrainProtocol, TravelIsBoundToTheSoloDepartureTown) {
-	using nlohmann::json;
-	auto bot = botbrain::observationBot(65001, "Test", 177, 4, "IDLE", { 33921, 31477, 5 }, 100, 90, 40, 0, true, "follow", false, 0);
-	bot["town_id"] = 22;
-	const json travel = { { "id", "travel:17" }, { "action", "travel" }, { "ttl_ms", 1500 } };
-	const auto offer = botbrain::observation("w", 42, 1000, "l", 1, "active", bot, nullptr, true, json::array({ travel }), {}, {});
-	const json intent = { { "version", 1 }, { "type", "intent" }, { "world", "w" }, { "lease", "l" }, { "action_id", "t" },
-	                      { "bot_id", 65001 }, { "objective_generation", 1 }, { "observation_sequence", 42 }, { "candidate_id", "travel:17" }, { "expires_ms", 2200 } };
-	EXPECT_EQ(botbrain::validate(intent, offer, offer, 1100), "");
-	auto current = offer;
-	current["bot"]["town_id"] = 13;
-	EXPECT_EQ(botbrain::validate(intent, offer, current, 1100), "departure_changed");
-	current = offer;
-	current["bot"]["objective_running"] = true;
-	EXPECT_NE(botbrain::validate(intent, offer, current, 1100), "");
-	current = offer;
-	current["party"] = { { "leader_id", 9 } };
-	EXPECT_NE(botbrain::validate(intent, current, current, 1100), "");
-	current = offer;
-	current["bot"].erase("town_id");
-	EXPECT_NE(botbrain::validate(intent, current, current, 1100), "");
-	current = offer;
-	current["actions"] = json::array();
-	EXPECT_EQ(botbrain::validate(intent, offer, current, 1100), "candidate_no_longer_eligible");
-	EXPECT_EQ(botbrain::objectiveTimeoutMs("travel", 0), 300000);
 }
