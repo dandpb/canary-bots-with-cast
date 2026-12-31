@@ -58,6 +58,7 @@ jobs:
           python tools/bot_brain/test_travel_catalog.py
           python tools/bot_brain/test_travel_execution.py
           python tools/bot_brain/test_navigation_objective.py
+          python tools/bot_brain/test_movement.py
           python tools/bot_brain/test_planned_portal.py
       - name: Secondary reflection block (offline)
         # Compiles the Game::combatBlockHit reflection excerpt with the

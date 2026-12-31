@@ -103,6 +103,12 @@ namespace botbrain {
 		return false;
 	}
 
+	struct PatrolRope {
+		RetreatWaypoint spot, landing;
+		size_t limit;
+		int64_t usedAt = 0;
+	};
+
 	struct HuntRouteCheck {
 		bool eligible = false;
 		const char *reason = "missing_route";
