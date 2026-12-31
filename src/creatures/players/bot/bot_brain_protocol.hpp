@@ -311,8 +311,6 @@ namespace botbrain {
 		}
 	};
 
-	// Queue consumption is not proof of motion. Allow small combat jitter and
-	// leave enough time between retries for the shared wide-search cooldown.
 	// A solo return from the western summit must climb before it can descend.
 	// Track confirmed landings, never elapsed waypoints or drained walk queues.
 	struct SummitReturn {
@@ -344,6 +342,8 @@ namespace botbrain {
 		}
 	};
 
+	// Queue consumption is not proof of motion. Allow small combat jitter and
+	// leave enough time between retries for the shared wide-search cooldown.
 	struct RetreatProgress {
 		enum class Step { Wait, Search, Exhausted };
 
