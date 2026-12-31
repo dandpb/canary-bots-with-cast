@@ -468,6 +468,8 @@ impl Worker {
 }
 
 #[cfg(test)]
+mod survival_tests;
+#[cfg(test)]
 mod travel_tests;
 
 #[cfg(test)]
@@ -597,6 +599,7 @@ mod tests {
                 order: Value::Null,
                 decision: None,
                 arrival: None,
+                pressure: survival::Pressure::default(),
             },
         );
         let propose = |worker: &mut Worker, key: &str, candidate: &str| {
@@ -753,6 +756,7 @@ mod tests {
                         order: Value::Null,
                         decision: None,
                         arrival: None,
+                        pressure: survival::Pressure::default(),
                     },
                 );
             }

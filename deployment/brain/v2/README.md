@@ -16,6 +16,25 @@ The last two programs print private data including leases. Never forward their o
 
 Direct providers use Rust HTTP clients for OpenAI Decisions and Responses and Google Decisions. Existing reporting labels ending in SDK are retained for comparison with older records. The optional LiteLLM gateway and its plug-in run outside the worker. The image embeds the shared dashboard assets and capture Lua script. Python tests and host operations scripts are outside the image.
 
+## Emergency retreat during a solo hunt
+
+The Rust worker evaluates each eligible game observation before model scheduling and duplicate suppression. This local check covers a living, configured solo explorer running a hunt with an offered retreat and at least one monster within four tiles on the same floor. It excludes ambient awake bots, human parties, manual holds and other objectives. It leaves normal tactical decisions in place when there is no emergency. The native provider has no worker decisions.
+
+Below 40% HP, the first matching condition can preempt the hunt.
+
+| Signal | Initial trigger |
+| --- | --- |
+| `critical` | HP at or below 15% |
+| `mana` | Mana at or below 5% and either no potions, or HP at or below 30% with multiple threats |
+| `damage` | Loss of at least 8 percentage points with multiple threats or 12 with one, from a recent low-health peak within 1.2 seconds |
+| `sustained` | Still below 40% after 1.8 seconds with multiple threats or 2.4 seconds with one. Low mana or no potions shortens the wait to 1 second. |
+
+These are starting thresholds. Potions are the server's aggregate count. Visible monsters are a proxy for pressure. The worker observes recovery through HP samples, without predicting spell availability. A gap over one second starts a new window. Recovery, loss of eligibility, a floor change, a new lease or a new objective generation clears previous pressure. Session eviction and world changes discard it too.
+
+A local proposal still passes through ordinary admission, pending-intent tracking and game validation. A queued emergency invalidates the older decision ticket. Look for `survival retreat` in the worker log and correlate the proposal with the game outcome. A sent intent alone does not establish success. Check the cancelled hunt, accepted retreat and the final protected `temple_reached` receipt with zero deaths.
+
+Run `cargo test --release --locked survival_` from this directory. The socket tests exercise seven origins and four synthetic profiles with a fake provider. For an isolated server check, start a solo hunt and introduce nearby blockers at 30% HP. Compare ordinary recovery, limited healing, exhausted mana and continuous damage. Preserve healing and movement after the disturbance. Verify the starting observation and record recovery or the final outcome for each run. The Venore summit route requires a game build with the two-stage navigation change.
+
 ## Autonomous travel for a solo explorer
 
 The Rust worker announces `travel_v1` in its heartbeat. The game offers `travel:<town_id>` only to the configured explorer with native fallback enabled. The explorer must be idle and safe at the local temple. A hunt compatible with the explorer's level and vocation keeps the explorer in town even if another player has temporarily claimed the route. A destination needs boat connections and at least one available hunt passing the route checks from its temple.
