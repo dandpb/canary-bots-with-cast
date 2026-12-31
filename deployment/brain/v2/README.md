@@ -21,7 +21,11 @@ The Rust worker announces `travel_v1` in its heartbeat. The game offers `travel:
 
 The worker chooses among the offered towns locally. Its policy groups previous trips by origin town, vocation and 50-level band. A missed departure, a blocked route or an arrival without an available hunt earns zero on a failed trip. A cancellation earns no sample. A confirmed `hunt_available` receipt scores the number of options (up to two), travel time and danger. Subsequent combat and XP belong to a separate hunt episode. An observation of the native travel state alone cannot demonstrate a learned choice.
 
-For rehearsal, start an idle solo knight below level 500 at the Issavi temple with learning enabled and the fake provider. Check the offered towns, accepted action, departure at the dock, arrival at the destination temple and an available hunt there. Verify a single update to the travel policy per completed trip. Repeat with a compatible local hunt, an explicit hold and an occupied destination to exercise the guards.
+The explorer must remain at the dock through the three-second boarding wait. Leaving the boarding area during that wait fails the trip. Landing changes the explorer's town, but the trip still needs a safe walk to the temple and a fresh check for hunts.
+
+After learning from a successful arrival, the worker has one opportunity to select an eligible hunt locally. The first observation must arrive within five seconds and match the world, objective generation and destination. Safety checks, operator controls and policy restrictions still apply. The worker uses the hunt policy for this choice without waiting for a model response.
+
+For rehearsal, start an idle solo knight below level 500 at the Issavi temple with learning enabled and the fake provider. Check the offered towns, accepted action, departure at the dock and arrival at the destination temple. Verify a single travel policy update and a separate accepted hunt from the arrival offers within the five-second window. Repeat with a compatible local hunt, an explicit hold, an interrupted boarding wait and an occupied destination to exercise the guards.
 
 ## Reconciling provider timeouts
 
