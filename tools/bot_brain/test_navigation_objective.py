@@ -7,6 +7,7 @@ Run: python3 tools/bot_brain/test_navigation_objective.py --include /path/to/inc
 """
 
 import argparse
+import csv
 import os
 import subprocess
 import tempfile
@@ -125,8 +126,8 @@ std::unordered_map<uint32_t,ZPlannedHop> s_plannedFc;
 std::unordered_map<uint64_t,int64_t> s_zPortalBlacklist;
 std::unordered_set<uint32_t> s_plannerForceFresh;
 bool zGraphReady_=false;
-struct Town { Position getTemplePosition() { return {32369,32241,7}; } };
-struct Towns { std::shared_ptr<Town> getTown(uint32_t) { return std::make_shared<Town>(); } };
+struct Town { uint32_t id; Position getTemplePosition() { return id==15 ? Position{32594,32745,7} : Position{32369,32241,7}; } };
+struct Towns { std::shared_ptr<Town> getTown(uint32_t id) { return std::make_shared<Town>(id); } };
 struct FakeGame {
  struct Map { Towns towns; } map;
  std::shared_ptr<Creature> getCreatureByID(uint32_t) { return nullptr; }
@@ -135,6 +136,7 @@ FakeGame& g_game() { static FakeGame game;return game; }
 namespace botbrain {
  struct Session {
   FarmineReturn farmine;
+  std::optional<PatrolRope> patrolRope;
   std::unordered_map<std::string,Json> outcomes;std::deque<Json> offers;
   std::string actionId,action="follow";int64_t started=0,targetUntil=0,lastMove=0;
   uint64_t xp=0;uint32_t potions=0,generation=0,script=0,target=0;
@@ -152,12 +154,30 @@ struct Runtime { std::string world="qa",mode="active";uint32_t autonomous=1;
 std::unordered_map<uint32_t,bool> brainPreviousChase;
 std::unordered_map<uint32_t,int> brainCombat,activeHunts_;
 std::unordered_map<std::string,uint32_t> activeSpawnGroups_;
+enum class WaypointType { NODE, ROPE, STAND, TELEPORT, OTHER };
+struct Waypoint { Position pos; WaypointType type; uint16_t itemId=0;std::string extraData;bool isWalkOnFc=false; };
+namespace botnav {
+ enum class ZPortalKind { ROPE_SPOT, LADDER };
+ struct ZPortal { Position pos,landing; ZPortalKind kind; };
+ struct ZPortalGraph {
+  ZPortal portal{{32888,32872,10},{32888,32873,9},ZPortalKind::ROPE_SPOT};
+  template<class F> void forEachOnFloorNear(uint8_t z,Position pos,int radius,F visit) const {
+   if(z==portal.pos.z && Position::getDiagonalDistance(pos,portal.pos)<=radius) visit(0,portal);
+  }
+ };
+}
+botnav::ZPortalGraph zGraph_;
 struct HuntScript {
  uint32_t id;std::string spawnGroup;uint32_t townId=8;
  bool enabled=true,isQuest=false;std::string scriptCategory="hunt";
- std::vector<botbrain::RetreatWaypoint> travelFromWaypoints;
+ std::vector<Waypoint> travelFromWaypoints,patrolWaypoints;
 };
-botbrain::RetreatWaypoint routePoint(botbrain::RetreatWaypoint wp) { return wp; }
+botbrain::RetreatWaypoint routePoint(const Waypoint &wp) { return {wp.pos.x,wp.pos.y,wp.pos.z,wp.type==WaypointType::TELEPORT}; }
+HuntScript cave(uint32_t id) {
+ HuntScript h{id,"spiders",15};
+ /* CAVE_DATA */
+ return h;
+}
 struct BotAudPathScope {
  BotAudPathScope(BotState*,const char*,Position,Position,int32_t) {}
  void result(const char*) {} void ok(const char*,size_t) {}
@@ -183,6 +203,7 @@ bool botGetPathMatchingCond(const std::shared_ptr<Player>&,Position,std::vector<
 }
 namespace fmt { template<class... T> std::string format(const char*,T&&...) { return {}; } }
 """
+source += function_source(brain_source, "\tstd::optional<botbrain::PatrolRope> patrolRopeExit(", "\t")
 source += remember
 source += r"""
 struct BotEngine {
@@ -253,7 +274,36 @@ void reset() {
 int main(int argc,char** argv) {
  assert(argc==2);std::string scenario=argv[1];reset();BotEngine engine;
  auto observation=offer(engine);auto& session=engine.brain_->sessions[1];
- if(scenario=="new_hunt" || scenario=="new_retreat" || scenario=="new_resupply" || scenario=="new_follow" || scenario=="new_travel") {
+ if(scenario=="cave378" || scenario=="cave20") {
+  const auto script=cave(scenario=="cave378" ? 378 : 20);
+  huntScripts_={script};zGraphReady_=true;
+  size_t lower=0,upper=0;
+  for(const auto& step:script.patrolWaypoints) {
+   BotEngine probe;auto& state=probe.runtime.sessions[1];
+   state.lastHuntScript=script.id;probe.bot.player->position=step.pos;
+   auto o=offer(probe);
+   probe.accept({intent(o,"retreat")});
+   assert(state.home[0]==32594 && state.home[1]==32745 && state.home[2]==7);
+   assert(state.retreatScript==script.id && state.retreatWaypoint<state.retreatLimit);
+   assert(state.patrolRope.has_value()==(step.pos.z==10));
+   if(step.pos.z==10) ++lower;else ++upper;
+  }
+  assert(lower==(script.id==378 ? 43 : 20) && upper==(script.id==378 ? 27 : 8));
+ } else if(scenario=="cave_guards") {
+  auto script=cave(378);
+  const botbrain::RetreatWaypoint at{32950,32919,10},home{32594,32745,7};
+  auto allowed=[&] {return patrolRopeExit(script,at,home,&zGraph_).has_value();};
+  assert(allowed());
+  assert(!patrolRopeExit(script,at,home,nullptr));
+  assert(!patrolRopeExit(script,{32990,32919,10},home,&zGraph_));
+  zGraph_.portal.kind=botnav::ZPortalKind::LADDER;assert(!allowed());
+  zGraph_.portal.kind=botnav::ZPortalKind::ROPE_SPOT;
+  zGraph_.portal.landing.z=11;assert(!allowed());zGraph_.portal.landing.z=9;
+  script.patrolWaypoints.back().type=WaypointType::NODE;assert(!allowed());
+  script=cave(378);script.patrolWaypoints.end()[-3].type=WaypointType::TELEPORT;assert(!allowed());
+  script=cave(378);script.travelFromWaypoints.front().type=WaypointType::TELEPORT;assert(!allowed());
+  script=cave(378);script.travelFromWaypoints.clear();assert(!allowed());
+ } else if(scenario=="new_hunt" || scenario=="new_retreat" || scenario=="new_resupply" || scenario=="new_follow" || scenario=="new_travel") {
   const auto action=scenario.substr(4);const auto candidate=action=="hunt"?"hunt:77":action=="travel"?"travel:12":action;
   auto packet=intent(observation,candidate);
   engine.accept({packet});
@@ -346,7 +396,29 @@ int main(int argc,char** argv) {
 }
 """
 
+def cave_data(sid):
+    data = root / "data/bot/authored/hunt_waypoints" / f"{sid}.csv"
+    lines = [f"if(id=={sid}) {{"]
+    with data.open(encoding="utf8") as stream:
+        for row in csv.DictReader(line for line in stream if line.strip() and not line.startswith("#")):
+            phase = row["phase"]
+            if phase not in ("hunt_patrol", "travel_from"):
+                continue
+            leg = "patrolWaypoints" if phase == "hunt_patrol" else "travelFromWaypoints"
+            kind = row["waypoint_type"].upper()
+            if kind not in ("NODE", "STAND", "ROPE", "TELEPORT"):
+                kind = "OTHER"
+            pos = ",".join(str(int(row[f"pos_{axis}"])) for axis in "xyz")
+            lines.append(f"h.{leg}.push_back({{{{{pos}}},WaypointType::{kind}}});")
+    return "\n".join(lines + ["}"])
+
+
+source = source.replace("/* CAVE_DATA */", cave_data(378) + cave_data(20))
+
 scenarios = (
+    "cave378",
+    "cave20",
+    "cave_guards",
     "new_hunt",
     "new_retreat",
     "new_resupply",
