@@ -385,14 +385,20 @@ fn observe(
     if !o.bot.alive || o.bot.objective_running {
         return Ok(json!({"reason":"unavailable"}));
     }
-    let context = context(&o);
     let guards: Guards = get(db, "guards", &key)?.unwrap_or_default();
     guards.filter(&mut o, at, frozen);
     let Some(proposal) = o.choose() else {
         return Ok(json!({"reason":"no_offer"}));
     };
+    let travel = proposal.action == "travel";
+    let context = if travel {
+        o.travel_context()
+    } else {
+        context(&o)
+    };
     let mut choice = proposal;
-    if o.actions.len() > 1
+    if !travel
+        && o.actions.len() > 1
         && let Some(id) = preferred.as_deref()
     {
         let Some(offer) = o.actions.iter().find(|a| a.id == id) else {
@@ -407,20 +413,25 @@ fn observe(
         return Ok(json!({"reason":"recent_activity"}));
     }
     let mut selection = None;
-    if choice.action == "hunt" && !frozen {
+    if (choice.action == "hunt" || travel) && !frozen {
         let options: Vec<_> = o
             .actions
             .iter()
-            .filter(|a| a.action == "hunt")
+            .filter(|a| a.action == choice.action)
             .map(|a| a.id.as_str())
             .collect();
-        let picked =
-            policy(db, bot, &context)?.choose(&options, preferred.as_deref(), 0.15, at, draw)?;
+        let picked = policy(db, bot, &context)?.choose(
+            &options,
+            if travel { None } else { preferred.as_deref() },
+            0.15,
+            at,
+            draw,
+        )?;
         choice = o
             .actions
             .iter()
             .find(|a| a.id == picked.candidate_id)
-            .ok_or("unknown hunt")?;
+            .ok_or("unknown route")?;
         selection = Some(picked);
     }
     if delay > choice.ttl_ms {
@@ -488,11 +499,14 @@ fn receipt(db: &Connection, out: Outcome, at: f64) -> Result<Value> {
         put(db, "recent", &key, &p.recent)?;
         ep.confirmed = true;
     }
-    if !ep.frozen
-        && ep.terminal
-        && (ep.candidate.starts_with("hunt:") || ep.candidate == "resupply")
-    {
-        ep.reward = episode_reward(status, &out.metrics, &ep.candidate);
+    if !ep.frozen && ep.terminal {
+        ep.reward = crate::travel::reward(
+            status,
+            &out.reason,
+            &out.metrics,
+            &ep.candidate,
+            &ep.context,
+        );
         if let Some(reward) = ep.reward {
             p.learn(&ep.candidate, reward, at)?;
             put(
@@ -543,8 +557,10 @@ impl Guards {
             let [a, b, c] = o.bot.position;
             o.bot.health >= 80 && c == z && a.abs_diff(x).max(b.abs_diff(y)) <= 3
         });
+        let travel = o.can_travel();
         o.actions.retain(|a| {
-            matches!(a.action.as_str(), "hunt" | "resupply" | "retreat")
+            (matches!(a.action.as_str(), "hunt" | "resupply" | "retreat")
+                || travel && a.action == "travel")
                 && (a.action == "hunt") == a.id.starts_with("hunt:")
                 && !(blocked && a.action == "retreat")
                 && self.avoided.get(&a.id).is_none_or(|v| *v <= now)
@@ -561,6 +577,9 @@ impl Guards {
         self.failed.retain(|_, until| *until > now);
         self.avoided.retain(|_, until| *until > now);
         let id = &ep.candidate;
+        if crate::travel::destination(id).is_some() && out.status == "failed" {
+            self.avoided.insert(id.clone(), now + 300.);
+        }
         if id == "retreat" && out.status == "failed" && out.reason == "return_route_unavailable" {
             let position = ["retreat_x", "retreat_y", "retreat_z"]
                 .map(|axis| out.metrics.get(axis).copied().unwrap_or(-1.));

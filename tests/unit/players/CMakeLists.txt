@@ -6,6 +6,7 @@ target_sources(
 add_subdirectory(components)
 add_subdirectory(condition)
 add_subdirectory(imbuements)
+target_sources(canary_ut PRIVATE bot_brain_travel_catalog_test.cpp)
 target_sources(canary_ut PRIVATE bot_brain_admission_test.cpp bot_brain_protocol_test.cpp bot_save_queue_test.cpp bot_database_scope_test.cpp cast_publisher_test.cpp)
 
 # The wire fixture (tests/contracts/brain-wire.jsonl) pins protocol.py by

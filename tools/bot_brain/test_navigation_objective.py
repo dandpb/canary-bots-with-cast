@@ -54,7 +54,8 @@ intent_start = brain_source.index(
 )
 intent_end = brain_source.index("\n\t\t} catch (const std::exception &)", intent_start)
 admission = brain_source[intent_start:intent_end]
-outcome = function_source(brain_source, "\tJson brainOutcome(", "\t")
+activation_start = tick_source.index("if (bot.activatedAt > 0 && OTSYS_TIME()", tick_source.index("void BotEngine::doIdle("))
+activation_fallback = tick_source[activation_start:tick_source.index("bool pzLocked =", activation_start)]
 remember = function_source(brain_source, "\tvoid rememberOutcome(", "\t")
 start_floor_change = function_source(tick_source, "void BotEngine::startFloorChange(")
 wide_helper = function_source(nav_source, "bool BotEngine::goToWide(")
@@ -95,6 +96,7 @@ struct Party {};
 struct Player {
  bool chaseMode=true;std::vector<int> listWalkDir{1,1};Position position{32372,32103,7};
  Position getPosition() { return position; }uint64_t getExperience() { return 100; }
+ int32_t getStorageValue(uint32_t) { return -1; }
  std::shared_ptr<Party> getParty() { return nullptr; }
  void setChaseMode(bool value) { chaseMode=value; }void setFollowCreature(std::nullptr_t) {}
  void stopWalk() { listWalkDir.clear(); }void stopEventWalk() {}
@@ -105,6 +107,7 @@ enum class FloorChangeState { NONE,SCANNING };
 enum class BotAIState { IDLE,TRAVELING,HUNTING };
 struct ZTransition {};
 struct BotState {
+ int64_t activatedAt=0;
  uint32_t guid=1,huntScriptId=0,huntTargetId=0;bool hasWalkTarget=false,followingCityRoute=false;
  BotAIState state=BotAIState::IDLE;Position currentPos{32372,32103,7},fcTargetPos;
  FloorChangeState fcState=FloorChangeState::NONE;bool fcGoDown=false;
@@ -131,6 +134,7 @@ struct FakeGame {
 FakeGame& g_game() { static FakeGame game;return game; }
 namespace botbrain {
  struct Session {
+  FarmineReturn farmine;
   std::unordered_map<std::string,Json> outcomes;std::deque<Json> offers;
   std::string actionId,action="follow";int64_t started=0,targetUntil=0,lastMove=0;
   uint64_t xp=0;uint32_t potions=0,generation=0,script=0,target=0;
@@ -149,7 +153,7 @@ std::unordered_map<uint32_t,bool> brainPreviousChase;
 std::unordered_map<uint32_t,int> brainCombat,activeHunts_;
 std::unordered_map<std::string,uint32_t> activeSpawnGroups_;
 struct HuntScript {
- uint32_t id;std::string spawnGroup;
+ uint32_t id;std::string spawnGroup;uint32_t townId=8;
  bool enabled=true,isQuest=false;std::string scriptCategory="hunt";
  std::vector<botbrain::RetreatWaypoint> travelFromWaypoints;
 };
@@ -174,16 +178,25 @@ constexpr int32_t PATH_WIDE_DIST=200;
 int astarCalls=0;
 bool isWalkOnFcTile(Position) { return false; }
 bool botGetPathMatchingCond(const std::shared_ptr<Player>&,Position,std::vector<Direction>&,
- FrozenPathingConditionCall,const FindPathParams& fpp,int32_t maxNodes) {
+ FrozenPathingConditionCall,const FindPathParams& fpp,int32_t maxNodes,std::nullptr_t,std::nullptr_t,botbrain::RetreatPath*) {
  ++astarCalls;assert(maxNodes==4096 && fpp.maxSearchDist==200);return false;
 }
 namespace fmt { template<class... T> std::string format(const char*,T&&...) { return {}; } }
 """
-source += outcome + remember
+source += remember
 source += r"""
 struct BotEngine {
  Runtime runtime;Runtime* brain_=&runtime;BotState bot;Json current;
  bool owned=true;int replans=0;
+ int trips=0;
+ int rescues=0;
+ void teleportToTemple(BotState&) { ++rescues; }
+ void firstIdleTick(BotState& bot) {
+"""
+source += activation_fallback
+source += r"""
+ }
+ void beginBrainTravel(BotState& b,uint32_t town) { assert(&b==&bot && town==12); ++trips; }
  bool brainOwns(uint32_t) { return owned; }
  Json observeBrain(BotState&) { return current; }
  uint32_t brainPotions(const std::shared_ptr<Player>&) { return 40; }
@@ -192,7 +205,7 @@ struct BotEngine {
  bool zPlanNextHop(BotState&,const Position&,ZPlannedHop&) { return false; }
  void startFloorChange(BotState&,bool,const Position&);
  bool goTo(BotState&,const Position&,int32_t);
- bool goToWide(BotState&,const Position&,int32_t,const char* site="PLAN");
+ bool goToWide(BotState&,const Position&,int32_t,const char* site="PLAN",bool* searched=nullptr,botbrain::RetreatPath* retreat=nullptr);
  void castLog(BotState&,const std::string&) {}
  void botStartAutoWalk(BotState&,const std::shared_ptr<Player>& player,const std::vector<Direction>& dirs) {
   player->listWalkDir=dirs;
@@ -216,12 +229,12 @@ Json offer(BotEngine& engine) {
  Json actions=Json::array();
  for(const auto& pair:std::vector<std::pair<std::string,std::string>>{
   {"hunt:77","hunt"},{"retreat","retreat"},{"resupply","resupply"},{"follow","follow"},
-  {"hold","hold"},{"continue","continue"},{"target:9","target"}})
+  {"travel:12","travel"},{"hold","hold"},{"continue","continue"},{"target:9","target"}})
   actions.push_back({{"id",pair.first},{"action",pair.second},{"ttl_ms",5000}});
  engine.current={{"world","qa"},{"lease","qa:1:"+std::to_string(session.generation)},
   {"objective_generation",session.generation},{"sequence",session.offers.size()+1},
   {"captured_ms",nowMs},{"party",nullptr},{"autonomous",true},
-  {"bot",{{"id",1},{"alive",true},{"position",{32372,32103,7}}}},{"actions",actions}};
+  {"bot",{{"id",1},{"alive",true},{"position",{32372,32103,7}},{"town_id",8},{"objective_running",false}}},{"actions",actions}};
  session.offers.push_back(engine.current);return engine.current;
 }
 Json intent(const Json& observation,const std::string& candidate,const std::string& id="new") {
@@ -240,8 +253,8 @@ void reset() {
 int main(int argc,char** argv) {
  assert(argc==2);std::string scenario=argv[1];reset();BotEngine engine;
  auto observation=offer(engine);auto& session=engine.brain_->sessions[1];
- if(scenario=="new_hunt" || scenario=="new_retreat" || scenario=="new_resupply" || scenario=="new_follow") {
-  const auto action=scenario.substr(4);const auto candidate=action=="hunt"?"hunt:77":action;
+ if(scenario=="new_hunt" || scenario=="new_retreat" || scenario=="new_resupply" || scenario=="new_follow" || scenario=="new_travel") {
+  const auto action=scenario.substr(4);const auto candidate=action=="hunt"?"hunt:77":action=="travel"?"travel:12":action;
   auto packet=intent(observation,candidate);
   engine.accept({packet});
   assert(engine.brain_->channel->sent.back().at("status")=="accepted");
@@ -254,12 +267,48 @@ int main(int argc,char** argv) {
   assert(engine.bot.player->listWalkDir.empty());
   // Exhaustion within this objective is retained on ticks and duplicate acknowledgement.
   s_fcConsecutiveFailures[1]=5;engine.accept({});engine.accept({packet});
+  assert(engine.trips==(action=="travel"?1:0));
   assert(s_fcConsecutiveFailures[1]==5 && s_fcConsecutiveFailures.erasures==1 && engine.replans==1);
   assert(!engine.goTo(engine.bot,{32369,32241,8},2));
   assert(s_fcConsecutiveFailures[1]==5 && s_fcConsecutiveFailures.erasures==1);
   // A different accepted ID grants one new per-bot budget.
   auto next=offer(engine);engine.accept({intent(next,candidate,"next")});
   assert(s_fcConsecutiveFailures.erasures==2 && engine.replans==2);
+ } else if(scenario.starts_with("cold_")) {
+  engine.bot.activatedAt=nowMs;
+  if(scenario=="cold_travel" || scenario=="cold_travel_hunt") {
+   engine.accept({intent(observation,"travel:12")});
+   assert(engine.brain_->channel->sent.back().at("status")=="accepted");
+   nowMs+=63000;
+  }
+  if(scenario=="cold_hunt" || scenario=="cold_travel_hunt") {
+   engine.accept({intent(offer(engine),"hunt:77","hunt")});
+   assert(engine.brain_->channel->sent.back().at("status")=="accepted");
+   nowMs+=300000;
+  }
+  if(scenario=="cold_idle" || scenario=="cold_rejected") {
+   if(scenario=="cold_rejected") {
+    engine.current["actions"]=Json::array();
+    engine.accept({intent(observation,"travel:12")});
+    assert(engine.brain_->channel->sent.back().at("status")=="rejected");
+   }
+   nowMs+=60000;
+   engine.firstIdleTick(engine.bot);
+   assert(engine.rescues==0);
+   ++nowMs;
+  }
+  engine.firstIdleTick(engine.bot);
+  assert(engine.rescues==(scenario=="cold_idle" || scenario=="cold_rejected" ? 1 : 0));
+  assert(engine.bot.activatedAt==0);
+ } else if(scenario=="withdrawn_travel" || scenario=="moved_before_travel") {
+  auto packet=intent(observation,"travel:12");
+  if(scenario=="withdrawn_travel") engine.current["actions"]=Json::array();
+  else engine.current["bot"]["town_id"]=17;
+  engine.accept({packet});
+  assert(engine.brain_->channel->sent.back().at("status")=="rejected");
+  assert(engine.brain_->channel->sent.back().at("reason")==
+         (scenario=="withdrawn_travel"?"candidate_no_longer_eligible":"departure_changed"));
+  assert(engine.trips==0 && s_fcConsecutiveFailures[1]==5 && s_fcConsecutiveFailures.erasures==0 && engine.replans==0);
  } else if(scenario=="duplicate") {
   auto packet=intent(observation,"retreat","old");packet["observation_sequence"]=999;
   session.outcomes["old"]={{"status","accepted"}};engine.accept({packet});
@@ -302,6 +351,14 @@ scenarios = (
     "new_retreat",
     "new_resupply",
     "new_follow",
+    "new_travel",
+    "cold_travel",
+    "cold_hunt",
+    "cold_travel_hunt",
+    "cold_idle",
+    "cold_rejected",
+    "withdrawn_travel",
+    "moved_before_travel",
     "duplicate",
     "continue",
     "hold",

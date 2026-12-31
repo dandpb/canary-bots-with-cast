@@ -11,7 +11,14 @@ pub(super) struct Proposal<'a> {
     pub awake: Option<bool>,
 }
 pub(super) fn context(o: &Value) -> Result<String> {
-    Ok(session::context(&serde_json::from_value(o.clone())?))
+    let parsed: Observation = serde_json::from_value(o.clone())?;
+    Ok(
+        if !parsed.actions.is_empty() && parsed.actions.iter().all(|a| a.action == "travel") {
+            parsed.travel_context()
+        } else {
+            session::context(&parsed)
+        },
+    )
 }
 pub(super) fn offered(o: &Value, id: &str) -> bool {
     list(&o["actions"]).iter().any(|a| a["id"] == id)
@@ -53,6 +60,16 @@ impl Worker {
         let o = &live.snapshot;
         let party = leader(o) > 0;
         let solo = o["autonomous"] == true && o["party"].is_null();
+        if travel::destination(text(&intent["candidate_id"])).is_some()
+            && (!solo
+                || live.awake
+                || !self
+                    .supervisor()
+                    .offers(o, false)
+                    .is_ok_and(|s| offered(&s, text(&intent["candidate_id"]))))
+        {
+            return false;
+        }
         let admitted = self.roster.contains(&b)
             || (self.cfg["dynamic_human_party"] == true && party)
             || (self.cfg["awake_autonomy"] == true && live.awake && solo);
@@ -121,6 +138,14 @@ impl Worker {
             || (leader(latest) == 0 && !(latest["autonomous"] == true && o["autonomous"] == true))
         {
             return Ok(Err("authority_changed"));
+        }
+        if travel::destination(q.candidate).is_some()
+            && (q.awake != Some(false)
+                || !matches!(q.source, "policy" | "local_policy")
+                || !latest["party"].is_null()
+                || o["bot"]["town_id"] != latest["bot"]["town_id"])
+        {
+            return Ok(Err("candidate_no_longer_eligible"));
         }
         if latest["bot"]["alive"] != true {
             return Ok(Err("bot_unavailable"));
@@ -333,11 +358,15 @@ impl Worker {
         }
         if terminal
             && !self.frozen()
-            && (candidate.starts_with("hunt:") || candidate == "resupply")
-            && let Some(reward) = learning::episode_reward(
+            && (candidate.starts_with("hunt:")
+                || candidate == "resupply"
+                || candidate.starts_with("travel:"))
+            && let Some(reward) = travel::reward(
                 status,
+                text(&o["reason"]),
                 &serde_json::from_value(o["metrics"].clone())?,
                 &candidate,
+                &ctx,
             )
         {
             p.learn(&candidate, reward, wall())?;
@@ -349,6 +378,30 @@ impl Worker {
             )?;
             e["reward"] = json!(reward);
         }
+        // A late query may confirm a past voyage. Correlate the original
+        // intent now and check its accepted generation on the next packet.
+        let arrival = if status == "completed"
+            && e["reward"].is_number()
+            && let Some(town) = travel::destination(&candidate)
+            && let Some(pending) = get::<Value>(&tx, "pending", action)?
+            && let intent = &pending["intent"]
+            && intent["candidate_id"] == candidate
+            && ["bot_id", "world", "action_id"]
+                .iter()
+                .all(|k| intent[*k] == o[*k])
+            && let Some(generation) = intent["objective_generation"]
+                .as_u64()
+                .and_then(|n| n.checked_add(1))
+        {
+            Some(Arrival {
+                world: text(&o["world"]).into(),
+                town,
+                generation,
+                expires: mono() + 5.,
+            })
+        } else {
+            None
+        };
         put(&tx, "episode", action, &e)?;
         self.supervisor().outcome(&o)?;
         if terminal {
@@ -390,6 +443,11 @@ impl Worker {
             put(&tx, "pending", action, &pending)?;
         }
         tx.commit()?;
+        if let Some(arrival) = arrival
+            && let Some(live) = self.live.get_mut(&b)
+        {
+            live.arrival = Some(arrival);
+        }
         if terminal
             && !self.frozen()
             && e["tool_call"]
@@ -410,10 +468,13 @@ impl Worker {
 }
 
 #[cfg(test)]
+mod travel_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
-    fn fixture(root: &Path) -> Result<Worker> {
+    pub(super) fn fixture(root: &Path) -> Result<Worker> {
         let state = root.join("state.db");
         let cfg = json!({"provider":"fake","state_file":state,"mode":"active"});
         let db = storage::open(&state)?;
@@ -535,6 +596,7 @@ mod tests {
                 awake: false,
                 order: Value::Null,
                 decision: None,
+                arrival: None,
             },
         );
         let propose = |worker: &mut Worker, key: &str, candidate: &str| {
@@ -690,6 +752,7 @@ mod tests {
                         awake: case == "awake",
                         order: Value::Null,
                         decision: None,
+                        arrival: None,
                     },
                 );
             }

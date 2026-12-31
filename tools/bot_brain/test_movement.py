@@ -1,6 +1,6 @@
 """Replay the real brain movement entry point with a blocked creature walk queue.
 
-This compiles the production follow/retreat branch and production stall detector,
+This compiles the production travel dispatch, follow/retreat branch and stall detector,
 with a fake clock and engine boundaries. No game, map, database or provider needed.
 Run: python3 tools/bot_brain/test_movement.py
 """
@@ -41,8 +41,19 @@ struct Position {
  static int getDiagonalDistance(Position a,Position b){return std::max(std::abs(a.x-b.x),std::abs(a.y-b.y));}
 };
 struct Player;
+constexpr int TILESTATE_PROTECTIONZONE=1;
+struct Tile {
+ bool protectedZone=true;
+ bool hasFlag(int flag) const {return flag==TILESTATE_PROTECTIONZONE && protectedZone;}
+};
 struct Party {std::shared_ptr<Player> getLeader(){return nullptr;}};
 struct Player {
+ Position position;
+ Tile tile;
+ Position getPosition() const {return position;}
+ Tile* getTile() {return &tile;}
+ bool isRemoved() const {return false;}
+ int getHealth() const {return 100;}
  std::deque<int> listWalkDir;
  void setChaseMode(bool){} void setFollowCreature(std::nullptr_t){} void stopEventWalk(){}
  std::shared_ptr<Party> getParty(){return nullptr;}
@@ -54,15 +65,22 @@ struct BotState {uint32_t guid=1,pendingWalkPauseEventId=0;Position currentPos;
 struct Session {
  std::string action="retreat",actionId="goal";int64_t started=0,lastMove=0;
  uint32_t retreatScript=0,skipped=0;size_t retreatWaypoint=0,retreatLimit=0;
- std::optional<botbrain::RetreatWaypoint> alternateHome;
+ std::optional<botbrain::RetreatWaypoint> alternateHome,failedArrival;
+ uint32_t lastHuntScript=0;
+ botbrain::FarmineReturn farmine;
+ botbrain::RetreatExit retreatExit;
 };
-struct Waypoint { Position pos; bool isWalkOnFc=false; };
+enum class WaypointType { NODE };
+struct Waypoint { Position pos; bool isWalkOnFc=false; WaypointType type=WaypointType::NODE;
+ uint32_t itemId=0; std::string extraData; };
 struct HuntScript { uint32_t id; std::vector<Waypoint> travelFromWaypoints; };
-struct WaypointFollowConfig { std::string logPrefix; };
+struct WaypointFollowConfig { std::string logPrefix; bool trackMovementProgress=false; };
 struct FollowResult { bool inProgress; };
 bool isWalkOnFcTile(Position) { return false; }
 struct Game {
  struct Map {
+  Tile tile;
+  Tile* getTile(Position) {return &tile;}
   bool canWalkTo(const std::shared_ptr<Player>&, Position) {return true;}
  } map;
 };
@@ -76,6 +94,12 @@ public:
  std::vector<HuntScript> huntScripts_;
  size_t exposedSteps=0;int blockedPlans=0;Position destination;std::string reason;
  void clearPlannerWalk(uint32_t){}
+ int travelSteps=0;
+ void stepBrainTravel(BotState&) {++travelSteps;}
+ bool followFarmineReturn(BotState&,int64_t) {assert(false);return false;}
+ bool resumeRetreat(BotState&,const Position&,int64_t) {return false;}
+ bool tryRetreatExit(BotState&) {return false;}
+ bool isUnsafeWakeTile(BotState&,Position) {return false;}
  FollowResult followWaypoints(BotState&, const std::vector<Waypoint>& steps, size_t& index,
                               uint32_t&, const WaypointFollowConfig&){
   exposedSteps=steps.size();index=steps.size();return {false};
@@ -103,25 +127,38 @@ int main(){
   e.brainPartyMove(b,home);assert(e.replans==0 && e.plans==0);}
  {BotEngine e;BotState b;b.pendingWalkPauseEventId=99;nowMs=10000;
   e.brainPartyMove(b,home);assert(e.plans==0 && e.replans==0);}
+ {BotEngine e;BotState b;b.currentPos=b.player->position=home;nowMs=10000;
+  e.brainPartyMove(b,home);assert(e.completed==1 && e.reason=="temple_reached" && e.plans==0);}
+ // A cached position or an unprotected tile cannot confirm a solo retreat.
  {BotEngine e;BotState b;b.currentPos=home;nowMs=10000;
-  e.brainPartyMove(b,home);assert(e.completed==1 && e.plans==0);}
+  e.brainPartyMove(b,home);assert(e.completed==0);
+  b.player->position=home;b.player->tile.protectedZone=false;nowMs+=500;
+  e.brainPartyMove(b,home);assert(e.completed==0);}
+ // Travel passes through the same blocked-walk watchdog, never the retreat arrival guard.
+ {BotEngine e;BotState b;b.currentPos=b.player->position=home;nowMs=10000;
+  e.runtime.sessions.at(1).action="travel";b.player->listWalkDir={1,1};s_plannerStuck.clear();
+  e.brainPartyMove(b,home);assert(e.travelSteps==1 && e.replans==0);
+  nowMs+=PLANNER_STUCK_MS+1;e.brainPartyMove(b,home);
+  assert(e.travelSteps==2 && e.replans==1 && e.completed==0 && e.plans==0);}
  // The real movement branch must hand the follower only the town prefix.
  {BotEngine e;BotState b;nowMs=6000;Position temple{33023,31521,11};b.currentPos={33037,31483,11};
   auto& s=e.runtime.sessions.at(1);s.retreatScript=1223;s.retreatLimit=2;
   e.huntScripts_={{1223,{{{33037,31483,11}},{{33024,31528,11}},{{32210,32298,6}}}}};
   e.brainPartyMove(b,temple);assert(e.exposedSteps==2 && s.retreatScript==0 && e.plans==0);
   nowMs+=500;e.brainPartyMove(b,temple);assert(e.plans==1 && e.destination==temple);
-  b.currentPos=temple;nowMs+=500;e.brainPartyMove(b,temple);assert(e.reason=="party_rejoined");}
+  b.currentPos=b.player->position=temple;nowMs+=500;e.brainPartyMove(b,temple);assert(e.reason=="temple_reached");}
  // Do not convert a blocked centre into a failed retreat before trying the legal arrival ring.
  {BotEngine e;BotState b;nowMs=6000;e.blockedPlans=1;
   e.brainPartyMove(b,home);assert(e.plans==1 && e.completed==0);
   nowMs+=499;e.brainPartyMove(b,home);assert(e.plans==1);
   ++nowMs;e.brainPartyMove(b,home);assert(e.plans==2 && e.destination.z==home.z);
   assert(Position::getDiagonalDistance(home,e.destination)==3);
-  b.currentPos=e.destination;nowMs+=500;e.brainPartyMove(b,home);assert(e.reason=="party_rejoined");}
- {BotEngine e;BotState b;nowMs=6000;e.blockedPlans=2;
-  e.brainPartyMove(b,home);nowMs+=500;e.brainPartyMove(b,home);nowMs+=500;e.brainPartyMove(b,home);
-  assert(e.plans==2 && e.completed==1 && e.reason=="return_route_unavailable");}
+  b.currentPos=b.player->position=e.destination;nowMs+=500;e.brainPartyMove(b,home);assert(e.reason=="temple_reached");}
+ {BotEngine e;BotState b;nowMs=6000;e.blockedPlans=3;
+  e.brainPartyMove(b,home);nowMs+=500;e.brainPartyMove(b,home);
+  const auto first=e.destination;assert(e.plans==2 && e.completed==0);
+  nowMs+=500;e.brainPartyMove(b,home);
+  assert(first!=e.destination && e.plans==3 && e.completed==1 && e.reason=="return_route_unavailable");}
  std::cout<<"PASS: blocked walk recovers, progressing walk and pending pause wait, arrival stops movement\n";
 }
 '''

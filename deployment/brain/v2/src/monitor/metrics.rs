@@ -313,6 +313,7 @@ pub(super) fn episodes(db: &Connection, start: f64, at: f64, bot: Option<i64>) -
         let candidate = code(&candidate);
         let action = match candidate.unwrap_or("").split(':').next() {
             Some("hunt") => "hunt",
+            Some("travel") => "travel",
             Some("retreat") => "retreat",
             Some("resupply") => "resupply",
             Some("target") => "target",

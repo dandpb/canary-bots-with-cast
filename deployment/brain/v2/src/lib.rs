@@ -7,6 +7,7 @@ mod ledger;
 mod pending;
 mod plans;
 pub mod session;
+mod travel;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 
@@ -51,6 +52,8 @@ fn shadow() -> String {
 #[serde(deny_unknown_fields)]
 struct Bot {
     id: u64,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    town_id: u32,
     name: String,
     level: u32,
     vocation: u32,
@@ -105,6 +108,10 @@ fn skip(reason: &'static str) -> Decision {
     }
 }
 
+fn is_zero(id: &u32) -> bool {
+    *id == 0
+}
+
 fn identifier(s: &str) -> bool {
     !s.is_empty() && s.chars().count() <= 80
 }
@@ -138,10 +145,15 @@ impl Observation {
             && self.actions.iter().all(|a| {
                 identifier(&a.id)
                     && ids.insert(&a.id)
-                    && matches!(
-                        a.action.as_str(),
-                        "continue" | "follow" | "hold" | "target" | "hunt" | "retreat" | "resupply"
-                    )
+                    && match a.action.as_str() {
+                        "travel" => {
+                            bot.town_id > 0
+                                && travel::destination(&a.id).is_some_and(|id| id != bot.town_id)
+                        }
+                        "continue" | "follow" | "hold" | "target" | "hunt" | "retreat"
+                        | "resupply" => !a.id.starts_with("travel:"),
+                        _ => false,
+                    }
                     && a.description.chars().count() <= 400
                     && (100..=30000).contains(&a.ttl_ms)
                     && self.captured_ms.checked_add(a.ttl_ms).is_some()
@@ -149,6 +161,11 @@ impl Observation {
     }
 
     fn choose(&self) -> Option<&Candidate> {
+        if self.can_travel()
+            && let Some(a) = self.actions.iter().find(|a| a.action == "travel")
+        {
+            return Some(a);
+        }
         let order = if self.bot.potions < 20 {
             ["resupply", "hunt", "retreat"]
         } else {

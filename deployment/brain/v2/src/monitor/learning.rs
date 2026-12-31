@@ -27,6 +27,9 @@ pub(super) fn hunt_names(path: &Path) -> Fallible<HashMap<String, String>> {
 }
 
 fn valid_context(s: &str) -> bool {
+    if let Some(fields) = s.strip_prefix("travel-v1:") {
+        return fields.split(':').count() == 3 && fields.split(':').all(digits);
+    }
     let Some(fields) = s.strip_prefix("v1:") else {
         return false;
     };
@@ -34,7 +37,9 @@ fn valid_context(s: &str) -> bool {
 }
 
 fn valid_action(s: &str) -> bool {
-    s == "resupply" || s.strip_prefix("hunt:").is_some_and(digits)
+    s == "resupply"
+        || s.strip_prefix("hunt:").is_some_and(digits)
+        || crate::travel::destination(s).is_some()
 }
 
 fn bounded(v: &Value, max: f64) -> Option<f64> {

@@ -223,6 +223,8 @@ namespace botbrain {
 	};
 
 	struct Session {
+		uint32_t travelOrigin = 0, travelTown = 0;
+		int64_t travelBoardAt = 0, travelOfferUntil = 0, nextTravelOffer = 0;
 		std::deque<nlohmann::json> offers;
 		nlohmann::json messages = nlohmann::json::array();
 		std::unordered_map<std::string, nlohmann::json> outcomes;
@@ -339,6 +341,7 @@ namespace botbrain {
 		size_t maxHumanPartyBots = 10;
 		std::unordered_map<uint32_t, Session> sessions;
 		int64_t heartbeat = 0;
+		bool travelV1 = false;
 		int64_t lastHello = 0;
 		uint64_t messageSequence = 0;
 

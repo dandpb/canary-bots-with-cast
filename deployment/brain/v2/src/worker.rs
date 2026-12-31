@@ -157,7 +157,17 @@ impl Drop for Endpoint {
     }
 }
 
+// A single fresh observation after a confirmed voyage may choose a hunt
+// locally. Live is keyed by bot and discarded on eviction or world switch.
+struct Arrival {
+    world: String,
+    town: u32,
+    generation: u64,
+    expires: f64,
+}
+
 struct Live {
+    arrival: Option<Arrival>,
     snapshot: Value,
     seen: f64,
     awake: bool,
@@ -253,7 +263,7 @@ impl Worker {
     fn heartbeat(&self) {
         if !self.world.is_empty() {
             self.endpoint
-                .send(&json!({"version":1,"type":"heartbeat","world":self.world}));
+                .send(&json!({"version":1,"type":"heartbeat","world":self.world,"travel_v1":true}));
         }
     }
     fn packet(&mut self, p: Value) -> Result<()> {
@@ -363,7 +373,9 @@ impl Worker {
             awake,
             order: Value::Null,
             decision: None,
+            arrival: None,
         });
+        let arrival = live.arrival.take();
         live.seen = now;
         live.snapshot = o.clone();
         if self.supervised() {
@@ -424,7 +436,7 @@ impl Worker {
         if self.supervisor().managed(b)? && o["autonomous"] == true && o["party"].is_null() {
             return Ok(());
         }
-        self.schedule(o, awake)
+        self.schedule(o, awake, arrival)
     }
     fn evict(&mut self, now: f64) -> Result<()> {
         let expired = self

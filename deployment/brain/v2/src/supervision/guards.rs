@@ -104,6 +104,14 @@ impl Supervisor<'_> {
             return Ok(s.clone());
         }
         let state = self.state(bot_id(s)?)?;
+        // Check before stripping vetoed hunts. A temporary veto must not
+        // turn a level-compatible city into a reason to leave.
+        let travel = s["actions"]
+            .as_array()
+            .is_some_and(|actions| actions.iter().any(|a| a["action"] == "travel"))
+            && !managed(&state)
+            && state["automatic"] != false
+            && serde_json::from_value::<crate::Observation>(s.clone())?.can_travel();
         let avoided = self.avoided(s, &state);
         let failed = &state["retreat_route_failure"];
         // The legacy until field is informational. An unchanged location
@@ -118,7 +126,8 @@ impl Supervisor<'_> {
             .as_array_mut()
             .ok_or("missing actions")?
             .retain(|a| {
-                !avoided.contains_key(a["id"].as_str().unwrap_or(""))
+                (travel || a["action"] != "travel")
+                    && !avoided.contains_key(a["id"].as_str().unwrap_or(""))
                     && !(blocked && a["action"] == "retreat")
             });
         Ok(result)
@@ -305,6 +314,20 @@ impl Supervisor<'_> {
             if candidate.starts_with("hunt:") && state["automatic"] != false {
                 self.guard_hunt(&mut state, &live.snapshot, out, &ep, candidate)?;
             }
+        }
+        if status == "failed"
+            && crate::travel::destination(candidate).is_some()
+            && self
+                .live(bot)?
+                .is_none_or(|l| l.snapshot["world"] == out["world"])
+        {
+            self.avoid(
+                bot,
+                &mut state,
+                candidate,
+                300,
+                "Viagem sem caça disponível no destino",
+            )?;
         }
         let holding = state["phase"] == "waiting_hold";
         if state["world"] == out["world"]

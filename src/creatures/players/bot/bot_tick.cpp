@@ -3302,8 +3302,11 @@ std::string BotEngine::activityTableStatusSuffix() const {
 }
 
 void BotEngine::doActivityReroll(BotState& bot) {
-	if (brainOwns(bot.guid) && (!brain_->usesNativeFallback(bot.guid) || !brain_->sessions.at(bot.guid).actionId.empty())) {
-		return;
+	if (brainOwns(bot.guid)) {
+		const auto &session = brain_->sessions.at(bot.guid);
+		if (!brain_->usesNativeFallback(bot.guid) || !session.actionId.empty() || session.travelOfferUntil > botMonoMs()) {
+			return;
+		}
 	}
 	// BOT_PARTY_INVITE_RENDEZVOUS trap #3 — a bot that is assembling for a party must never
 	// reroll. This function is not passive: for an IDLE/DWELLING bot holding a huntScriptId it
@@ -5229,6 +5232,14 @@ void BotEngine::processBot(BotState& bot) {
 		if (bot.huntTargetId == 0 || session.action == "hold" || session.action == "retreat") {
 			brainPartyMove(bot, home);
 		}
+		return;
+	}
+
+	// A pending city destination is consumed only while hasWalkTarget is true.
+	// Losing the walk on arrival otherwise blocks both reroll and Brain forever.
+	// Leave active orders and other bots alone. Give Brain an observation first.
+	if (!bot.pendingNavDest.empty() && !bot.hasWalkTarget && brainTravelReady(bot)) {
+		bot.pendingNavDest.clear();
 		return;
 	}
 
