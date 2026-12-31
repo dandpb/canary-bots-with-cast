@@ -192,6 +192,72 @@ fn admin_checkpoint_keeps_costs_and_rejects_duplicate_charges() {
 }
 
 #[test]
+fn reconcile_timeout_is_atomic_and_bound_to_a_single_request() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("budget.sqlite3");
+    let db = crate::storage::open(&file).unwrap();
+    let month = "2026-11";
+    let proof = "a".repeat(64);
+    let other = "b".repeat(64);
+    for id in ["charged", "free", "inflight"] {
+        crate::ledger::reserve(&db, id, 1000, month, "decisions", "", None).unwrap();
+        if id != "inflight" {
+            let diagnostic = json!({"error":"TimeoutError", "stage":"provider.transmit",
+                "endpoint":"decisions","unsettled":true,"reserved_nanousd":1000});
+            crate::session::put(&db, "request", id, &diagnostic).unwrap();
+        }
+    }
+    let reconcile = |id: &str, month: &str, amount: &str, receipt: &str| {
+        call(
+            &file,
+            &[
+                "reconcile-timeout",
+                "--id",
+                id,
+                "--month",
+                month,
+                "--nanousd",
+                amount,
+                "--receipt-sha256",
+                receipt,
+            ],
+        )
+    };
+    let totals = |m| crate::ledger::budget(&db, m).unwrap();
+    assert!(reconcile("inflight", month, "0", &proof).is_err());
+    assert!(reconcile("charged", month, "0", "unknown").is_err());
+    assert!(reconcile("charged", "2026-12", "0", &proof).is_err());
+    assert!(reconcile("charged", month, "-1", &proof).is_err());
+    assert!(reconcile("charged", month, "1001", &proof).is_err());
+    db.execute_batch("CREATE TRIGGER fail_receipt BEFORE INSERT ON records WHEN NEW.kind='timeout_receipt' BEGIN SELECT RAISE(ABORT,'forced'); END;").unwrap();
+    assert!(reconcile("charged", month, "80", &proof).is_err());
+    assert_eq!(totals(month)["reserved"], 3000);
+    db.execute_batch("DROP TRIGGER fail_receipt").unwrap();
+    reconcile("charged", month, "80", &proof).unwrap();
+    assert!(reconcile("charged", month, "80", &proof).is_err());
+    assert!(reconcile("charged", month, "0", &other).is_err());
+    assert!(reconcile("free", month, "0", &proof).is_err());
+    reconcile("free", month, "0", &other).unwrap();
+    assert_eq!(totals(month)["spent"], 80);
+    assert_eq!(totals(month)["reserved"], 1000);
+    assert_eq!(totals("2026-12")["spent"], 0);
+    assert_eq!(totals("2026-12")["reserved"], 1000);
+    let meta: Value = crate::session::get(&db, "request", "charged")
+        .unwrap()
+        .unwrap();
+    assert_eq!(meta["error"], "TimeoutError");
+    assert_eq!(meta["unsettled"], false);
+    assert_eq!(meta["reserved_nanousd"], 0);
+    assert_eq!(meta["spent"], 80);
+    let receipt: Value = crate::session::get(&db, "timeout_receipt", &proof)
+        .unwrap()
+        .unwrap();
+    assert_eq!(receipt["id"], "charged");
+    assert_eq!(receipt["reserved_nanousd"], 1000);
+    assert_eq!(receipt["spent_nanousd"], 80);
+}
+
+#[test]
 fn invalid_admin_flags_never_open_the_database() {
     let dir = tempfile::tempdir().unwrap();
     let db = dir.path().join("missing");
@@ -201,11 +267,90 @@ fn invalid_admin_flags_never_open_the_database() {
         &["checkpoint", "--name", ""],
         &["status", "--name", "unsupported"],
         &["inspect", "--state", "unwanted"],
+        &["record-cost", "--month=2026-11", "--id=a", "--nanousd=0"],
+        &[
+            "reconcile-timeout",
+            "--month=2026-11",
+            "--id=a",
+            "--nanousd=0",
+            "--receipt-sha256=missing",
+        ],
         &["unknown"],
     ] {
         assert!(call(&db, args).is_err());
     }
     assert!(!db.exists());
+}
+
+#[test]
+fn reconciliation_leaves_unrelated_files_untouched() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("other");
+    for content in [b"ordinary".as_slice(), b""] {
+        std::fs::write(&file, content).unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o640)).unwrap();
+        assert!(
+            call(
+                &file,
+                &[
+                    "reconcile-timeout",
+                    "--month=2026-11",
+                    "--id=abc",
+                    "--nanousd=0",
+                    "--receipt-sha256",
+                    &"a".repeat(64)
+                ]
+            )
+            .is_err()
+        );
+        assert_eq!(std::fs::read(&file).unwrap(), content);
+        assert_eq!(
+            std::fs::metadata(&file).unwrap().permissions().mode() & 0o777,
+            0o640
+        );
+    }
+    let db = rusqlite::Connection::open(&file).unwrap();
+    db.execute_batch("CREATE TABLE requests(id TEXT)").unwrap();
+    drop(db);
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
+    let before = std::fs::read(&file).unwrap();
+    assert!(
+        call(
+            &file,
+            &[
+                "reconcile-timeout",
+                "--month=2026-11",
+                "--id=abc",
+                "--nanousd=0",
+                "--receipt-sha256",
+                &"a".repeat(64)
+            ]
+        )
+        .is_err()
+    );
+    assert_eq!(std::fs::read(&file).unwrap(), before);
+}
+
+#[test]
+fn reconciliation_never_creates_a_missing_ledger() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("missing");
+    assert!(
+        call(
+            &file,
+            &[
+                "reconcile-timeout",
+                "--month=2026-11",
+                "--id=abc",
+                "--nanousd=0",
+                "--receipt-sha256",
+                &"a".repeat(64)
+            ]
+        )
+        .is_err()
+    );
+    assert!(!file.exists());
 }
 
 #[test]

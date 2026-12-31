@@ -15,6 +15,7 @@
 #include "creatures/players/components/player_title.hpp"
 #include "creatures/players/grouping/familiars.hpp"
 #include "creatures/players/grouping/groups.hpp"
+#include "game/forge_candidates.hpp"
 #include "lua/creature/raids.hpp"
 #include "map/map.hpp"
 #include "modal_window/modal_window.hpp"
@@ -926,7 +927,7 @@ private:
 	std::unordered_map<std::string, size_t> npcsNameIndex;
 	std::unordered_map<uint32_t, size_t> npcsIdIndex;
 
-	std::vector<uint32_t> forgeableMonsters;
+	ForgeCandidates forgeCandidates;
 
 	std::map<uint32_t, std::unique_ptr<TeamFinder>> teamFinderMap; // [leaderGUID] = TeamFinder*
 

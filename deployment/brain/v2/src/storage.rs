@@ -184,6 +184,19 @@ fn migrate(db: &Connection) -> Result<()> {
 /// Open once per worker or ledger. Both roles may share one database.
 pub fn open(path: &Path) -> Result<Connection> {
     prepare(path)?;
+    connect(path, true)
+}
+
+/// An administrative correction must never create or upgrade the target file.
+pub(crate) fn open_existing_ledger(path: &Path) -> Result<Connection> {
+    let meta = path.symlink_metadata()?;
+    if !meta.is_file() || meta.len() == 0 || meta.permissions().mode() & 0o7777 != 0o600 {
+        return Err("expected a private ledger".into());
+    }
+    connect(path, false)
+}
+
+fn connect(path: &Path, initialize: bool) -> Result<Connection> {
     let mut db = Connection::open_with_flags(
         path,
         OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NOFOLLOW,
@@ -204,7 +217,12 @@ pub fn open(path: &Path) -> Result<Connection> {
     {
         return Err("incompatible worker store".into());
     }
-    let mode: String = db.query_row("PRAGMA journal_mode=WAL", [], |r| r.get(0))?;
+    let pragma = if initialize {
+        "PRAGMA journal_mode=WAL"
+    } else {
+        "PRAGMA journal_mode"
+    };
+    let mode: String = db.query_row(pragma, [], |r| r.get(0))?;
     if mode != "wal" {
         return Err("worker store needs WAL".into());
     }
@@ -228,13 +246,16 @@ pub fn open(path: &Path) -> Result<Connection> {
         return Ok(db);
     }
     reader.commit()?;
+    if !initialize {
+        return Err("expected a current ledger".into());
+    }
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
     migrate(&tx)?;
     tx.commit()?;
     Ok(db)
 }
 
-/// Preserve pending episodes, accounting and learning, matching Store.prune.
+/// Keep the original diagnostic for unresolved charges beyond the request history limit.
 pub fn prune(db: &Connection) -> Result<()> {
     let tx = db
         .is_autocommit()
@@ -243,7 +264,10 @@ pub fn prune(db: &Connection) -> Result<()> {
     let mut prune = db.prepare(
         "DELETE FROM records WHERE kind=?1 AND rowid NOT IN
            (SELECT rowid FROM records WHERE kind=?1 ORDER BY rowid DESC LIMIT ?2)
-         AND (?1 != 'episode' OR json_extract(data,'$.terminal')=1)",
+         AND (?1 != 'episode' OR json_extract(data,'$.terminal')=1)
+         AND (?1 != 'request' OR NOT EXISTS (
+             SELECT 1 FROM requests WHERE id=records.key AND spent IS NULL
+         ))",
     )?;
     for (kind, limit) in [
         ("episode", 5000),
@@ -501,6 +525,31 @@ s.reserve('python',10,'2026-11')
         let foreign = dir.path().join("foreign");
         Connection::open(&foreign)?.execute_batch("CREATE TABLE unrelated(x)")?;
         assert!(open(&foreign).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn prune_preserves_unsettled_request_evidence_until_settlement() -> Result<()> {
+        let dir = tempdir()?;
+        let db = open(&dir.path().join("ledger"))?;
+        reserve(&db, "timeout", 50, "2026-11", "responses", "", None)?;
+        db.execute_batch(
+            r#"INSERT INTO records VALUES ('request','timeout','{"error":"TimeoutError"}');
+               WITH RECURSIVE seq(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM seq WHERE x<5001)
+               INSERT INTO records SELECT 'request',x,'{}' FROM seq;"#,
+        )?;
+        let count = || {
+            db.query_row(
+                "SELECT count(*) FROM records WHERE kind='request'",
+                [],
+                |r| r.get::<_, u32>(0),
+            )
+        };
+        prune(&db)?;
+        assert_eq!(count()?, 5001);
+        settle(&db, "timeout", 32)?;
+        prune(&db)?;
+        assert_eq!(count()?, 5000);
         Ok(())
     }
 

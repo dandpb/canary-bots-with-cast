@@ -13,6 +13,7 @@
 
 // Player.hpp already includes the weapon
 #include "creatures/players/player.hpp"
+#include "kv/kv_prefix_batch.hpp"
 #include "creatures/monsters/monster.hpp"
 #include "items/weapons/weapons.hpp"
 #include "creatures/monsters/monsters.hpp"
@@ -291,10 +292,16 @@ void WeaponProficiency::save(uint16_t weaponId) const {
 	}
 }
 
-bool WeaponProficiency::saveAll() const {
+std::string WeaponProficiency::keyPrefix(uint32_t guid) {
+	return fmt::format("player.{}.weapon-proficiency.", guid);
+}
+
+bool WeaponProficiency::saveAll(const KVPrefixBatch* keys) const {
 	auto wp_kv = m_player.kv()->scoped("weapon-proficiency");
 
-	for (const auto &storedKey : wp_kv->keys()) {
+	const auto* cached = keys ? keys->find(keyPrefix(m_player.getGUID())) : nullptr;
+	const auto fallback = cached ? KVPrefixBatch::Keys {} : wp_kv->keys();
+	for (const auto &storedKey : cached ? *cached : fallback) {
 		int parsedId = 0;
 		const auto* begin = storedKey.data();
 		const auto* end = storedKey.data() + storedKey.size();

@@ -8,6 +8,7 @@
  */
 
 #include "io/iomapserialize.hpp"
+#include "io/house_tile_snapshot.hpp"
 
 #include "config/configmanager.hpp"
 #include "database/database.hpp"
@@ -326,8 +327,53 @@ bool IOMapSerialize::saveHouseItems() {
 bool IOMapSerialize::SaveHouseItemsGuard() {
 	Database &db = Database::getInstance();
 
+	// Avoid materializing a second copy of large worlds. Fall back to the
+	// original bounded rewrite on large snapshots or widespread changes.
+	const auto stats = db.storeQuery("SELECT COUNT(*) AS n, COALESCE(SUM(OCTET_LENGTH(`data`)),0) AS bytes_total FROM `tile_store`");
+	if (!stats) return false;
+	bool replaceAll = stats->getNumber<uint64_t>("n") > 131072 || stats->getNumber<uint64_t>("bytes_total") > 16 * 1024 * 1024;
+	std::set<int64_t> changed;
+	if (!replaceAll) {
+		HouseTileSnapshot snapshot;
+		bool read = false;
+		auto rows = db.storeQuery("SELECT `house_id`, `data` FROM `tile_store` FOR UPDATE", read);
+		if (!read) return false;
+		if (rows) {
+			do {
+				unsigned long size = 0;
+				const char* data = rows->getStream("data", size);
+				if (!data) return false;
+				snapshot.remember(rows->getNumber<int64_t>("house_id"), std::string(data, size));
+			} while (rows->next());
+			rows.reset();
+		}
+
+		PropWriteStream stream;
+		for (const auto &[_, house] : g_game().map.houses.getHouses()) {
+			for (const auto &tile : house->getTiles()) {
+				saveTile(stream, tile);
+				size_t size = 0;
+				const char* data = stream.getStream(size);
+				if (size) snapshot.match(house->getId(), std::string(data, size));
+				stream.clear();
+			}
+		}
+		changed = snapshot.finish();
+		if (changed.empty()) return true;
+		replaceAll = changed.size() > 128;
+	}
+
+	std::string filter;
+	if (!replaceAll) {
+		filter = " WHERE `house_id` IN (";
+		for (const auto id : changed) {
+			filter += std::to_string(id) + ",";
+		}
+		filter.back() = ')';
+	}
+
 	// The connector timeout applies to each DELETE. Keep every batch in the save transaction.
-	const auto deleteTiles = fmt::format("DELETE FROM `tile_store` LIMIT {}", houseWriteBatchSize);
+	const auto deleteTiles = fmt::format("DELETE FROM `tile_store`{} LIMIT {}", filter, houseWriteBatchSize);
 	while (true) {
 		if (!db.executeQuery(deleteTiles)) return false;
 		const auto deleted = db.storeQuery("SELECT ROW_COUNT() AS deleted");
@@ -338,6 +384,7 @@ bool IOMapSerialize::SaveHouseItemsGuard() {
 	DBInsert stmt("INSERT INTO `tile_store` (`house_id`, `data`) VALUES ");
 	std::size_t pendingRows = 0;
 	for (const auto &[_, house] : g_game().map.houses.getHouses()) {
+		if (!replaceAll && !changed.contains(house->getId())) continue;
 		if (!addHouseTiles(stmt, *house, pendingRows)) return false;
 	}
 	return stmt.execute();

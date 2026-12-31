@@ -84,7 +84,7 @@ struct Position {
  bool operator==(const Position&) const = default;
 };
 uint64_t key(Position p) { return (uint64_t(p.x)<<24)|(uint64_t(p.y)<<8)|p.z; }
-enum class FloorChangeState { NONE, SCANNING, WALKING_TO, VERIFYING };
+enum class FloorChangeState { NONE, SCANNING, WALKING_TO, STEPPING_ON, VERIFYING };
 struct Player { std::vector<int> listWalkDir; void stopEventWalk() {} };
 struct ZTransition { Position pos; std::string type; int value; };
 struct BotState { uint32_t guid=1,pathFailCount=0; Position currentPos{32420,32165,7},fcTargetPos,lastPos;
@@ -103,13 +103,17 @@ const char* waypointTypeName(WaypointType) { return "waypoint"; }
 struct ZLegPlan { std::vector<Waypoint> wps; size_t idx=0; uint32_t skipCount=0; };
 struct WaypointFollowConfig {
  std::string logPrefix; int64_t globalTimeoutMs=0,perWpStuckMs=0;
- int32_t zChangeGraceMs=0; bool trackMovementProgress=false;
+ int32_t zChangeGraceMs=0; bool trackMovementProgress=false,wideSearchOnFail=false;
 };
+constexpr int AUD_PATHOUT=1;
+bool audFor(int,uint32_t) { return false; }
+void botAudPathout(auto&&...) {}
 @RESULT_DEFINITION@
 namespace fmt { template<class... T> std::string format(const char*,T&&...) { return {}; } }
 std::unordered_map<uint32_t,ZPlannedHop> s_plannedFc;
 std::unordered_map<uint32_t,PlannerHop> s_plannedHop;
 std::unordered_map<uint32_t,ZLegPlan> s_zLegPlan;
+std::unordered_map<uint32_t,int64_t> s_routeWpTimer,s_routeProgress;
 std::unordered_map<uint64_t,int64_t> blacklisted;
 uint32_t s_zHopFail=0;
 std::unordered_map<uint32_t,uint8_t> s_fcConsecutiveFailures,s_fcPlannedApproachFails,s_fcBlockerRetries;
@@ -267,6 +271,14 @@ int main(int argc,char** argv) {
   engine.injected.lastReachedIndex=1;
   engine.consume(bot);
   assert(bot.fcState==FloorChangeState::VERIFYING && s_zLegPlan.count(1)==0);
+ } else if(scenario=="standing_on_shovel") {
+  bot.currentPos=s_plannedFc.at(1).portal.pos;
+  bot.fcGoDown=true;bot.fcTransitions.push_back({bot.currentPos,"shovel",0});
+  s_routeWpTimer[1]=1;s_routeProgress[1]=1;
+  engine.consume(bot);
+  assert(bot.fcState==FloorChangeState::STEPPING_ON && engine.followCalls==0);
+  assert(!s_zLegPlan.count(1) && !s_routeWpTimer.count(1) && !s_routeProgress.count(1));
+  assert(s_plannedFc.count(1));
  } else if(scenario=="floor_changed") {
   bot.currentPos.z=8;engine.nextIndex=0;
   engine.consume(bot);
@@ -348,6 +360,7 @@ scenarios = (
     "terminal_skip",
     "prior_arrival_terminal_skip",
     "terminal_action",
+    "standing_on_shovel",
     "floor_changed",
     "aborted",
     "bounded_abort_retries",

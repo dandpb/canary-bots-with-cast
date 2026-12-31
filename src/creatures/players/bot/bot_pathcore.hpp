@@ -120,12 +120,19 @@ struct PathNode {
 class PathNodePool {
 public:
 	explicit PathNodePool(int32_t maxNodes = PC_DEFAULT_MAX_NODES) :
-		maxNodes_(maxNodes), nodes_(static_cast<size_t>(maxNodes)), isOpen_(static_cast<size_t>(maxNodes), false) { }
+		maxNodes_(maxNodes), nodes_(static_cast<size_t>(maxNodes)), isOpen_(static_cast<size_t>(maxNodes), false),
+		local_(maxNodes == PC_DEFAULT_MAX_NODES ? side * side : 0) { }
 
 	void reset(uint16_t x, uint16_t y, int_fast32_t extraCost) {
 		curNode_ = 1;
 		closedNodes_ = 0;
 		posMap_.clear();
+		if (++epoch_ == 0) {
+			std::fill(local_.begin(), local_.end(), Slot {});
+			++epoch_;
+		}
+		originX_ = x;
+		originY_ = y;
 		std::fill(isOpen_.begin(), isOpen_.end(), false);
 		while (!openHeap_.empty()) {
 			openHeap_.pop();
@@ -137,7 +144,7 @@ public:
 		startNode.f = 0;
 		startNode.g = 0;
 		startNode.c = extraCost;
-		posMap_[key(x, y)] = 0;
+		remember(x, y, 0);
 		isOpen_[0] = true;
 		openHeap_.push({ 0, 0 });
 	}
@@ -154,7 +161,7 @@ public:
 		node.f = f;
 		node.g = heuristic;
 		node.c = extraCost;
-		posMap_[key(x, y)] = idx;
+		remember(x, y, idx);
 		isOpen_[idx] = true;
 		openHeap_.push({ f + heuristic, idx });
 		return true;
@@ -190,12 +197,58 @@ public:
 		return closedNodes_;
 	}
 
-	PathNode* getNodeByPosition(uint16_t x, uint16_t y) {
+	// A blocked tile stays blocked only for this synchronous search. On the next
+	// reset, creatures, doors and the allowed floor-change tile may all differ.
+	PathNode* getNodeByPosition(uint16_t x, uint16_t y, bool &blocked) {
+		blocked = false;
+		if (auto *slot = localSlot(x, y)) {
+			if (epoch_ == 0 || slot->epoch != epoch_) return nullptr;
+			blocked = slot->index < 0;
+			return blocked ? nullptr : &nodes_[slot->index];
+		}
 		auto it = posMap_.find(key(x, y));
 		return it != posMap_.end() ? &nodes_[it->second] : nullptr;
 	}
 
+	PathNode* getNodeByPosition(uint16_t x, uint16_t y) {
+		bool blocked;
+		return getNodeByPosition(x, y, blocked);
+	}
+
+	void markBlocked(uint16_t x, uint16_t y) {
+		if (auto *slot = localSlot(x, y)) *slot = { epoch_, -1 };
+	}
+
 private:
+	// The ordinary bot search has 512 nodes and a 50-tile radius. Wider
+	// searches and coordinates outside this square retain the sparse index.
+	static constexpr int radius = 50;
+	static constexpr int side = radius * 2 + 1;
+	static_assert(PC_DEFAULT_MAX_NODES <= 32767);
+	struct Slot {
+		uint16_t epoch = 0;
+		int16_t index = 0;
+	};
+	uint16_t epoch_ = 0;
+	int originX_ = 0;
+	int originY_ = 0;
+
+	Slot* localSlot(uint16_t x, uint16_t y) {
+		if (local_.empty()) return nullptr;
+		const int dx = x - originX_ + radius;
+		const int dy = y - originY_ + radius;
+		if (dx < 0 || dy < 0 || dx >= side || dy >= side) return nullptr;
+		return &local_[dy * side + dx];
+	}
+
+	void remember(uint16_t x, uint16_t y, int32_t index) {
+		if (auto *slot = localSlot(x, y)) {
+			*slot = { epoch_, static_cast<int16_t>(index) };
+		} else {
+			posMap_[key(x, y)] = index;
+		}
+	}
+
 	static uint32_t key(uint16_t x, uint16_t y) {
 		return (static_cast<uint32_t>(x) << 16) | y;
 	}
@@ -210,6 +263,7 @@ private:
 	int32_t maxNodes_;
 	std::vector<PathNode> nodes_;
 	std::vector<bool> isOpen_;
+	std::vector<Slot> local_;
 	std::unordered_map<uint32_t, int32_t> posMap_;
 	std::priority_queue<HeapEntry, std::vector<HeapEntry>, std::greater<HeapEntry>> openHeap_;
 	int32_t closedNodes_ = 0;
@@ -368,12 +422,15 @@ bool findPath(const Position& startPos, const Position& targetPos, std::vector<P
 			}
 
 			int_fast32_t extraCost;
-			PathNode* neighborNode = pool.getNodeByPosition(static_cast<uint16_t>(pos.x), static_cast<uint16_t>(pos.y));
+			bool blocked;
+			PathNode* neighborNode = pool.getNodeByPosition(pos.x, pos.y, blocked);
+			if (blocked) continue;
 			if (neighborNode) {
 				extraCost = neighborNode->c;
 			} else {
 				const int32_t wc = prov.tileWalkCost(pos);
 				if (wc < 0) {
+					pool.markBlocked(pos.x, pos.y);
 					continue; // unwalkable
 				}
 				extraCost = wc + prov.jitter(pos);

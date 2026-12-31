@@ -1,6 +1,8 @@
 # Browser Client Deployment (`deployment/browser`)
 
-## Overview
+For Canary 15.25 on WSL, see [play or watch in a browser](otclient-1525/README.md).
+
+## Legacy deployment
 
 This is the legacy protocol 1500 browser profile. Use the [desktop guide](../client/README.md) for the 15.25 stack.
 

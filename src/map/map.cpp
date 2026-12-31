@@ -23,6 +23,7 @@
 #include "map/map_download.hpp"
 #include "map/spectators.hpp"
 #include "utils/astarnodes.hpp"
+#include "utils/tools.hpp"
 #include "config/configmanager.hpp"
 
 #ifndef USE_PRECOMPILED_HEADERS
@@ -300,7 +301,13 @@ bool Map::save() {
 }
 
 bool Map::saveOnce() {
-	return IOMapSerialize::saveHouseInfo() && IOMapSerialize::saveHouseItems();
+	Benchmark timer;
+	const bool info = IOMapSerialize::saveHouseInfo();
+	const auto infoMs = timer.duration();
+	timer.start();
+	const bool items = info && IOMapSerialize::saveHouseItems();
+	g_logger().info("[HouseSave] info_ms={} items_ms={} info_ok={} items_ok={}", infoMs, timer.duration(), info, items);
+	return items;
 }
 
 std::shared_ptr<Tile> Map::getOrCreateTile(uint16_t x, uint16_t y, uint8_t z, bool isDynamic) {

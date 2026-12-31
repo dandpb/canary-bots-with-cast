@@ -58,11 +58,19 @@ dispõe de até três segundos dentro do limite de 120 segundos. Confira
 Se o prazo vencer, o processo encerra com falha e vale a política de reinício
 do serviço.
 
-O [coletor do Eve](../eve/README.md) passa `--status-journal` ao
-`ops-digest.py` nas leituras agendadas de 30 segundos. Ele registra a
-tentativa existente antes de coletar os demais dados. Não consulta o jogo
-outra vez em caso de erro. Uma consulta avulsa sem essa opção continua
-somente leitura. Ao medir de fora do contêiner em uma janela de manutenção,
+O [coletor do Eve](../eve/README.md) passa `--status-journal` e
+`--retry-empty-status` ao `ops-digest.py` nas leituras agendadas de 30 segundos.
+O Canary pode fechar
+sem resposta uma conexão do mesmo IP dentro de cinco segundos. Apenas
+quando a conexão fecha sem entregar bytes, o Eve registra a falha, espera
+seis segundos sob o mesmo bloqueio e consulta uma última vez. Uma confirmação
+concluída identifica a primeira tentativa pelo campo `retry_of` em UTC.
+Uma interrupção pode deixar um registro `interrupted` sem esse vínculo. O veredito
+usa a nova resposta validada. Se a segunda tentativa falhar, o alerta
+permanece vermelho. Erro de conexão, tempo esgotado e XML incompleto ou
+inválido continuam gerando alerta imediato. Sem `--retry-empty-status`,
+a consulta avulsa e as medições de QA mantêm uma única tentativa.
+Ao medir de fora do contêiner em uma janela de manutenção,
 pause o timer, aguarde a conclusão do serviço e deixe seis segundos livres
 antes e depois das medições. Restaure o timer ao fechar a janela.
 
@@ -91,7 +99,7 @@ a duração em `duration_ms` e um resultado em `outcome`.
 - `[validate-native-unit-evidence.py:validate]` / `[validate-native-unit-evidence.py:main]` / `[native-release-unit.bake.hcl]` — Validador e definição Docker Buildx Bake para evidências de testes unitários nativos em release.
 - [Observatório e censo](#observatório-canary) — `monitor.compose.yaml`, `monitor-population.py` e o serviço systemd publicam o painel, a cópia de leitura do Brain e o censo.
 - `[monitor-bot.py:main]` / `[monitor-bot.py:sample]` / `[monitor-bot.py:assess]` / `[monitor-bot.py:command]` — CLI (`--seconds`, `--interval`, `--history`, `--require-floor`, `--require-xp-increase`, `--require-level-increase`) que amostra o progresso do piloto 65001 (`Grizzle Alyronia`) via `bot_commands` e SQLite do worker.
-- `[ops-digest.py:main]` / `[ops-digest.py:build_digest]` / `[ops-digest.py:completed_save_health]` / `[ops-digest.py:evaluate]` / `[ops-digest.py:render]` — CLI (`--json`, `--out`, `--window`, `--history`, `--status-port`, `--status-journal`) que agrega saúde de containers, protocolo nativo (`7173`), estado de Grizzle, saúde de saves concluídos e logs em um veredito (`GREEN`, `AMBER`, `RED`).
+- `[ops-digest.py:main]` / `[ops-digest.py:build_digest]` / `[ops-digest.py:completed_save_health]` / `[ops-digest.py:evaluate]` / `[ops-digest.py:render]` — CLI (`--json`, `--out`, `--window`, `--history`, `--status-port`, `--status-journal`, `--retry-empty-status`) que agrega saúde de containers, protocolo nativo (`7173`), estado de Grizzle, saúde de saves concluídos e logs em um veredito (`GREEN`, `AMBER`, `RED`).
 - `[smoke.py:base]` — Smoke test de conectividade HTTP (`http://127.0.0.1:8080/`, `/index.php/worldmap`, `/login.php` com `@cast`) e portas TCP `7171`/`7172`/`7173`.
 - `[runtime-schema.sql:bot_state_persistence]` / `[runtime-schema.sql:bot_startup_config]` / `[runtime-schema.sql:bot_nav_events]` / `[runtime-schema.sql:bot_test_commands]` / `[runtime-schema.sql:player_charms]` / `[runtime-schema.sql:players]` — Tabelas de persistência/telemetria de bots e migrações `INT UNSIGNED` / `BIGINT UNSIGNED`.
 - `[web-entrypoint.sh:myaac-entrypoint]` / `[worldmap-menu.php:$db]` / `[patch-myaac-status.php:$path]` — Scripts de inicialização e patch do container MyAAC (`Web.Dockerfile`).
@@ -117,6 +125,13 @@ a duração em `duration_ms` e um resultado em `outcome`.
 
 ## Operação
 
+Para entrar com seu personagem ou assistir a uma transmissão, veja
+[como abrir o OTClient 15.25 no navegador ou no Windows](../browser/otclient-1525/README.md).
+O navegador usa um serviço local separado na porta `18725`.
+A [inicialização automática do OTClient Web](../browser/otclient-1525/autostart/README.md)
+combina uma tarefa de logon do Windows com o serviço opcional `otclient-web`
+no projeto `canary-bots-wsl`. O cliente usa seu próprio arquivo Compose.
+
 Se o jogo engasgar localmente, confira se o relógio do WSL está oscilando. O
 [guia de diagnóstico da lentidão](clock-jitter.md) mostra como identificar a
 disputa entre sincronizadores, aplicar a correção e validar dentro do jogo.
@@ -134,8 +149,7 @@ python3 smoke.py
 Site: `http://127.0.0.1:8080/`. Serviço HTTP de login:
 `http://127.0.0.1:8080/login.php`. Porta do jogo: `7172`; login binário: `7171`;
 status: `7173`. A conta administrativa inicial deve ser configurada com credenciais locais seguras.
-Use `@cast` ou `@livestream` com senha vazia após os bots carregarem. Consulte o [guia do cliente](../client/README.md#watch-a-cast) para as permissões e os casts de humanos. O cliente não
-faz parte desta implantação; use OTClient Redemption com os assets compatíveis.
+Use `@cast` ou `@livestream` com senha vazia após os bots carregarem. Consulte o [guia do cliente](../client/README.md#watch-a-cast) para as permissões e os casts de humanos. Para o cliente desktop, use OTClient Redemption com os assets compatíveis.
 Confira o protocolo anunciado pelo status nativo em `7173`. Para a `main`,
 selecione `1525` no OTClient. O [guia do cliente](../client/README.md) descreve
 os assets e os endpoints.

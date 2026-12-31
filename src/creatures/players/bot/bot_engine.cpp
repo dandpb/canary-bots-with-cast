@@ -827,6 +827,7 @@ bool BotEngine::deactivateBot(uint32_t guid) {
 	s_leavingPhaseStart.erase(guid);
 	s_leavingWpTimer.erase(guid);
 	s_huntTravelStart.erase(guid);
+	virtualHuntWatch_.erase(guid);
 	s_walkTargetTimer.erase(guid);
 	s_roam.erase(guid);        // BOT_AMBIENT_ROAM: session + its reserve slot
 	s_roamLedger.erase(guid);
@@ -1579,6 +1580,8 @@ bool BotEngine::wakeBot(uint32_t guid, BotWakeSource source) {
 
 	bot.hibernated = false;
 	bot.active = true;
+	// Virtual phase age cannot include unobserved changes during live play.
+	virtualHuntWatch_.erase(bot.guid);
 	creditWakeMana(bot, player); // #187: plausible mana for the time away, not a refill to 100 %
 
 	// BOT_LIVENESS_PACK: refresh the idle litter-drop budget so each awake session gets

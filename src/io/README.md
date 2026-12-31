@@ -41,3 +41,7 @@ The `src/io` component implements Canary's binary file loaders (`OTB::Loader`, `
 ## Verification
 
 - See the [C++ build and test guide](../../tests/README.md#running-tests).
+
+## House item saves
+
+Each save compares serialized tile blobs per house with a locking read of tile_store in the save transaction. Order is irrelevant, but duplicates and every byte count. Empty or removed houses lose their stale rows. A failed read aborts the save. Above 131,072 rows, 16 MiB of stored blobs or 128 changed houses the original full replacement runs. Both paths keep the 512-row write bound. No in-memory snapshot survives the transaction. The static OTBM file and auction ownership protocol are unchanged.

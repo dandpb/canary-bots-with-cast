@@ -17,6 +17,8 @@
 
 #include "creatures/players/bot/bot_engine_impl.hpp"
 
+#include "creatures/players/bot/bot_patrol.hpp"
+
 #include <charconv>
 #include <cstdlib>
 #include <cstring>
@@ -1507,6 +1509,32 @@ void BotEngine::doHuntPatrol(BotState& bot) {
 	// in the hunt-end decision, and the lap-completion test. It used to be resolved further down,
 	// after the combat and kill-linger early-returns, which made a quest-aware hunt-end check
 	// impossible to write at the top of the function.
+	// Charge early returns to their current phase too (combat and looting
+	// often finish the turn before the walker runs).
+	struct PatrolTiming {
+		uint32_t guid;
+		uint32_t script;
+		uint64_t started = botMonoUs();
+		uint64_t phaseStart = started;
+		uint64_t setup = 0, targeting = 0, loot = 0;
+		const char* phase = "setup";
+
+		void advance(uint64_t& elapsed, const char* next) {
+			const auto now = botMonoUs();
+			elapsed = now - phaseStart;
+			phaseStart = now;
+			phase = next;
+		}
+
+		~PatrolTiming() {
+			const auto now = botMonoUs();
+			if (now - started > 10000) {
+				g_logger().warn("[PATROL_SLOW] guid={} script={} total_us={} finished_setup_us={} finished_target_us={} finished_loot_us={} last_phase={} last_us={}",
+					guid, script, now - started, setup, targeting, loot, phase, now - phaseStart);
+			}
+		}
+	} timing { bot.guid, bot.huntScriptId };
+
 	const HuntScript* script = nullptr;
 	for (const auto& s : huntScripts_) {
 		if (s.id == bot.huntScriptId) { script = &s; break; }
@@ -1610,6 +1638,7 @@ void BotEngine::doHuntPatrol(BotState& bot) {
 	//              leader's attacked-creature).
 	//   Pace     — hold fire and stand still, letting the tail of the pack catch up.
 	//   Engage   — fight: identical to the pre-feature path.
+	timing.advance(timing.setup, "target");
 	const LureVerdict lureVerdict = tickLure(bot, script);
 	const bool luring = lureVerdict == LureVerdict::Luring || lureVerdict == LureVerdict::Pace;
 
@@ -1624,6 +1653,7 @@ void BotEngine::doHuntPatrol(BotState& bot) {
 	// huntTargetId is set almost continuously — so a claim captured only between fights
 	// would never happen for a ranged bot and every one of its kills would leak a
 	// publicly-highlighted corpse. Neither call walks or pathfinds.
+	timing.advance(timing.targeting, "loot");
 	tickCorpseCensus(bot);
 	// The adjacent pass OWNS the tick while it is opening or waiting out its open pause.
 	// Discarding this return value was the whole bug: the pause returned false, the tick
@@ -1649,6 +1679,7 @@ void BotEngine::doHuntPatrol(BotState& bot) {
 	// still and let it close. Returns here rather than falling through to the waypoint
 	// follower — standing still IS the behaviour. Bounded by botLurePaceMaxMs, and
 	// never entered while anything is already close (see tickLure).
+	timing.advance(timing.loot, "movement");
 	if (lureVerdict == LureVerdict::Pace) return;
 
 	// If we have a target, don't advance waypoints. (While luring there is no target by
@@ -2028,6 +2059,30 @@ bool BotEngine::navigateToHuntWaypoint(BotState& bot) {
 	return true;
 }
 
+namespace {
+	// These two callers need existence only. The native search retains its
+	// first acceptable position even if it later finds a better firing square.
+	bool canReachPatrolTarget(const std::shared_ptr<Player>& player, const Position& target, int32_t radius, int32_t range) {
+		if (player->isRemoved()) return false;
+		FindPathParams fpp;
+		fpp.fullPathSearch = true;
+		fpp.clearSight = true;
+		fpp.allowDiagonal = true;
+		fpp.keepDistance = false;
+		fpp.maxSearchDist = radius;
+		fpp.minTargetDist = 0;
+		fpp.maxTargetDist = range;
+
+		const FrozenPathingConditionCall condition(target);
+		const auto start = player->getPosition();
+		int32_t bestMatch = 0;
+		if (condition(start, start, fpp, bestMatch)) return true;
+
+		std::vector<Direction> directions;
+		return g_game().map.getPathMatching(player, target, directions, condition, fpp);
+	}
+}
+
 void BotEngine::scanAndAttackMonster(BotState& bot) {
 	auto player = bot.getPlayer();
 	if (!player) return;
@@ -2273,8 +2328,7 @@ void BotEngine::scanAndAttackMonster(BotState& bot) {
 	refreshSpectatorCacheIfStale(bot);
 
 	std::shared_ptr<Creature> bestTarget;
-	int32_t bestDist = 999;
-	bool bestIsSafe = false; // whether bestTarget is already at safe distance
+	botnav::PatrolRank rank;
 
 	for (uint32_t mid : bot.cachedMonsterIds) {
 		auto creature = g_game().getCreatureByID(mid);
@@ -2322,44 +2376,13 @@ void BotEngine::scanAndAttackMonster(BotState& bot) {
 			continue;
 		}
 
-		// Verify monster is reachable: walkable path + LOS from destination
-		// clearSight=true ensures FrozenPathingConditionCall checks isSightClear(testPos, targetPos)
-		// so A* only accepts positions where the bot can actually see/hit the monster
-		{
-			FindPathParams fpp;
-			fpp.fullPathSearch = true;
-			fpp.clearSight = true;
-			fpp.allowDiagonal = true;
-			fpp.keepDistance = false;
-			fpp.maxSearchDist = MONSTER_SCAN_RADIUS;
-			fpp.minTargetDist = 0;  // reachability: can path through close tiles
-			fpp.maxTargetDist = attackRange;
-
-			std::vector<Direction> dirList;
-			if (!g_game().map.getPathMatching(player, cpos, dirList,
-					FrozenPathingConditionCall(cpos), fpp)) {
-				continue; // no walkable path — skip
-			}
-		}
-
-		int32_t dist = std::max(
+		const int32_t dist = std::max(
 			std::abs(static_cast<int32_t>(bot.currentPos.x) - static_cast<int32_t>(cpos.x)),
 			std::abs(static_cast<int32_t>(bot.currentPos.y) - static_cast<int32_t>(cpos.y)));
-
-		// When keepDistance active, prefer targets already at safe distance
-		// to avoid picking melee-range monsters that force immediate retreat
-		if (keepDist > 0) {
-			bool isSafe = (dist >= keepDist && dist <= attackRange);
-			if (isSafe && !bestIsSafe) {
-				bestTarget = creature; bestDist = dist; bestIsSafe = true;
-			} else if (isSafe == bestIsSafe && dist < bestDist) {
-				bestTarget = creature; bestDist = dist; bestIsSafe = isSafe;
-			}
-		} else {
-			if (dist < bestDist) {
-				bestDist = dist;
-				bestTarget = creature;
-			}
+		if (rank.consider(dist, keepDist, attackRange, [&] {
+			return canReachPatrolTarget(player, cpos, MONSTER_SCAN_RADIUS, attackRange);
+		})) {
+			bestTarget = creature;
 		}
 	}
 
@@ -2382,7 +2405,7 @@ void BotEngine::scanAndAttackMonster(BotState& bot) {
 		castLog(bot, fmt::format("TARGET: {} at ({},{},{}) dist={}",
 			bestTarget->getName(),
 			bestTarget->getPosition().x, bestTarget->getPosition().y, bestTarget->getPosition().z,
-			bestDist));
+			rank.distance));
 	}
 }
 
@@ -2398,7 +2421,6 @@ bool BotEngine::hasNearbyReachableTargets(BotState& bot) {
 
 	uint8_t baseVoc = getBaseVocation(bot.vocationId);
 	int32_t attackRange = getAttackRange(baseVoc);
-	int32_t keepDist = getEffectiveKeepDistance(bot);
 
 	// Uses cached spectators (target selection cadence, 600ms TTL).
 	refreshSpectatorCacheIfStale(bot);
@@ -2432,25 +2454,7 @@ bool BotEngine::hasNearbyReachableTargets(BotState& bot) {
 		if (!nameMatch) continue;
 		if (dangerAvoids(bot, script->id, mpos) && creature->getAttackedCreature().get() != player.get()) continue;   // #96, as the scan
 
-		// Verify monster is reachable: walkable path + LOS from destination
-		{
-			FindPathParams fpp;
-			fpp.fullPathSearch = true;
-			fpp.clearSight = true;
-			fpp.allowDiagonal = true;
-			fpp.keepDistance = false;
-			fpp.maxSearchDist = MONSTER_SCAN_RADIUS;
-			fpp.minTargetDist = 0;  // reachability: can path through close tiles
-			fpp.maxTargetDist = attackRange;
-
-			std::vector<Direction> dirList;
-			if (!g_game().map.getPathMatching(player, mpos, dirList,
-					FrozenPathingConditionCall(mpos), fpp)) {
-				continue; // no walkable path — skip
-			}
-		}
-
-		return true;
+		if (canReachPatrolTarget(player, mpos, MONSTER_SCAN_RADIUS, attackRange)) return true;
 	}
 	return false;
 }

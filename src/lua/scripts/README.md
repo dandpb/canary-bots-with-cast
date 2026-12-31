@@ -15,7 +15,12 @@ Provides the core LuaJIT state lifecycle, script execution interface, call-stack
 - `ScriptEnvironment::setCallbackId` forbids nested callbacks within the same environment frame (`this->callbackId != 0`) (`[script_environment.cpp:ScriptEnvironment::setCallbackId]`).
 - `ScriptEnvironment::getThingByUID` partitions UID space: UIDs `>= 0x10000000` resolve to creatures via `g_game().getCreatureByID`, UIDs `<= 0xFFFF` resolve to global unique items via `g_game().getUniqueItem`, and UIDs `> 0xFFFF` resolve to script-local items in `localMap` (`[script_environment.cpp:ScriptEnvironment::getThingByUID]`).
 - `Scripts::loadScripts` skips any `.lua` file whose filename starts with `#`, and when `isLib == false` skips files whose immediate parent directory is `"lib"` or `"events"` (`[scripts.cpp:Scripts::loadScripts]`).
-- `LuaEnvironment::collectGarbage` guards against recursive invocations with a static `collecting` flag and runs `lua_gc(luaState, LUA_GCCOLLECT, 0)` twice so uservalue `__gc` metamethods execute (`[lua_environment.cpp:LuaEnvironment::collectGarbage]`).
+- `LuaEnvironment::collectGarbage` guards against recursive invocations with a per-environment `collecting` flag and runs `lua_gc(luaState, LUA_GCCOLLECT, 0)` twice so uservalue `__gc` metamethods execute (`[lua_environment.cpp:LuaEnvironment::collectGarbage]`).
+
+Periodic maintenance requests two incremental cycles every ten minutes. Each
+100 ms maintenance tick attempts at most one 64 KiB Lua GC step until both
+cycles finish. A step can still run finalizers or an atomic phase. Closing the
+state drops pending work. Shutdown retains the two synchronous collections.
 
 ## Side Effects
 - Allocates, mutates, and closes the global `lua_State` (`luaL_newstate`, `lua_close`), registers all C++ Lua bindings via `Lua::load(luaState)`, and manages `LUA_REGISTRYINDEX` references for event tables and timer parameters (`[lua_environment.cpp:LuaEnvironment::initState]`, `[lua_environment.cpp:LuaEnvironment::closeState]`, `[luascript.cpp:LuaScriptInterface::initState]`).

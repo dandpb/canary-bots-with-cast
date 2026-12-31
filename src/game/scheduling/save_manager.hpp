@@ -29,6 +29,7 @@ class KVStore;
 class Logger;
 class Game;
 class Player;
+class KVPrefixBatch;
 class Guild;
 struct PlayerSaveSnapshot;
 
@@ -47,6 +48,8 @@ public:
 	bool saveFinal(const std::function<bool()> &saveMotd);
 	bool finalCommitUncertain() const { return finalCommitUncertain_.load(); }
 	void scheduleAll();
+	bool scheduleIntervalSave();
+	void pollIntervalSave();
 	void checkpointBotProgress();
 	static constexpr uint32_t botCheckpointTickMs() {
 		return Rotation::tick.count();
@@ -92,10 +95,18 @@ private:
 		std::vector<std::shared_ptr<Guild>> guilds;
 		bool final = false;
 	};
-	SaveBatch captureBatch(); // Dispatcher only; workers never inspect the engine.
+	struct IntervalSave {
+		SaveBatch batch;
+		Rotation::Clock::time_point start;
+		size_t failures;
+	};
+	std::optional<IntervalSave> intervalSave_;
+	size_t saveWorld(const SaveBatch &batch);
+	size_t playerFailures(const SaveBatch &batch);
+	SaveBatch captureBatch(bool fenceLivePlayers = false); // Dispatcher only; workers never inspect the engine.
 	bool saveBatch(SaveBatch batch, const std::function<bool()> &saveMotd = {});
-	void captureCheckpoint(PlayerSave &save);
-	std::shared_future<bool> enqueuePlayerSave(PlayerSave save, std::optional<Rotation::Clock::time_point> periodicStart = std::nullopt);
+	void captureCheckpoint(PlayerSave &save, const KVPrefixBatch* keys = nullptr);
+	std::shared_future<bool> enqueuePlayerSave(PlayerSave save, std::optional<Rotation::Clock::time_point> periodicStart = std::nullopt, const KVPrefixBatch* keys = nullptr);
 	void runPlayerSave(uint32_t guid);
 	SerialSaveQueue<PlayerSave> playerSaves_;
 	// Bound DB connections and keep queued saves off the general worker pool.

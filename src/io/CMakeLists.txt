@@ -10,6 +10,7 @@ target_sources(
             functions/iologindata_load_player.cpp
             functions/iologindata_save_player.cpp
             iomap.cpp
+            house_tile_snapshot.hpp
             iomapserialize.cpp
             iomarket.cpp
             ioprey.cpp

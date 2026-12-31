@@ -262,3 +262,4 @@ id,name,town_id,min_level,max_level,vocation_mask,keep_distance_ek,keep_distance
 2087,Library,6,1800,9999,15,0,3,3,3,1,0,hunt,manual,cfg/Library.cfg,Carlin,,0
 2088,Ferumbras Seals,13,1300,9999,15,0,3,3,3,1,0,hunt,manual,cfg/Ferumbras_Seals.cfg,Darashia,,0
 2089,Ferumbras Seals 2,13,1500,9999,15,0,3,3,3,1,0,hunt,manual,cfg/Ferumbras_Seals_2.cfg,Darashia,,0
+2090,Farmine Gozzlers,12,150,200,8,0,3,3,3,1,0,hunt,manual,,Farmine,,0
