@@ -798,3 +798,37 @@ TEST(BotBrainProtocol, SummitReturnNeedsRealLandingsBeforeTheHomeLeg) {
 	EXPECT_EQ(route.step, SummitReturn::exitSteps);
 	EXPECT_FALSE(atTemple({ 33074, 32167, 7 }, { 32957, 32076, 7 }, true, true));
 }
+
+TEST(BotBrainProtocol, SoloPotionKeepsTheNextSpellOnlyAfterRecovery) {
+	using botbrain::holdHealAfterPotion;
+	EXPECT_FALSE(holdHealAfterPotion(54, 100, false));
+	EXPECT_TRUE(holdHealAfterPotion(55, 100, false));
+	EXPECT_FALSE(holdHealAfterPotion(85, 100, true));
+	EXPECT_FALSE(holdHealAfterPotion(0, 0, false));
+	EXPECT_TRUE(holdHealAfterPotion(INT32_MAX, INT32_MAX, false));
+}
+
+TEST(BotBrainProtocol, SummitProbesCannotAdvanceOrExtendTheDeadline) {
+	using namespace botbrain;
+	for (const auto step : { 5U, 7U }) {
+		SummitReturn route;
+		route.step = step;
+		const RetreatWaypoint start { 33085, 32146, 7 };
+		const RetreatWaypoint exit { 33098, 32137, 6 };
+		EXPECT_FALSE(route.observe(start, exit, 1000));
+		EXPECT_FALSE(route.needsProbe(3999));
+		EXPECT_TRUE(route.needsProbe(4000));
+		route.recordProbe(4000);
+		EXPECT_FALSE(route.needsProbe(6999));
+		EXPECT_TRUE(route.needsProbe(7000));
+		EXPECT_FALSE(route.observe(start, exit, 22000));
+		EXPECT_FALSE(route.expired(22000));
+		route.recordProbe(39000);
+		EXPECT_TRUE(route.expired(41001));
+		EXPECT_EQ(route.step, step);
+		EXPECT_EQ(route.lastProgress, 1000);
+	}
+	SummitReturn route;
+	EXPECT_FALSE(route.observe({ 33072, 32170, 4 }, { 33075, 32169, 3 }, 1000));
+	EXPECT_TRUE(route.expired(21001));
+}

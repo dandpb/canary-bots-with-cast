@@ -1557,12 +1557,19 @@ bool BotEngine::brainPartyMove(BotState &bot, const Position &leaderPosition) {
 				if (route.step == std::size(crossings)) route.active = false;
 				return true;
 			}
-			if (at.z != crossing.entrance.z || now - route.lastProgress > 20000) {
+			if (at.z != crossing.entrance.z || route.expired(now)) {
 				castLog(bot, fmt::format("BRAIN: summit stalled before crossing {}", route.step));
 				finishBrain(bot, "failed", "return_route_unavailable");
 				return true;
 			}
-			if (!player->listWalkDir.empty() || bot.pendingWalkPauseEventId || now - session.lastMove < 500) return true;
+			if (bot.pendingWalkPauseEventId || now - session.lastMove < 500) return true;
+			const bool probe = route.needsProbe(now);
+			if (!player->listWalkDir.empty() && !probe) return true;
+			if (probe) {
+				// A shrinking queue can still leave the player on the same tile.
+				plannerReplan(bot, player);
+				route.recordProbe(now);
+			}
 			session.lastMove = now;
 			// Record the approach floor so resumeRetreat can validate a nearby
 			// return node as soon as the player lands above the city ladder.
@@ -1579,9 +1586,22 @@ bool BotEngine::brainPartyMove(BotState &bot, const Position &leaderPosition) {
 				tryUseLadder(bot, next, false);
 			} else {
 				const int radius = crossing.ladder ? 1 : 0;
+				if (!probe && goTo(bot, next, radius)) return true;
 				bool searched = false;
-				if (!goTo(bot, next, radius) && !goToWide(bot, next, radius, "summit", &searched) && searched) {
+				auto path = botbrain::RetreatPath::Unavailable;
+				const bool walking = goToWide(bot, next, radius, "summit", &searched, &path);
+				if (probe || searched) {
+					castLog(bot, fmt::format("BRAIN: summit probe step={} idle_ms={} path={}", route.step,
+					                         now - route.lastProgress, !searched ? "deferred" : walking
+					                             ? (path == botbrain::RetreatPath::Complete ? "complete" : "approach")
+					                             : (path == botbrain::RetreatPath::Blocked ? "blocked" : "unavailable")));
+				}
+				// An approach never commits a crossing. Only the next observed
+				// landing can do that. A deferred search is no proof of a blocker.
+				if (!walking && searched && path == botbrain::RetreatPath::Blocked) {
 					tryAttackBlockingMonster(bot, &next);
+				} else if (!walking && probe) {
+					goTo(bot, next, radius);
 				}
 			}
 			return true;

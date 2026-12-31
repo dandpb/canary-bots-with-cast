@@ -6,9 +6,25 @@ use state::Proposal;
 pub(super) struct Pressure {
     since: u64,
     last: u64,
+    previous: u64,
     peak: u64,
     peak_at: u64,
     sent: Option<u64>,
+}
+
+// Health is an integer percentage. Treat the next second as exposed:
+// neither current spell cooldowns nor a guaranteed heal are on the wire.
+fn reserve(enemies: usize, scarce: bool) -> u64 {
+    40 + if enemies >= 2 { 5 } else { 0 } + if scarce { 10 } else { 0 }
+}
+
+fn forecast(peak: u64, hp: u64, elapsed: u64) -> Option<u64> {
+    let loss = peak.checked_sub(hp)?;
+    // Ignore quantization noise and duplicate or stale publications.
+    if loss < 3 || !(100..=1000).contains(&elapsed) {
+        return None;
+    }
+    Some(hp.saturating_sub(loss * 1000 / elapsed))
 }
 
 fn danger(o: &Value) -> Option<usize> {
@@ -18,7 +34,7 @@ fn danger(o: &Value) -> Option<usize> {
         || b["alive"] != true
         || b["objective"] != "hunt"
         || b["objective_running"] != true
-        || !(1..40).contains(&b["health"].as_u64()?)
+        || !(1..=55).contains(&b["health"].as_u64()?)
         || !list(&o["messages"]).is_empty()
         || !list(&o["actions"])
             .iter()
@@ -47,7 +63,18 @@ impl Pressure {
         let now = number(&o["captured_ms"]);
         let b = &o["bot"];
         let hp = number(&b["health"]);
-        if self.peak == 0 || now.saturating_sub(self.last) > 1000 {
+        let exhausted = b["potions"].as_u64() == Some(0);
+        let low_mana = b["mana"].as_u64().is_some_and(|m| m <= 5);
+        let scarce = exhausted || low_mana;
+        let threshold = reserve(enemies, scarce);
+        if hp > threshold {
+            *self = Self::default();
+            return None;
+        }
+        if self.peak != 0 && now <= self.last {
+            return self.sent.map(|_| "pending");
+        }
+        if self.peak == 0 || now - self.last > 1000 {
             *self = Self {
                 since: now,
                 peak: hp,
@@ -55,24 +82,37 @@ impl Pressure {
                 ..Self::default()
             };
         }
-        self.last = now;
-        if self.sent.is_some_and(|t| now.saturating_sub(t) < 1500) {
-            return Some("pending");
+        if hp >= 40 || self.previous >= 40 {
+            self.since = now;
         }
-        // Compare only low-health samples. A single hit from full HP permits one heal cycle.
-        if hp >= self.peak || now.saturating_sub(self.peak_at) > 1200 {
+        // A partial heal cancels the old slope, but cannot hide sustained low HP.
+        if hp >= self.peak || hp > self.previous || now - self.peak_at > 1200 {
             self.peak = hp;
             self.peak_at = now;
         }
-        let exhausted = b["potions"].as_u64() == Some(0);
-        let low_mana = b["mana"].as_u64().is_some_and(|m| m <= 5);
+        self.last = now;
+        self.previous = hp;
+        if self.sent.is_some_and(|t| now.saturating_sub(t) < 1500) {
+            return Some("pending");
+        }
         if hp <= 15 {
             return Some("critical");
         }
         if low_mana && (exhausted || (hp <= 30 && enemies >= 2)) {
             return Some("mana");
         }
-        if self.peak - hp >= if enemies >= 2 { 8 } else { 12 } {
+        // Do not wait for a second hit when outnumbered without a recovery resource.
+        if enemies >= 2 && scarce {
+            return Some("reserve");
+        }
+        let projected = forecast(self.peak, hp, now - self.peak_at);
+        if projected.is_some_and(|next| next < 10) {
+            return Some("forecast");
+        }
+        if hp >= 40 {
+            return projected.filter(|&next| next < 40).map(|_| "reserve");
+        }
+        if self.peak < 40 && self.peak - hp >= if enemies >= 2 { 8 } else { 12 } {
             return Some("damage");
         }
         let grace = if exhausted || low_mana {
@@ -151,19 +191,56 @@ mod tests {
         assert_eq!(state.update(&o, 2), None);
         o["captured_ms"] = json!(1600);
         o["bot"]["health"] = json!(22);
-        assert_eq!(state.update(&o, 1), None);
-        assert_eq!(state.update(&o, 2), Some("damage"));
+        assert_eq!(state.update(&o, 2), Some("forecast"));
         o["captured_ms"] = json!(2900);
         assert_eq!(state.update(&o, 2), None);
         o["bot"]["mana"] = json!(5);
-        assert_eq!(state.update(&o, 2), Some("mana"));
+        o["captured_ms"] = json!(3000);
         assert_eq!(state.update(&o, 1), None);
+        o["captured_ms"] = json!(3100);
+        assert_eq!(state.update(&o, 2), Some("mana"));
         o["bot"]["potions"] = json!(0);
+        o["captured_ms"] = json!(3200);
         assert_eq!(state.update(&o, 1), Some("mana"));
         o["bot"]["mana"] = json!(80);
         o["captured_ms"] = json!(3900);
         assert_eq!(state.update(&o, 1), Some("sustained"));
         o["bot"]["health"] = json!(15);
+        o["captured_ms"] = json!(4000);
         assert_eq!(state.update(&o, 1), Some("critical"));
+    }
+
+    #[test]
+    fn survival_forecast_respects_sample_time_healing_and_reserve() {
+        assert_eq!(forecast(30, 26, 200), Some(6));
+        assert_eq!(forecast(30, 26, 250), Some(10));
+        assert_eq!(forecast(30, 29, 100), None);
+        assert_eq!(forecast(30, 24, 0), None);
+        assert_eq!(forecast(30, 20, 1001), None);
+        assert_eq!(forecast(21, 23, 200), None);
+        assert_eq!(
+            [
+                reserve(1, false),
+                reserve(2, false),
+                reserve(1, true),
+                reserve(2, true)
+            ],
+            [40, 45, 50, 55]
+        );
+        let mut state = Pressure::default();
+        let mut o = json!({"bot":{"health":45,"mana":90,"potions":20},"captured_ms":100});
+        for (t, hp, expected) in [
+            (100, 45, None),
+            (300, 42, Some("reserve")),
+            (400, 44, None),
+            (400, 21, None),
+            (250, 15, None),
+            (1600, 25, None),
+            (1800, 21, Some("forecast")),
+        ] {
+            o["captured_ms"] = json!(t);
+            o["bot"]["health"] = json!(hp);
+            assert_eq!(state.update(&o, 2), expected);
+        }
     }
 }

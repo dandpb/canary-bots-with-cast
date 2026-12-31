@@ -211,8 +211,18 @@ effect without rebuilding or restarting either process.
   four trapdoors. It then follows the ridge across nine more crossings
   and hands movement back to the normal planner above the city ladder.
   Each crossing requires the live player to reach the expected floor within
-  one tile of the landing. An unexpected floor or over 20 seconds without
-  displacement ends the attempt with `return_route_unavailable`.
+  one tile of the landing. After three seconds without displacement the
+  bot discards a stale walk and asks the budgeted wide search for a route
+  or a closer approach. A deferred search cannot justify attacking an
+  obstacle. Only a confirmed obstruction can trigger a check for a hostile
+  occupying a forward square. Check `summit probe` for the search result.
+  An unexpected floor ends the attempt. The stationary timeout is 20 seconds
+  for the first five crossings and 40 on the ridge, allowing two 15-second
+  search cooldowns. A `stalled before crossing` index counts completed
+  crossings from zero. Index 7 therefore identifies the eighth crossing.
+  During solo explorer hunts and retreats a potion that leaves at least
+  55% health can save the healing spell for the next 200 ms slot. Paralysis
+  still gets immediate attention. Native spell and item restrictions apply.
   To replay in an isolated server with the matching map, pause an autonomous
   solo bot whose home is Venore, place it in the western pocket, verify its
   position and issue one `retreat` from the operator. With verbose logging,

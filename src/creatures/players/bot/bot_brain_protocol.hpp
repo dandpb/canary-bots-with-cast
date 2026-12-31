@@ -311,6 +311,12 @@ namespace botbrain {
 		}
 	};
 
+	// A successful potion can buy one heal slot (200 ms). Keep a spell
+	// available for a second hit instead of spending both cooldowns at once.
+	inline bool holdHealAfterPotion(int32_t hp, int32_t maximum, bool paralyzed) {
+		return !paralyzed && maximum > 0 && int64_t(hp) * 100 >= int64_t(maximum) * 55;
+	}
+
 	// A solo return from the western summit must climb before it can descend.
 	// Track confirmed landings, never elapsed waypoints or drained walk queues.
 	struct SummitReturn {
@@ -319,6 +325,21 @@ namespace botbrain {
 		bool active = false;
 		int64_t lastProgress = 0;
 		RetreatWaypoint last {};
+		int64_t nextProbe = 0;
+
+		// Beyond the summit, leave room for two retries of the shared wide
+		// search (15 s cooldown). Never renew the deadline by starting a walk.
+		bool expired(int64_t now) const {
+			return now - lastProgress > (step < exitSteps ? 20000 : 40000);
+		}
+
+		bool needsProbe(int64_t now) const {
+			return now - lastProgress >= 3000 && now >= nextProbe;
+		}
+
+		void recordProbe(int64_t now) {
+			nextProbe = now + 3000;
+		}
 
 		static bool admits(const RetreatWaypoint &at, const RetreatWaypoint &home) {
 			if (home.x != 32957 || home.y != 32076 || home.z != 7 || at.z != 4) return false;
@@ -334,6 +355,7 @@ namespace botbrain {
 		bool observe(const RetreatWaypoint &at, const RetreatWaypoint &landing, int64_t now) {
 			if (last.z != at.z || routeDistance(last, at) != 0) {
 				lastProgress = now;
+				nextProbe = 0;
 				last = at;
 			}
 			if (at.z != landing.z || routeDistance(at, landing) > 1) return false;

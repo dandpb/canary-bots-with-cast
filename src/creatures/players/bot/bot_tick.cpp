@@ -4408,8 +4408,18 @@ void BotEngine::tick() {
 		if ((bot.tickCounter % TICK_FREQ_HEAL) == 0 && !s_testNoDefense.contains(bot.guid)) {
 			// #187: a potion first (its own exhaust, like a second hotkey), so the heal spell
 			// below can pay with the mana it just gave.
-			maybeNeedPotion(bot);
-			doHealing(bot);
+			const bool drank = maybeNeedPotion(bot);
+			bool holdHeal = false;
+			if (drank && brainOwns(bot.guid) && bot.guid == brain_->autonomous) {
+				const auto &session = brain_->sessions.at(bot.guid);
+				const auto player = bot.getPlayer();
+				if (player && !player->getParty() && !session.actionId.empty()
+				    && (session.action == "hunt" || session.action == "retreat")) {
+					holdHeal = botbrain::holdHealAfterPotion(player->getHealth(), player->getMaxHealth(),
+					                                         player->hasCondition(CONDITION_PARALYZE));
+				}
+			}
+			if (!holdHeal) doHealing(bot);
 
 			// BOT_SUPPLY_REALISM. Deliberately HERE and not in processBot: processBot
 			// early-returns on the death-pause window, on every floor change, and on the whole

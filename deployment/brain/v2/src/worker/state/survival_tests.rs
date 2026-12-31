@@ -148,3 +148,38 @@ fn survival_seven_origins_and_four_profiles() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn survival_reserve_only_preempts_exposed_autonomous_hunts() -> Result<()> {
+    for (hp, stock, expected) in [
+        (56, 0, false),
+        (55, 0, true),
+        (55, 40, false),
+        (45, 40, false),
+        (30, 0, true),
+    ] {
+        let root = tempfile::tempdir()?;
+        let mut w = fixture(root.path())?;
+        let peer = UnixDatagram::bind(&w.endpoint.peer)?;
+        peer.set_nonblocking(true)?;
+        let mut o = hunt();
+        o["bot"]["health"] = json!(hp);
+        o["bot"]["potions"] = json!(stock);
+        w.observe(o)?;
+        let mut buf = [0; MAX_PACKET];
+        match peer.recv(&mut buf) {
+            Ok(n) => {
+                assert!(expected);
+                assert_eq!(
+                    serde_json::from_slice::<Value>(&buf[..n])?["candidate_id"],
+                    "retreat"
+                );
+            }
+            Err(e) => {
+                assert!(!expected);
+                assert_eq!(e.kind(), std::io::ErrorKind::WouldBlock);
+            }
+        }
+    }
+    Ok(())
+}
