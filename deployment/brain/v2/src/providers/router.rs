@@ -52,7 +52,7 @@ impl Routes {
         }
         let order = &config["decision2"];
         let order_mode = if !order.is_null() {
-            if !config["recording"].is_null() || config["benchmark_supervision"] == true {
+            if !crate::runtime_config::decision2_recording_allowed(config) {
                 return Err("Decision 2 unavailable for benchmarks".into());
             }
             Some(

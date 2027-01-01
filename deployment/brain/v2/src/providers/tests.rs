@@ -639,6 +639,33 @@ fn routes_validate_offered_candidates_and_advisory_guard() {
 }
 
 #[test]
+fn focused_runtime_constructs_the_actual_decision2_router_without_dispatch() {
+    let dir = tempfile::tempdir().unwrap();
+    let credentials = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
+    std::fs::write(
+        credentials.path(),
+        "OPENAI_API_KEY=sk-offline-dummy\nGEMINI_API_KEY=offline-dummy\n",
+    )
+    .unwrap();
+    for mode in ["active", "shadow"] {
+        let mut cfg = crate::runtime_config::validate(json!({
+            "socket_directory":dir.path(),"state_file":dir.path().join("state.db"),
+            "credential_file":credentials.path(),"bots":[7,8],"decision2":{"mode":mode},
+            "awake_autonomy":true,"dynamic_human_party":true,
+            "recording":{"path":dir.path().join("focus.db"),"namespace":"focus","focus_bot":7}
+        }))
+        .unwrap();
+        let build = |config: &Value| Routes::new(config, dir.path(), 1, 1);
+        assert_eq!(build(&cfg).unwrap().orders_mode(), Some(mode));
+        cfg["benchmark_supervision"] = json!(true);
+        assert!(build(&cfg).is_err());
+        cfg["benchmark_supervision"] = json!(false);
+        cfg["recording"]["focus_bot"] = Value::Null;
+        assert!(build(&cfg).is_err());
+    }
+}
+
+#[test]
 fn order_shadow_cannot_override_and_active_needs_authority() {
     let mut db = database();
     let o = snapshot();

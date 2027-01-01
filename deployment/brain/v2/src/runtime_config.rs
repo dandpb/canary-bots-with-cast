@@ -88,6 +88,22 @@ fn monitor(value: &Value) -> Result<Value, String> {
     Ok(c)
 }
 
+// The runtime parser and provider constructor must agree on the recording
+// exception. Full path, roster and manifest checks live in check_recording.
+pub(crate) fn decision2_recording_allowed(c: &Value) -> bool {
+    c["benchmark_supervision"] != true
+        && (c["recording"].is_null()
+            || (c["recording"]["focus_bot"].as_u64().is_some_and(|id| {
+                id > 0
+                    && c["bots"]
+                        .as_array()
+                        .is_some_and(|bots| bots.iter().any(|b| b.as_u64() == Some(id)))
+            }) && c["run_seconds"].is_null()
+                && c["run_cap_nanousd"].is_null()
+                && (c["recording"]["manifests"].is_null()
+                    || c["recording"]["manifests"] == json!([]))))
+}
+
 fn routes(c: &mut Value) -> Result<(), String> {
     for k in ["gateway", "responses_gateway"] {
         if !c[k].is_null() {
@@ -119,8 +135,7 @@ fn routes(c: &mut Value) -> Result<(), String> {
         choice(&d, "mode", &["shadow", "active"])?;
         let digest = &d["configuration_sha256"];
         if !(direct && digest.is_null() || decisions && pin(digest, 64))
-            || (!c["recording"].is_null() && c["recording"]["focus_bot"].is_null())
-            || c["benchmark_supervision"] == true
+            || !decision2_recording_allowed(c)
         {
             return Err(
                 "Decision 2 requires direct SDKs or pinned LiteLLM Decisions outside benchmarks"
@@ -172,13 +187,8 @@ fn check_recording(c: &mut Value, bots: &HashSet<u64>) -> Result<(), String> {
         return Ok(());
     }
     let mut rec = crate::recording::configuration(&c["recording"])?;
-    if let Some(focus) = rec["focus_bot"].as_u64() {
-        if !bots.contains(&focus)
-            || supervised
-            || !c["run_seconds"].is_null()
-            || !c["run_cap_nanousd"].is_null()
-            || c["decision2"].is_null()
-        {
+    if rec["focus_bot"].is_u64() {
+        if c["decision2"].is_null() || !decision2_recording_allowed(c) {
             return Err(
                 "focused recording requires a pinned Decision 2 bot outside experiments".into(),
             );
