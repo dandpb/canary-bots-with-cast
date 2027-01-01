@@ -49,7 +49,8 @@ pub(super) fn archive(
 impl Worker {
     // A durable proposal survives process restarts, but its prior authority
     // does not. Without a matching active observation only ask for the receipt.
-    fn can_retry(&self, intent: &Value) -> bool {
+    fn can_retry(&self, pending: &Value) -> bool {
+        let intent = &pending["intent"];
         if !self.active() || self.cfg["provider"] == "native" {
             return false;
         }
@@ -60,6 +61,16 @@ impl Worker {
         let o = &live.snapshot;
         let party = leader(o) > 0;
         let solo = o["autonomous"] == true && o["party"].is_null();
+        if solo
+            && intent["candidate_id"] == "retreat"
+            && pending["retry_retreat"] != true
+            && !self
+                .supervisor()
+                .offers(o, false)
+                .is_ok_and(|s| offered(&s, "retreat"))
+        {
+            return false;
+        }
         if travel::destination(text(&intent["candidate_id"])).is_some()
             && (!solo
                 || live.awake
@@ -105,7 +116,7 @@ impl Worker {
                 && attempts < 3
                 && now < pending["local_expires_at"].as_f64().unwrap_or_default()
                 && intent["action_id"] == key
-                && self.can_retry(intent)
+                && self.can_retry(&pending)
             {
                 self.send_pending(intent);
                 pending["attempts"] = json!(attempts + 1);
@@ -272,6 +283,9 @@ impl Worker {
             let latest = &self.live[&b].snapshot;
             if candidate == "retreat" && latest["autonomous"] == true && latest["party"].is_null() {
                 record["retreat_from"] = latest["bot"]["position"].clone();
+                if q.operator.is_some_and(|r| r.retry_retreat) {
+                    record["retry_retreat"] = json!(true);
+                }
             }
             put(&tx, "pending", &a, &record)?;
             if q.awake.is_some() {
@@ -511,12 +525,12 @@ mod tests {
         })
     }
 
-    #[test]
-    fn short_retreat_does_not_recall_idle_walkers_back_at_their_departure() -> Result<()> {
-        let root = tempfile::tempdir()?;
-        let mut w = fixture(root.path())?;
-        let peer = UnixDatagram::bind(&w.endpoint.peer)?;
-        peer.set_nonblocking(true)?;
+    fn return_home(
+        w: &mut Worker,
+        peer: &UnixDatagram,
+        town: Option<u32>,
+        elapsed: f64,
+    ) -> Result<Value> {
         let mut o = json!({
             "version":1, "type":"observation", "world":"local","mode":"active",
             "autonomous":true,"party":null,"lease":"solo","sequence":1,"objective_generation":1,
@@ -528,6 +542,9 @@ mod tests {
                        {"id":"hold","action":"hold","description":"hold","ttl_ms":1500},
                        {"id":"retreat","action":"retreat","description":"home","ttl_ms":1500}]
         });
+        if let Some(town) = town {
+            o["bot"]["town_id"] = json!(town);
+        }
         let mut buf = [0; MAX_PACKET];
         w.observe(o.clone())?;
         let n = peer.recv(&mut buf)?;
@@ -542,10 +559,104 @@ mod tests {
         o["sequence"] = json!(2);
         w.observe(o.clone())?;
         w.outcome(json!({"bot_id":7,"world":"local","action_id":first["action_id"],"status":"completed",
-            "reason":"temple_reached","metrics":{"retreat_arrived":1,"retreat_protected":1,"elapsed_seconds":5.106,
+            "reason":"temple_reached","metrics":{"retreat_arrived":1,"retreat_protected":1,"elapsed_seconds":elapsed,
             "retreat_x":103,"retreat_y":100,"retreat_z":7,"temple_x":100,"temple_y":100,"temple_z":7}}))?;
         o["bot"]["objective_running"] = json!(false);
         o["bot"]["objective"] = json!("follow");
+        Ok(o)
+    }
+
+    #[test]
+    fn thais_idle_walk_sends_nothing_but_danger_still_authorizes_a_retreat() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let mut w = fixture(root.path())?;
+        let peer = UnixDatagram::bind(&w.endpoint.peer)?;
+        peer.set_nonblocking(true)?;
+        let mut o = return_home(&mut w, &peer, Some(8), 13.512)?;
+        let mut buf = [0; MAX_PACKET];
+        o["sequence"] = json!(3);
+        o["bot"]["position"] = json!([85, 94, 6]);
+        w.live.get_mut(&7).unwrap().decision.as_mut().unwrap().1 -= 2.;
+        w.observe(o.clone())?;
+        assert_eq!(
+            peer.recv(&mut buf).unwrap_err().kind(),
+            std::io::ErrorKind::WouldBlock
+        );
+        // A drop from 80% to 79% stays in the same health bucket.
+        o["sequence"] = json!(4);
+        o["bot"]["health"] = json!(79);
+        w.live.get_mut(&7).unwrap().decision.as_mut().unwrap().1 -= 2.;
+        w.observe(o.clone())?;
+        let n = peer.recv(&mut buf)?;
+        let intent: Value = serde_json::from_slice(&buf[..n])?;
+        assert_eq!(intent["candidate_id"], "retreat");
+        let key = text(&intent["action_id"]);
+        let mut pending = get::<Value>(&w.db, "pending", key)?.unwrap();
+        pending["at"] = json!(mono() - 0.6);
+        put(&w.db, "pending", key, &pending)?;
+        o["sequence"] = json!(5);
+        o["bot"]["health"] = json!(80);
+        w.observe(o)?;
+        w.reconcile()?;
+        let n = peer.recv(&mut buf)?;
+        let query: Value = serde_json::from_slice(&buf[..n])?;
+        assert_eq!(query["type"], "query");
+        assert_eq!(query["action_id"], key);
+        Ok(())
+    }
+
+    #[test]
+    fn thais_idle_walk_blocks_a_late_decision_but_keeps_manual_retry() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let mut w = fixture(root.path())?;
+        let peer = UnixDatagram::bind(&w.endpoint.peer)?;
+        peer.set_nonblocking(true)?;
+        let mut o = return_home(&mut w, &peer, Some(8), 14.)?;
+        o["sequence"] = json!(3);
+        o["bot"]["position"] = json!([85, 94, 6]);
+        w.observe(o.clone())?;
+        let mut stale = o.clone();
+        stale["bot"]["health"] = json!(79);
+        let result = w.apply(Proposal {
+            snapshot: &stale,
+            decision_id: None,
+            candidate: "retreat",
+            source: "model",
+            selection: Value::Null,
+            tool: Value::Null,
+            operator: None,
+            awake: Some(false),
+        })?;
+        assert_eq!(result["reason"], "blocked_by_supervision");
+        let supervision::Decision::Send(req) =
+            w.supervisor().command(7, "retreat", &Value::Null)?
+        else {
+            panic!()
+        };
+        assert_eq!(w.intervene(req)?["status"], "requested");
+        let mut buf = [0; MAX_PACKET];
+        let n = peer.recv(&mut buf)?;
+        let intent: Value = serde_json::from_slice(&buf[..n])?;
+        assert_eq!(intent["candidate_id"], "retreat");
+        assert!(intent.get("retry_retreat").is_none());
+        let key = text(&intent["action_id"]);
+        let mut pending = get::<Value>(&w.db, "pending", key)?.unwrap();
+        pending["at"] = json!(mono() - 0.6);
+        put(&w.db, "pending", key, &pending)?;
+        w.reconcile()?;
+        let n = peer.recv(&mut buf)?;
+        assert_eq!(serde_json::from_slice::<Value>(&buf[..n])?, intent);
+        Ok(())
+    }
+
+    #[test]
+    fn short_retreat_does_not_recall_idle_walkers_back_at_their_departure() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let mut w = fixture(root.path())?;
+        let peer = UnixDatagram::bind(&w.endpoint.peer)?;
+        peer.set_nonblocking(true)?;
+        let mut o = return_home(&mut w, &peer, None, 5.106)?;
+        let mut buf = [0; MAX_PACKET];
         // Krailos idle walk crossed the six-tile radius at (-7, +5).
         for (sequence, position) in [(3, [104, 100, 7]), (4, [93, 105, 7]), (5, [90, 105, 7])] {
             o["bot"]["position"] = json!(position);
