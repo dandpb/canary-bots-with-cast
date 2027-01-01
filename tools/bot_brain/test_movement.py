@@ -23,6 +23,9 @@ routes = protocol[protocol.index("struct RetreatWaypoint {"):protocol.index("str
 source = r'''
 #include <algorithm>
 #include <array>
+#include <queue>
+#include <limits>
+#include <functional>
 #include <optional>
 #include <vector>
 #include <cassert>
@@ -212,6 +215,20 @@ void testPatrolRope(){
 }
 int main(){
  // The eighth Venore crossing can stall with a nonempty walk queue.
+ // A script picked downstairs must be discarded if the player appears
+ // at origin seven before the next movement tick.
+ {
+  BotEngine e;BotState b;auto& s=e.runtime.sessions.at(1);
+  constexpr Position home{32957,32076,7};
+  nowMs=6000;s.started=nowMs;s.retreatScript=402;s.retreatLimit=1;s_plannerStuck.clear();
+  b.currentPos={33067,32167,7};b.player->position={33073,32173,4};
+  assert(e.brainPartyMove(b,home));assert(!s.summit.active && s.retreatScript==402);
+  b.currentPos=b.player->position;
+  assert(e.brainPartyMove(b,home));
+  assert(s.summit.active && !s.summit.step && !s.retreatScript && !s.retreatLimit);
+  assert(e.destination.x==33074 && e.destination.y==32169 && e.replans==1);
+  nowMs+=600;assert(e.brainPartyMove(b,home));assert(e.replans==1);
+ }
  // A deferred search grants no attack, and retries never renew the deadline.
  {
   BotEngine e;BotState b;auto& s=e.runtime.sessions.at(1);

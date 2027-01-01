@@ -440,6 +440,8 @@ compile_commands.json
 !/tools/bot_brain/test_reload_progress.py
 !/tools/bot_brain/test_reload_quests.py
 !/tools/bot_brain/test_movement.py
+!/tools/bot_brain/venore_pressure.lua
+!/tools/bot_brain/test_venore_pressure.lua
 !/tools/bot_brain/test_planner_progress.py
 !/tools/bot_brain/test_door_search.py
 !/tools/bot_brain/test_direct_trace.py

@@ -12,6 +12,9 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <functional>
+#include <queue>
+#include <utility>
 #include <optional>
 #include <string>
 #include <unordered_map>
@@ -404,6 +407,66 @@ namespace botbrain {
 			}
 		}
 		return false;
+	}
+
+	// Diagnose a confirmed obstruction on the ridge. A passage may bend
+	// away from the crossing or have more than one occupant in a row.
+	enum class RidgeTile { Closed, Free, Hostile };
+	struct RidgePlan {
+		RetreatWaypoint approach, blocker;
+	};
+
+	template <typename Inspect>
+	std::optional<RidgePlan> ridgePlan(const RetreatWaypoint &at, const RetreatWaypoint &exit, Inspect inspect) {
+		constexpr int radius = 16, width = 2 * radius + 1, cells = width * width;
+		if (at.z != exit.z || routeDistance(at, exit) > radius || routeDistance(at, exit) < 2) return std::nullopt;
+		const auto point = [&](int i) {
+			return RetreatWaypoint { uint16_t(at.x + i % width - radius), uint16_t(at.y + i / width - radius), at.z };
+		};
+		// One hostile costs more than any simple walk. Compare alternative
+		// passages before selecting the first blocker on the cheapest one.
+		using Entry = std::pair<int, int>;
+		std::priority_queue<Entry, std::vector<Entry>, std::greater<Entry>> open;
+		std::array<int, cells> cost;
+		cost.fill(std::numeric_limits<int>::max());
+		std::array<int, cells> parent {};
+		std::array<RidgeTile, cells> kind {};
+		constexpr int start = cells / 2;
+		cost[start] = 0;
+		open.emplace(0, start);
+		while (!open.empty()) {
+			const auto [length, current] = open.top();
+			open.pop();
+			if (length != cost[current]) continue;
+			const auto p = point(current);
+			// Stop beside the transition. Native movement owns the final step.
+			if (routeDistance(p, exit) == 1) {
+				RidgePlan result { p, {} };
+				for (int i = current; i != start; i = parent[i]) {
+					if (kind[i] == RidgeTile::Hostile) {
+						result = { point(parent[i]), point(i) };
+					}
+				}
+				return result;
+			}
+			for (int dy = -1; dy <= 1; ++dy) {
+				for (int dx = -1; dx <= 1; ++dx) {
+					const int x = current % width + dx, y = current / width + dy;
+					if (x < 0 || y < 0 || x >= width || y >= width) continue;
+					const int i = y * width + x;
+					if (cost[i] == std::numeric_limits<int>::max()) {
+						kind[i] = inspect(point(i));
+						if (kind[i] == RidgeTile::Closed) cost[i] = -1;
+					}
+					const int next = length + 1 + (kind[i] == RidgeTile::Hostile ? cells : 0);
+					if (next >= cost[i]) continue;
+					parent[i] = current;
+					cost[i] = next;
+					open.emplace(next, i);
+				}
+			}
+		}
+		return std::nullopt;
 	}
 
 	// A solo return from the western summit must climb before it can descend.

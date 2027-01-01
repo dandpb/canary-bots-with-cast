@@ -873,3 +873,43 @@ TEST(BotBrainProtocol, PotionMustNotDelayAnUrgentSpell) {
 	EXPECT_FALSE(danger.hold);
 	EXPECT_TRUE(w.observe(1400, 52, 60, 100, 1000, true, false).hold);
 }
+
+TEST(BotBrainProtocol, RidgeCanBacktrackFiveTilesAndApproachTheFirstBlocker) {
+	using namespace botbrain;
+	const RetreatWaypoint start { 33089, 32147, 7 }, goal { 33098, 32138, 7 };
+	int hostiles = 2, visits = 0;
+	bool alternate = false, sealed = false;
+	const auto inspect = [&](const RetreatWaypoint &p) {
+		++visits;
+		if (alternate && p.y == 32147 && p.x > start.x && p.x < goal.x) return RidgeTile::Free;
+		if (p.x == start.x && p.y > start.y && p.y <= 32152) {
+			if (sealed && p.y == 32150) return RidgeTile::Closed;
+			return p.y <= start.y + hostiles ? RidgeTile::Hostile : RidgeTile::Free;
+		}
+		if (p.y == 32152 && p.x > start.x && p.x <= goal.x) return RidgeTile::Free;
+		if (p.x == goal.x && p.y > goal.y && p.y < 32152) return RidgeTile::Free;
+		return RidgeTile::Closed;
+	};
+	const auto plan = ridgePlan(start, goal, inspect);
+	ASSERT_TRUE(plan);
+	EXPECT_EQ(plan->blocker.x, start.x);
+	EXPECT_EQ(plan->blocker.y, 32148);
+	EXPECT_EQ(routeDistance(plan->approach, start), 0);
+	EXPECT_LE(visits, 1089);
+	EXPECT_GT(routeDistance(plan->blocker, goal), routeDistance(start, goal));
+	auto approach = ridgePlan({ 33088, 32146, 7 }, goal, [&](const auto &p) {
+		return routeDistance(start, p) == 0 ? RidgeTile::Free : inspect(p);
+	});
+	ASSERT_TRUE(approach);
+	EXPECT_EQ(routeDistance(approach->approach, start), 0);
+	EXPECT_EQ(approach->blocker.y, 32148);
+	sealed = true;
+	EXPECT_FALSE(ridgePlan(start, goal, inspect));
+	sealed = false;
+	alternate = true;
+	const auto detour = ridgePlan(start, goal, inspect);
+	ASSERT_TRUE(detour);
+	EXPECT_EQ(detour->blocker.x, 0);
+	EXPECT_FALSE(ridgePlan(start, { goal.x, goal.y, 6 }, inspect));
+	EXPECT_FALSE(ridgePlan(start, { 33106, goal.y, 7 }, inspect));
+}

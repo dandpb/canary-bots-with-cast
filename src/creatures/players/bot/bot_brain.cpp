@@ -1572,6 +1572,21 @@ bool BotEngine::brainPartyMove(BotState &bot, const Position &leaderPosition) {
 			// Don't re-route a solo explorer that arrived within the acknowledgement window.
 			if (solo) return true;
 		}
+		// The player can move between admission and execution. A scripted
+		// route from another floor must never steer an explorer off this summit.
+		if (soloRetreat && !session.summit.active && session.summit.step == 0
+		    && session.farmine.stage == botbrain::FarmineReturn::Stage::None
+		    && botbrain::SummitReturn::admits({ at.x, at.y, at.z }, { leaderPosition.x, leaderPosition.y, leaderPosition.z })) {
+			if (bot.currentPos != at) return true;
+			plannerReplan(bot, player);
+			session.patrolRope.reset();
+			session.retreatExit = {};
+			session.retreatProgress = {};
+			session.retreatScript = 0;
+			session.retreatWaypoint = session.retreatLimit = 0;
+			session.summit.active = true;
+			castLog(bot, "BRAIN: summit reselected from live position");
+		}
 		if (soloRetreat && session.summit.active) {
 			using Point = botbrain::RetreatWaypoint;
 			struct Crossing {

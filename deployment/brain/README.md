@@ -215,7 +215,12 @@ effect without rebuilding or restarting either process.
   bot discards a stale walk and asks the budgeted wide search for a route
   or a closer approach. A deferred search cannot justify attacking an
   obstacle. Only a confirmed obstruction can trigger a check for a hostile
-  occupying a forward square. If none qualifies, the bot can target an
+  occupying a forward square. At the eighth crossing, a confirmed block
+  within 16 squares triggers a bounded search for the approach to the
+  exit. The search prefers free corridors and otherwise minimizes hostile
+  blockers before walking distance. The bot asks native movement to reach
+  the last free square or attacks the first adjacent hostile. No creature
+  is ignored during movement. Look for `BLOCKED: ridge`. Elsewhere, if none qualifies, the bot can target an
   adjacent hostile on a lateral or backward step only when its removal
   opens a new exit at least two tiles closer (or reaches the target)
   within a four-tile radius. Look for `BLOCKED: verified lateral exit`. It never walks through the creature. Check `summit probe` for the search result.
@@ -439,7 +444,7 @@ existing route. Budget denial stops the request. The controller and game retain
 authority, freshness and eligibility checks. No autonomous or tactical decisions
 use this classifier. Run `python -m pytest -q tests/test_decision2.py` in this directory.
 
-### Venore stress replay (isolated, before Port Hope integration)
+### Venore stress replay (isolated)
 
 Revision `18e79d426` was compared with the summit route at `f4f6b3c11`
 and worker at `c3034bd77`. Both rounds used an isolated real map and
@@ -454,7 +459,18 @@ These tests simulate engine boundaries and do not replay the live matrix.
 To reproduce the exposure design in a disposable lab, start from an accepted
 solo hunt 403 with a level 161 knight (2,585 HP). In order, use floor 4 at
 x=33072 with y=32170 through 32172, then x=33073 with y=32170 through
-32173. Apply the starting HP before placement and once at placement.
+32173. Historical runs through `9e2bd5111` adjusted HP twice, erasing
+intervening heals while retaining cooldowns. Treat those minima as a
+different protocol. Use `tools/bot_brain/venore_pressure.lua` exclusively
+in an isolated test image. Supply the disposable pilot name, GUID and
+profile in its local configuration. The runner inserts an origin from 1
+to 7 into `qa_pressure(id, origin_id, done)` after autonomous hunt admission.
+One callback places the pilot, verifies the tile, prepares inventory and
+mana, sets HP once and records sample zero. Reject a run with an earlier
+retreat or a heal during setup. Run `lua5.1 tools/bot_brain/test_venore_pressure.lua`
+to exercise both cadences and rejected placements. A solo retreat that
+reaches the western summit before its first crossing rechecks the live
+position and discards an earlier approach from another floor.
 Keep three ramp approaches and the upper landing guarded for 12 seconds.
 Keep native healing and item cooldowns. Apply 12 direct hits even if
 retreat has begun. Regular hits are 200 ms apart. A burst uses 100 ms

@@ -942,6 +942,44 @@ bool BotEngine::tryAttackBlockingMonster(BotState& bot, const Position* toward) 
 		return true;
 	};
 
+	// Only the eighth crossing has this U-shaped pocket. The caller has
+	// already exhausted a wide search. Never spend another wide-search slot.
+	if (toward && *toward == Position(33098, 32138, 7)) {
+		using Cell = botbrain::RidgeTile;
+		auto classify = [&](const botbrain::RetreatWaypoint &p) {
+			const auto tile = g_game().map.getTile(Position(p.x, p.y, p.z));
+			if (!tile || tile->hasFlag(TILESTATE_FLOORCHANGE | TILESTATE_TELEPORT)) return Cell::Closed;
+			if (!tile->getCreatureCount()) {
+				return tile->queryAdd(0, player, 1, FLAG_PATHFINDING) == RETURNVALUE_NOERROR ? Cell::Free : Cell::Closed;
+			}
+			const auto top = tile->getTopCreature();
+			const auto m = top ? top->getMonster() : nullptr;
+			if (tile->getCreatureCount() != 1 || tile->hasFlag(TILESTATE_PROTECTIONZONE)
+			    || !m || !m->isHostile() || m->isSummon() || m->isRemoved() || m->getHealth() <= 0
+			    || tile->queryAdd(0, player, 1, FLAG_PATHFINDING) == RETURNVALUE_NOERROR
+			    || tile->queryAdd(0, player, 1, FLAG_PATHFINDING | FLAG_IGNOREBLOCKCREATURE) != RETURNVALUE_NOERROR) {
+				return Cell::Closed;
+			}
+			return Cell::Hostile;
+		};
+		const auto plan = botbrain::ridgePlan({ pos.x, pos.y, pos.z }, { toward->x, toward->y, toward->z }, classify);
+		if (plan) {
+			const auto &from = plan->approach;
+			const auto &blocker = plan->blocker;
+			castLog(bot, fmt::format("BLOCKED: ridge approach=({}, {}) blocker=({}, {})",
+				from.x, from.y, blocker.x, blocker.y));
+			if (from.x != pos.x || from.y != pos.y) {
+				return goTo(bot, Position(from.x, from.y, from.z), 0);
+			}
+			if (blocker.x && classify(blocker) == Cell::Hostile) {
+				const auto tile = g_game().map.getTile(Position(blocker.x, blocker.y, blocker.z));
+				return attack(tile->getTopCreature()->getMonster());
+			}
+			return false;
+		}
+		castLog(bot, "BLOCKED: ridge no local passage");
+	}
+
 	for (const auto& spec : spectators) {
 		auto monster = spec->getMonster();
 		if (!monster || monster->isRemoved() || monster->getHealth() <= 0) continue;
