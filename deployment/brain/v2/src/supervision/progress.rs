@@ -300,7 +300,9 @@ impl Supervisor<'_> {
                 ((self.at - live.navigation_since).round_ties_even() as i64).into();
             b["diagnosis"] = live.diagnosis(self.at).into();
             b["candidate"] = json!(self.current_candidate(bot, &s["world"])?);
-            b["actions"] = self.offers(s, false)?["actions"].take();
+            // The dashboard presents the explicit operator command, which
+            // can retry a native retreat even when automatic recall is blocked.
+            b["actions"] = self.offers(s, true)?["actions"].take();
             b["avoided"] = self.avoided(s, &state).into();
             b["control"] = state;
             b["history"] = self.samples(bot)?.into();

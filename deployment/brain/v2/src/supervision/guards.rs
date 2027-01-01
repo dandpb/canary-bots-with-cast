@@ -16,6 +16,9 @@ pub(super) fn close(a: &Value, b: &Value) -> bool {
 // edge of a temple. A short walk or a single stair is not a new journey.
 const ARRIVAL_SECONDS: f64 = 45.0;
 const TEMPLE_RADIUS: u32 = 6;
+// Keep a real departure (including a hunt on a deeper floor) eligible.
+// The explorer reports its town while native activities are enabled.
+const LOCAL_WALK_RADIUS: u32 = 60;
 // The game acknowledges even an immediate return after five seconds.
 // Allow a second for tick jitter and four for the next idle departure.
 const SHORT_RETURN_SECONDS: f64 = 6.;
@@ -90,13 +93,33 @@ impl Supervisor<'_> {
             return Ok(false);
         };
         let [tx, ty, tz]: [i32; 3] = serde_json::from_value(arrival["temple"].clone())?;
-        Ok(arrival["world"] == s["world"]
-            && arrival["generation"] == s["objective_generation"]
-            && (0.0..ARRIVAL_SECONDS).contains(&(self.at - number(&arrival["at"])))
-            && ((z.abs_diff(tz) <= 1 && x.abs_diff(tx).max(y.abs_diff(ty)) <= TEMPLE_RADIUS)
+        if arrival["world"] != s["world"] || arrival["generation"] != s["objective_generation"] {
+            return Ok(false);
+        }
+        let age = self.at - number(&arrival["at"]);
+        let distance = x.abs_diff(tx).max(y.abs_diff(ty));
+        let adjacent_floor = z.abs_diff(tz) <= 1;
+        if (0.0..ARRIVAL_SECONDS).contains(&age)
+            && ((adjacent_floor && distance <= TEMPLE_RADIUS)
                 || (z == tz
                     && (arrival["repeated"] == true
-                        || close(&b["position"], &arrival["retreat_from"])))))
+                        || close(&b["position"], &arrival["retreat_from"]))))
+        {
+            return Ok(true);
+        }
+        // Idle walkers can leave the temple radius while waiting for work.
+        // Do not let retreat become the sole automatic choice on that walk.
+        Ok(age >= 0.
+            && adjacent_floor
+            && distance <= LOCAL_WALK_RADIUS
+            && b["town_id"]
+                .as_u64()
+                .is_some_and(|town| town > 0 && arrival["town_id"] == town)
+            && b["objective"] == "follow"
+            && number(&b["potions"]) >= 20.
+            && !s["actions"]
+                .as_array()
+                .is_some_and(|actions| actions.iter().any(|a| a["action"] == "target")))
     }
 
     pub fn offers(&self, s: &Value, retry_retreat: bool) -> Result<Value> {
@@ -302,6 +325,7 @@ impl Supervisor<'_> {
                     &bot.to_string(),
                     &json!({
                         "world": out["world"], "generation": generation,
+                        "town_id": live.snapshot["bot"]["town_id"],
                         "temple": temple, "at": self.at, "repeated": repeated,
                         "retreat_from": short.then_some(&pending["retreat_from"])
                     }),
