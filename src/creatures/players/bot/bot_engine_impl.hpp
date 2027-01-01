@@ -7159,11 +7159,34 @@ private:
 		HuntPhase phase = HuntPhase::PREPARING;
 		int64_t entered = 0;
 		int64_t warned = 0;
+		int64_t lastProgress = 0;
+		size_t furthestWaypoint = 0;
 
 		void observe(const BotState &bot, int64_t now) {
 			if (!entered || script != bot.huntScriptId || huntStart != bot.huntClock.startedAt || phase != bot.huntPhase) {
 				*this = {bot.huntScriptId, bot.huntClock.startedAt, bot.huntPhase, now, 0};
 			}
+		}
+
+		// Only a new high within a lap or the actual lap boundary counts.
+		// The entry waypoint can be nonzero and the bot's lap counter can wrap.
+		void observePatrol(size_t before, size_t after, bool completedLap, int64_t now) {
+			if (before > furthestWaypoint) {
+				furthestWaypoint = before;
+			}
+			if (completedLap || after > furthestWaypoint) {
+				furthestWaypoint = after;
+				lastProgress = now;
+			}
+		}
+
+		bool shouldWarn(int64_t now) {
+			const int64_t since = lastProgress ? lastProgress : entered;
+			if (now - since <= 1800 * 1000LL || now - warned <= 300 * 1000LL) {
+				return false;
+			}
+			warned = now;
+			return true;
 		}
 	};
 	std::unordered_map<uint32_t, VirtualHuntWatch> virtualHuntWatch_;
