@@ -16,6 +16,34 @@ The last two programs print private data including leases. Never forward their o
 
 Direct providers use Rust HTTP clients for OpenAI Decisions and Responses and Google Decisions. Existing reporting labels ending in SDK are retained for comparison with older records. The optional LiteLLM gateway and its plug-in run outside the worker. The image embeds the shared dashboard assets and capture Lua script. Python tests and host operations scripts are outside the image.
 
+## Emergency retreat during a solo hunt
+
+The Rust worker evaluates each eligible game observation before model scheduling and duplicate suppression. This local check covers a living, configured solo explorer running a hunt with an offered retreat and at least one monster within four tiles on the same floor. It excludes ambient awake bots, human parties, manual holds and other objectives. It leaves normal tactical decisions in place when there is no emergency. The native provider has no worker decisions.
+
+The reserve starts at 40% HP. Add five percentage points for two or more
+nearby monsters and ten for zero potions or at most 5% mana. A measured
+loss of at least three points in 100–1000 ms can raise that reserve to
+10 plus the projected loss over 1200 ms rounded up, capped at 75%. A
+heal resets the slope. When the peak ages past 1000 ms, the last two
+observations can still establish a loss within the same time limits.
+Samples above 75% can inform the next observation but cannot start a retreat. Inside the
+reserve the following signals can preempt the hunt.
+
+| Signal | Initial trigger |
+| --- | --- |
+| `critical` | HP at or below 15% |
+| `mana` | Mana at or below 5% and either no potions, or HP at or below 30% with multiple threats |
+| `reserve` | Multiple threats and no potions or very low mana. Also applies between 40% and the reserve if the one-second forecast drops below 40% |
+| `forecast` | A fall of at least three percentage points over 100–1,000 ms projects HP below 10% 1.2 seconds later |
+| `damage` | Loss of at least 8 percentage points with multiple threats or 12 with one, from a recent low-health peak within 1.2 seconds |
+| `sustained` | Still below 40% after 1.8 seconds with multiple threats or 2.4 seconds with one. Low mana or no potions shortens the wait to 1 second. |
+
+These are starting thresholds. Potions are the server's aggregate count. Visible monsters are a proxy for pressure. The forecast extrapolates the net loss since the latest local peak and rounds the 1.2-second loss up. The one-second reserve check rounds down. A partial heal restarts that estimate. Duplicate and out-of-order samples cannot accelerate it. The worker cannot see exact spell availability. This is an exit threshold, never a health floor. A concentrated burst during spell exhaustion can still kill the explorer after a retreat has started. A gap over one second starts a new window. Recovery, loss of eligibility, a floor change, a new lease or a new objective generation clears previous pressure. Session eviction and world changes discard it too.
+
+A local proposal still passes through ordinary admission, pending-intent tracking and game validation. A queued emergency invalidates the older decision ticket. Look for `survival retreat` in the worker log and correlate the proposal with the game outcome. A sent intent alone does not establish success. Check the cancelled hunt, accepted retreat and the final protected `temple_reached` receipt with zero deaths.
+
+Run `cargo test --release --locked survival_` from this directory. The socket tests exercise seven origins and four synthetic profiles with a fake provider. For an isolated server check, start a solo hunt and introduce nearby blockers at 30% HP. Compare ordinary recovery, limited healing, exhausted mana and continuous damage. Preserve healing and movement after the disturbance. Verify the starting observation and record recovery or the final outcome for each run. The Venore summit route requires a game build with the two-stage navigation change.
+
 ## Autonomous travel for a solo explorer
 
 The Rust worker announces `travel_v1` in its heartbeat. The game offers `travel:<town_id>` only to the configured explorer with native fallback enabled. The explorer must be idle and safe at the local temple. A hunt compatible with the explorer's level and vocation keeps the explorer in town even if another player has temporarily claimed the route. A destination needs boat connections and at least one available hunt passing the route checks from its temple.

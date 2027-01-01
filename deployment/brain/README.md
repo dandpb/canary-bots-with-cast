@@ -198,12 +198,50 @@ effect without rebuilding or restarting either process.
   The engine switches the destination to Thais only after observing the
   exact exit. The approach and the entrance step are each attempted once.
   Other transfers and the hunt admission filter are unchanged.
-  A living solo explorer must be observed on the temple floor and within
-  three tiles when the objective is at least five seconds old. A successful
+  A living solo explorer must be observed on a protected tile on the
+  temple floor within three tiles of the center when the objective is at
+  least five seconds old. A successful
   receipt carries `temple_reached`, live and temple coordinates, and separate
   numeric flags for arrival, protection zone and confirmed portal use. The
   monitor counts protected arrivals separately. A party still follows its
   leader and reports `party_rejoined`.
+- **Venore summit retreat**. Only a solo retreat to Venore from the western
+  pocket on floor 4 uses this route. The nearby downstairs tile is behind
+  a wall. The bot first climbs the ramp to floor 3 and descends through
+  four trapdoors. It then follows the ridge across nine more crossings
+  and hands movement back to the normal planner above the city ladder.
+  Each crossing requires the live player to reach the expected floor within
+  one tile of the landing. After three seconds without displacement the
+  bot discards a stale walk and asks the budgeted wide search for a route
+  or a closer approach. A deferred search cannot justify attacking an
+  obstacle. Only a confirmed obstruction can trigger a check for a hostile
+  occupying a forward square. At the eighth crossing, a confirmed block
+  within 16 squares triggers a bounded search for the approach to the
+  exit. The search prefers free corridors and otherwise minimizes hostile
+  blockers before walking distance. The bot asks native movement to reach
+  the last free square or attacks the first adjacent hostile. No creature
+  is ignored during movement. Look for `BLOCKED: ridge`. Elsewhere, if none qualifies, the bot can target an
+  adjacent hostile on a lateral or backward step only when its removal
+  opens a new exit at least two tiles closer (or reaches the target)
+  within a four-tile radius. Look for `BLOCKED: verified lateral exit`. It never walks through the creature. Check `summit probe` for the search result.
+  An unexpected floor ends the attempt. The stationary timeout is 20 seconds
+  for the first five crossings and 40 on the ridge, allowing two 15-second
+  search cooldowns. A `stalled before crossing` index counts completed
+  crossings from zero. Index 7 therefore identifies the eighth crossing.
+  During solo explorer hunts and retreats a potion that raises health to
+  at least 55% can save the healing spell until the next loss, paralysis
+  or potion unlock (one second maximum). A hit projected to leave less than 10% at the next sample overrides that hold. The regular spell can fire up to
+  90% HP if recent damage projects HP at or below the usual threshold in
+  one second plus up to 200 ms while potions are locked. Look for
+  `HEAL: predictive` and `HEAL: reserve`. Mana and cooldowns still apply.
+  Damage faster than both recovery channels can still cross 10% HP.
+  To replay in an isolated server with the matching map, pause an autonomous
+  solo bot whose home is Venore, place it in the western pocket, verify its
+  position and issue one `retreat` from the operator. With verbose logging,
+  check `summit landing` entries 1 through 14, then verify a new
+  `temple_reached` receipt with both `retreat_arrived` and
+  `retreat_protected` set to 1 and zero deaths. Keep the bot under native
+  control throughout the retreat.
 - **Reward-aware hunt hiatus** (`Supervisor.reward_hiatus`): for a solo bot under
   automatic supervision with unfrozen memory, a hunt with at least 8 learned
   samples in the current context and a mean reward `<= 0.25` receives a hiatus
@@ -405,3 +443,79 @@ at least 0.70. Other actions, uncertain answers and proxy failures defer to the
 existing route. Budget denial stops the request. The controller and game retain
 authority, freshness and eligibility checks. No autonomous or tactical decisions
 use this classifier. Run `python -m pytest -q tests/test_decision2.py` in this directory.
+
+### Venore stress replay (isolated)
+
+Revision `18e79d426` was compared with the summit route at `f4f6b3c11`
+and worker at `c3034bd77`. Both rounds used an isolated real map and
+server with a fake general decision provider. No operator selected retreat.
+The matrix is one exposure per origin and profile, not a survival guarantee.
+For a deterministic local regression, run
+`python3 tools/bot_brain/test_navigation_objective.py` with
+`CANARY_TEST_INCLUDE` pointing to the nlohmann include root, then
+`python3 tools/bot_brain/test_movement.py` from the repository root.
+These tests simulate engine boundaries and do not replay the live matrix.
+
+To reproduce the exposure design in a disposable lab, start from an accepted
+solo hunt 403 with a level 161 knight (2,585 HP). In order, use floor 4 at
+x=33072 with y=32170 through 32172, then x=33073 with y=32170 through
+32173. Historical runs through `9e2bd5111` adjusted HP twice, erasing
+intervening heals while retaining cooldowns. Treat those minima as a
+different protocol. Use `tools/bot_brain/venore_pressure.lua` exclusively
+in an isolated test image. Supply the disposable pilot name, GUID and
+profile in its local configuration. The runner inserts an origin from 1
+to 7 into `qa_pressure(id, origin_id, done)` after autonomous hunt admission.
+One callback places the pilot, verifies the tile, prepares inventory and
+mana, sets HP once and records sample zero. Reject a run with an earlier
+retreat or a heal during setup. Run `lua5.1 tools/bot_brain/test_venore_pressure.lua`
+to exercise both cadences and rejected placements. A solo retreat that
+reaches the western summit before its first crossing rechecks the live
+position and discards an earlier approach from another floor.
+Keep three ramp approaches and the upper landing guarded for 12 seconds.
+Keep native healing and item cooldowns. Apply 12 direct hits even if
+retreat has begun. Regular hits are 200 ms apart. A burst uses 100 ms
+intervals up to 600 ms, then 200 ms intervals from 1,400 through 2,400 ms.
+
+| Inventory | Regular profiles (start HP %, damage per hit) | Burst profiles |
+| --- | --- | --- |
+| Empty, both knight potion thresholds zero | 30 with 52, 78 or 104 HP and 55 with 104 HP | 30 or 55 with 104 HP |
+| Empty, automatic replacement enabled | 30 with 52, 78 or 104 HP and 55 with 104 HP | None |
+| 40 potions | 30 with 104 HP | None |
+
+Follow accepted retreats to their terminal receipts. Record no retreat
+separately after 25 seconds. Reset only between exposures. Shop failures
+and contested hunts required fresh copies for unstarted cases. Minimum
+HP is sampled, including pre-heal and pre-potion logs, not continuous.
+
+| Outcome | First round | 18e79d426 |
+| --- | ---: | ---: |
+| Protected arrivals / accepted retreats | 34/37 | 68/69 |
+| Adaptive retreats | 32 | 69 |
+| No retreat in the window | 40 | 8 |
+| Observed HP below 10% | 4 | 5 |
+| Observed deaths | 0 | 0 |
+
+The earlier failures (empty without potions, 78 HP at origin 3 and 104 HP
+at origins 2 and 7) completed all 14 crossings. A different case, 104 HP
+with replacement at origin 4, stopped before crossing eight after 40 seconds
+without displacement. Six consecutive 104 HP hits from 776 HP without
+recovery leave 152 HP. Earlier retreat did not prevent this in four bursts
+and one stocked regular run. Timing and monster behavior varied across runs.
+
+### Recovering the western summit during a solo hunt
+
+An autonomous Venore Coryms hunt (403) displaced onto the western summit
+while approaching its plain first node must go up before descending.
+The server abandons the stale floor plan, follows the same 14 verified
+crossings as a retreat, then descends at the city ladder to rejoin the
+original node. The hunt keeps its action ID, deadline and waypoint. The
+normal follower must still execute the outbound ladder. Parties, later
+waypoints and other scripts do not opt in. Emergency retreat may preempt it.
+
+In an isolated pilot look for `hunt summit recovery`, consecutive observed
+landings 1 through 15, `hunt rejoined` and `hunt resumed` for the same
+action. A retreat or an active hunt alone does not establish recovery.
+Run `python3 tools/bot_brain/test_movement.py` for the movement regression.
+For the paired pressure test set `emptyMana=true` in the disposable fixture
+only. Verify zero mana at tick zero. Regeneration and configured potion
+use remain native. Keep all deaths and early terminations in the denominator.

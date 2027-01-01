@@ -755,3 +755,161 @@ TEST(BotBrainProtocol, FarmineResumesBetweenNodesWithoutAdmittingOtherFloors) {
 	EXPECT_EQ(Route::entry({ 33018, 31556, 5 }, Route::temple, 19), Stage::None);
 	EXPECT_EQ(Route::entry({ 32996, 31550, 5 }, Route::temple, 19), Stage::None);
 }
+
+TEST(BotBrainProtocol, SummitReturnRequiresTheWesternPocketAndVenoreTemple) {
+	using namespace botbrain;
+	const RetreatWaypoint home { 32957, 32076, 7 };
+	size_t admitted = 0;
+	for (uint16_t x = 33069; x <= 33077; ++x) {
+		for (uint16_t y = 32167; y <= 32177; ++y) {
+			if (SummitReturn::admits({ x, y, 4 }, home)) ++admitted;
+		}
+	}
+	EXPECT_EQ(admitted, 15U);
+	EXPECT_TRUE(SummitReturn::admits({ 33071, 32171, 4 }, home));
+	EXPECT_TRUE(SummitReturn::admits({ 33074, 32174, 4 }, home));
+	EXPECT_FALSE(SummitReturn::admits({ 33074, 32169, 4 }, home)); // ramp
+	EXPECT_FALSE(SummitReturn::admits({ 33075, 32170, 4 }, home)); // wall
+	EXPECT_FALSE(SummitReturn::admits({ 33076, 32170, 4 }, home)); // opposite room
+	EXPECT_FALSE(SummitReturn::admits({ 33073, 32171, 3 }, home));
+	EXPECT_FALSE(SummitReturn::admits({ 33073, 32171, 4 }, { 32957, 32076, 6 }));
+	EXPECT_FALSE(SummitReturn::admits({ 33073, 32171, 4 }, { 32958, 32076, 7 }));
+}
+
+TEST(BotBrainProtocol, SummitReturnNeedsRealLandingsBeforeTheHomeLeg) {
+	using namespace botbrain;
+	SummitReturn route;
+	const RetreatWaypoint ramp { 33075, 32169, 3 };
+	const RetreatWaypoint origin { 33073, 32170, 4 };
+	EXPECT_FALSE(route.observe(origin, ramp, 10));
+	// A queued move, an empty queue or a deferred retry leaves the player here.
+	EXPECT_FALSE(route.observe(origin, ramp, 19000));
+	EXPECT_EQ(route.lastProgress, 10);
+	EXPECT_EQ(route.step, 0U);
+	EXPECT_FALSE(route.observe({ 33075, 32174, 3 }, ramp, 19500));
+	EXPECT_TRUE(route.observe(ramp, ramp, 20000));
+	const RetreatWaypoint next { 33075, 32166, 4 };
+	EXPECT_FALSE(route.observe(ramp, next, 20500));
+	EXPECT_TRUE(route.observe(next, next, 21000));
+	EXPECT_TRUE(route.observe({ 33076, 32166, 5 }, { 33076, 32166, 5 }, 22000));
+	EXPECT_TRUE(route.observe({ 33075, 32166, 6 }, { 33075, 32166, 6 }, 23000));
+	EXPECT_LT(route.step, SummitReturn::exitSteps);
+	EXPECT_TRUE(route.observe({ 33074, 32167, 7 }, { 33074, 32167, 7 }, 24000));
+	EXPECT_EQ(route.step, SummitReturn::exitSteps);
+	EXPECT_FALSE(atTemple({ 33074, 32167, 7 }, { 32957, 32076, 7 }, true, true));
+}
+
+TEST(BotBrainProtocol, SoloPotionKeepsTheNextSpellOnlyAfterRecovery) {
+	using botbrain::holdHealAfterPotion;
+	EXPECT_FALSE(holdHealAfterPotion(65, 65, 100, false)); // Mana only.
+	EXPECT_FALSE(holdHealAfterPotion(20, 54, 100, false));
+	EXPECT_TRUE(holdHealAfterPotion(20, 55, 100, false));
+	EXPECT_FALSE(holdHealAfterPotion(20, 85, 100, true));
+	EXPECT_FALSE(holdHealAfterPotion(0, 0, 0, false));
+	EXPECT_TRUE(holdHealAfterPotion(20, INT32_MAX, INT32_MAX, false));
+}
+
+TEST(BotBrainProtocol, SummitProbesCannotAdvanceOrExtendTheDeadline) {
+	using namespace botbrain;
+	for (const auto step : { 5U, 7U }) {
+		SummitReturn route;
+		route.step = step;
+		const RetreatWaypoint start { 33085, 32146, 7 };
+		const RetreatWaypoint exit { 33098, 32137, 6 };
+		EXPECT_FALSE(route.observe(start, exit, 1000));
+		EXPECT_FALSE(route.needsProbe(3999));
+		EXPECT_TRUE(route.needsProbe(4000));
+		route.recordProbe(4000);
+		EXPECT_FALSE(route.needsProbe(6999));
+		EXPECT_TRUE(route.needsProbe(7000));
+		EXPECT_FALSE(route.observe(start, exit, 22000));
+		EXPECT_FALSE(route.expired(22000));
+		route.recordProbe(39000);
+		EXPECT_TRUE(route.expired(41001));
+		EXPECT_EQ(route.step, step);
+		EXPECT_EQ(route.lastProgress, 1000);
+	}
+	SummitReturn route;
+	EXPECT_FALSE(route.observe({ 33072, 32170, 4 }, { 33075, 32169, 3 }, 1000));
+	EXPECT_TRUE(route.expired(21001));
+}
+
+TEST(BotBrainProtocol, RecoveryPreservesAnAvailableSpellUntilDamageOrExpiry) {
+	botbrain::RecoveryWindow w;
+	EXPECT_TRUE(w.observe(1000, 48, 65, 100, 1000, true, false).hold);
+	EXPECT_TRUE(w.observe(1200, 65, 65, 100, 800, false, false).hold);
+	auto hit = w.observe(1400, 61, 61, 100, 600, false, false);
+	EXPECT_FALSE(hit.hold);
+	EXPECT_EQ(hit.predicted, 37);
+	EXPECT_FALSE(w.observe(1600, 61, 61, 100, 400, true, false).hold);
+	EXPECT_FALSE(w.observe(1800, 61, 78, 100, 1000, true, true).hold);
+	EXPECT_EQ(w.observe(2000, 76, 76, 100, 0, false, false).predicted, 66);
+	EXPECT_EQ(w.observe(3400, 60, 60, 100, 0, false, false).predicted, 60);
+	EXPECT_TRUE(w.observe(3600, 53, 55, 100, 2500, true, false).hold);
+	EXPECT_FALSE(w.observe(4600, 55, 55, 100, 1500, false, false).hold);
+	EXPECT_FALSE(w.observe(4800, 20, 54, 100, 1000, true, false).hold);
+	EXPECT_EQ(w.observe(5000, 50, 50, 80, 0, false, false).predicted, 62);
+}
+
+TEST(BotBrainProtocol, LateralBlockerMustOpenANewExit) {
+	using namespace botbrain;
+	const RetreatWaypoint at { 100, 100, 7 }, goal { 110, 100, 7 }, step { 100, 99, 7 };
+	const auto corridor = [](const RetreatWaypoint &p) {
+		return p.y == 98 && p.x >= 100 && p.x <= 102;
+	};
+	EXPECT_TRUE(opensRetreatExit(at, step, goal, corridor));
+	EXPECT_FALSE(opensRetreatExit(at, step, goal, [](auto) { return false; }));
+	EXPECT_FALSE(opensRetreatExit(at, step, goal, [](auto) { return true; }));
+	EXPECT_FALSE(opensRetreatExit(at, step, goal, [&](auto p) { return corridor(p) && p.x < 102; }));
+	EXPECT_FALSE(opensRetreatExit(at, { 100, 98, 7 }, goal, corridor));
+	EXPECT_FALSE(opensRetreatExit(at, step, { 110, 100, 8 }, corridor));
+}
+
+TEST(BotBrainProtocol, PotionMustNotDelayAnUrgentSpell) {
+	botbrain::RecoveryWindow w;
+	w.observe(1000, 85, 85, 100, 0, false, false);
+	auto danger = w.observe(1200, 35, 55, 100, 1000, true, false);
+	EXPECT_EQ(danger.predicted, 0);
+	EXPECT_FALSE(danger.hold);
+	EXPECT_TRUE(w.observe(1400, 52, 60, 100, 1000, true, false).hold);
+}
+
+TEST(BotBrainProtocol, RidgeCanBacktrackFiveTilesAndApproachTheFirstBlocker) {
+	using namespace botbrain;
+	const RetreatWaypoint start { 33089, 32147, 7 }, goal { 33098, 32138, 7 };
+	int hostiles = 2, visits = 0;
+	bool alternate = false, sealed = false;
+	const auto inspect = [&](const RetreatWaypoint &p) {
+		++visits;
+		if (alternate && p.y == 32147 && p.x > start.x && p.x < goal.x) return RidgeTile::Free;
+		if (p.x == start.x && p.y > start.y && p.y <= 32152) {
+			if (sealed && p.y == 32150) return RidgeTile::Closed;
+			return p.y <= start.y + hostiles ? RidgeTile::Hostile : RidgeTile::Free;
+		}
+		if (p.y == 32152 && p.x > start.x && p.x <= goal.x) return RidgeTile::Free;
+		if (p.x == goal.x && p.y > goal.y && p.y < 32152) return RidgeTile::Free;
+		return RidgeTile::Closed;
+	};
+	const auto plan = ridgePlan(start, goal, inspect);
+	ASSERT_TRUE(plan);
+	EXPECT_EQ(plan->blocker.x, start.x);
+	EXPECT_EQ(plan->blocker.y, 32148);
+	EXPECT_EQ(routeDistance(plan->approach, start), 0);
+	EXPECT_LE(visits, 1089);
+	EXPECT_GT(routeDistance(plan->blocker, goal), routeDistance(start, goal));
+	auto approach = ridgePlan({ 33088, 32146, 7 }, goal, [&](const auto &p) {
+		return routeDistance(start, p) == 0 ? RidgeTile::Free : inspect(p);
+	});
+	ASSERT_TRUE(approach);
+	EXPECT_EQ(routeDistance(approach->approach, start), 0);
+	EXPECT_EQ(approach->blocker.y, 32148);
+	sealed = true;
+	EXPECT_FALSE(ridgePlan(start, goal, inspect));
+	sealed = false;
+	alternate = true;
+	const auto detour = ridgePlan(start, goal, inspect);
+	ASSERT_TRUE(detour);
+	EXPECT_EQ(detour->blocker.x, 0);
+	EXPECT_FALSE(ridgePlan(start, { goal.x, goal.y, 6 }, inspect));
+	EXPECT_FALSE(ridgePlan(start, { 33106, goal.y, 7 }, inspect));
+}

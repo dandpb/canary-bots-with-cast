@@ -155,6 +155,10 @@ impl Worker {
         // Deduplicate the admitted actions: the native list can remain
         // unchanged when a safe arrival guard expires or danger returns.
         let offers = self.supervisor().offers(&o, false)?;
+        // Pressure can grow while model offers and HP buckets stay identical.
+        if self.survival(&offers, awake)? {
+            return Ok(());
+        }
         let arrival_hunt = !awake
             && arrival.is_some_and(|a| a.ready(&offers))
             && self.supervisor().state(b)?["automatic"] != false

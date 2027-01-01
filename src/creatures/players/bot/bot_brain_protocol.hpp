@@ -12,6 +12,9 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <functional>
+#include <queue>
+#include <utility>
 #include <optional>
 #include <string>
 #include <unordered_map>
@@ -314,6 +317,202 @@ namespace botbrain {
 			}
 			if (!deadline || prior != stage) deadline = now + 30000;
 			return stage;
+		}
+	};
+
+	// A successful potion can buy one heal slot (200 ms). Keep a spell
+	// available for a second hit instead of spending both cooldowns at once.
+	inline bool holdHealAfterPotion(int32_t before, int32_t hp, int32_t maximum, bool paralyzed) {
+		return !paralyzed && hp > before && maximum > 0 && int64_t(hp) * 100 >= int64_t(maximum) * 55;
+	}
+
+	// Only a real HP gain can reserve the spell. Keep sampling during the
+	// potion lock. A fresh hit, paralysis or a gap releases the spell now.
+	struct RecoveryWindow {
+		int64_t sampled = 0, holdUntil = 0;
+		int32_t lastHp = 0, lastMax = 0;
+
+		struct Plan {
+			int32_t predicted = 100;
+			bool hold = false;
+		};
+
+		Plan observe(int64_t now, int32_t before, int32_t hp, int32_t maximum,
+		             int64_t potionWait, bool drank, bool paralyzed) {
+			if (hp <= 0 || maximum <= 0) {
+				*this = {};
+				return {};
+			}
+			const auto elapsed = now - sampled;
+			const bool valid = lastMax == maximum && elapsed >= 100 && elapsed <= 1000;
+			const int64_t loss = valid ? std::max<int64_t>(0, int64_t(lastHp) - before) : 0;
+			const auto wait = std::clamp<int64_t>(potionWait, 0, 1000);
+			if (!valid || loss || paralyzed || !wait || int64_t(hp) * 100 < int64_t(maximum) * 55) {
+				holdUntil = 0;
+			}
+			// Never spend the last safe slot waiting for another sample.
+			const auto nextHit = loss ? (loss * 200 + elapsed - 1) / elapsed : 0;
+			if (drank && (hp - nextHit) * 100 >= int64_t(maximum) * 10
+			    && holdHealAfterPotion(before, hp, maximum, paralyzed)) {
+				holdUntil = now + wait;
+			}
+			sampled = now;
+			lastHp = hp;
+			lastMax = maximum;
+			// Project through the next spell interval. Include one sampling
+			// slot while the independent potion action is still locked.
+			const auto horizon = 1000 + std::min<int64_t>(wait, 200);
+			const auto projectedLoss = loss ? (loss * horizon + elapsed - 1) / elapsed : 0;
+			const auto remaining = std::max<int64_t>(0, hp - projectedLoss);
+			const auto predicted = int32_t(std::min<int64_t>(100, remaining * 100 / maximum));
+			return { predicted, now < holdUntil };
+		}
+	};
+
+	// A sideways first step is useful only if removing this one blocker
+	// opens a new local exit. Never treat a queue drain as movement.
+	template <typename CanEnter>
+	bool opensRetreatExit(const RetreatWaypoint &at, const RetreatWaypoint &step,
+	                      const RetreatWaypoint &goal, CanEnter canEnter) {
+		if (at.z != goal.z || at.z != step.z || routeDistance(at, step) != 1) return false;
+		constexpr int radius = 4, width = 2 * radius + 1;
+		std::array<bool, width * width> seen {};
+		std::array<RetreatWaypoint, width * width> queue {};
+		const auto index = [&](int x, int y) {
+			return (y - at.y + radius) * width + x - at.x + radius;
+		};
+		const int distance = routeDistance(at, goal);
+		if (!distance) return false;
+		const int exitDistance = std::max(0, distance - 2);
+		seen[index(at.x, at.y)] = seen[index(step.x, step.y)] = true;
+		// First mark reachable free tiles, then search only the newly
+		// connected component beyond the hostile. At most 81 cells total.
+		for (const auto &seed : { at, step }) {
+			size_t count = 1;
+			queue[0] = seed;
+			for (size_t i = 0; i < count; ++i) {
+				const auto &p = queue[i];
+				if (routeDistance(p, goal) <= exitDistance) return seed.x == step.x && seed.y == step.y;
+				for (int x = p.x - 1; x <= p.x + 1; ++x) {
+					for (int y = p.y - 1; y <= p.y + 1; ++y) {
+						if (x <= 0 || y <= 0 || x > 65535 || y > 65535
+						    || std::abs(x - at.x) > radius || std::abs(y - at.y) > radius) continue;
+						auto &visited = seen[index(x, y)];
+						if (visited) continue;
+						visited = true;
+						const RetreatWaypoint next { uint16_t(x), uint16_t(y), at.z };
+						if (canEnter(next)) queue[count++] = next;
+					}
+				}
+			}
+		}
+		return false;
+	}
+
+	// Diagnose a confirmed obstruction on the ridge. A passage may bend
+	// away from the crossing or have more than one occupant in a row.
+	enum class RidgeTile { Closed, Free, Hostile };
+	struct RidgePlan {
+		RetreatWaypoint approach, blocker;
+	};
+
+	template <typename Inspect>
+	std::optional<RidgePlan> ridgePlan(const RetreatWaypoint &at, const RetreatWaypoint &exit, Inspect inspect) {
+		constexpr int radius = 16, width = 2 * radius + 1, cells = width * width;
+		if (at.z != exit.z || routeDistance(at, exit) > radius || routeDistance(at, exit) < 2) return std::nullopt;
+		const auto point = [&](int i) {
+			return RetreatWaypoint { uint16_t(at.x + i % width - radius), uint16_t(at.y + i / width - radius), at.z };
+		};
+		// One hostile costs more than any simple walk. Compare alternative
+		// passages before selecting the first blocker on the cheapest one.
+		using Entry = std::pair<int, int>;
+		std::priority_queue<Entry, std::vector<Entry>, std::greater<Entry>> open;
+		std::array<int, cells> cost;
+		cost.fill(std::numeric_limits<int>::max());
+		std::array<int, cells> parent {};
+		std::array<RidgeTile, cells> kind {};
+		constexpr int start = cells / 2;
+		cost[start] = 0;
+		open.emplace(0, start);
+		while (!open.empty()) {
+			const auto [length, current] = open.top();
+			open.pop();
+			if (length != cost[current]) continue;
+			const auto p = point(current);
+			// Stop beside the transition. Native movement owns the final step.
+			if (routeDistance(p, exit) == 1) {
+				RidgePlan result { p, {} };
+				for (int i = current; i != start; i = parent[i]) {
+					if (kind[i] == RidgeTile::Hostile) {
+						result = { point(parent[i]), point(i) };
+					}
+				}
+				return result;
+			}
+			for (int dy = -1; dy <= 1; ++dy) {
+				for (int dx = -1; dx <= 1; ++dx) {
+					const int x = current % width + dx, y = current / width + dy;
+					if (x < 0 || y < 0 || x >= width || y >= width) continue;
+					const int i = y * width + x;
+					if (cost[i] == std::numeric_limits<int>::max()) {
+						kind[i] = inspect(point(i));
+						if (kind[i] == RidgeTile::Closed) cost[i] = -1;
+					}
+					const int next = length + 1 + (kind[i] == RidgeTile::Hostile ? cells : 0);
+					if (next >= cost[i]) continue;
+					parent[i] = current;
+					cost[i] = next;
+					open.emplace(next, i);
+				}
+			}
+		}
+		return std::nullopt;
+	}
+
+	// A solo return from the western summit must climb before it can descend.
+	// Track confirmed landings, never elapsed waypoints or drained walk queues.
+	struct SummitReturn {
+		static constexpr size_t exitSteps = 5;
+		size_t step = 0;
+		bool active = false;
+		int64_t lastProgress = 0;
+		RetreatWaypoint last {};
+		int64_t nextProbe = 0;
+
+		// Beyond the summit, leave room for two retries of the shared wide
+		// search (15 s cooldown). Never renew the deadline by starting a walk.
+		bool expired(int64_t now) const {
+			return now - lastProgress > (step < exitSteps ? 20000 : 40000);
+		}
+
+		bool needsProbe(int64_t now) const {
+			return now - lastProgress >= 3000 && now >= nextProbe;
+		}
+
+		void recordProbe(int64_t now) {
+			nextProbe = now + 3000;
+		}
+
+		static bool admits(const RetreatWaypoint &at, const RetreatWaypoint &home) {
+			if (home.x != 32957 || home.y != 32076 || home.z != 7 || at.z != 4) return false;
+			switch (at.x) {
+				case 33071: return at.y >= 32170 && at.y <= 32171;
+				case 33072: return at.y >= 32170 && at.y <= 32172;
+				case 33073: return at.y >= 32169 && at.y <= 32173;
+				case 33074: return at.y >= 32170 && at.y <= 32174;
+				default: return false;
+			}
+		}
+
+		bool observe(const RetreatWaypoint &at, const RetreatWaypoint &landing, int64_t now) {
+			if (last.z != at.z || routeDistance(last, at) != 0) {
+				lastProgress = now;
+				nextProbe = 0;
+				last = at;
+			}
+			if (at.z != landing.z || routeDistance(at, landing) > 1) return false;
+			++step;
+			return true;
 		}
 	};
 

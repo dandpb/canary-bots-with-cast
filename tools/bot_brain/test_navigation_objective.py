@@ -126,7 +126,7 @@ std::unordered_map<uint32_t,ZPlannedHop> s_plannedFc;
 std::unordered_map<uint64_t,int64_t> s_zPortalBlacklist;
 std::unordered_set<uint32_t> s_plannerForceFresh;
 bool zGraphReady_=false;
-struct Town { uint32_t id; Position getTemplePosition() { return id==15 ? Position{32594,32745,7} : Position{32369,32241,7}; } };
+struct Town { uint32_t id; Position getTemplePosition() { return id==9 ? Position{32957,32076,7} : id==15 ? Position{32594,32745,7} : Position{32369,32241,7}; } };
 struct Towns { std::shared_ptr<Town> getTown(uint32_t id) { return std::make_shared<Town>(id); } };
 struct FakeGame {
  struct Map { Towns towns; } map;
@@ -136,6 +136,7 @@ FakeGame& g_game() { static FakeGame game;return game; }
 namespace botbrain {
  struct Session {
   FarmineReturn farmine;
+  SummitReturn summit;
   std::optional<PatrolRope> patrolRope;
   std::unordered_map<std::string,Json> outcomes;std::deque<Json> offers;
   std::string actionId,action="follow";int64_t started=0,targetUntil=0,lastMove=0;
@@ -221,7 +222,7 @@ source += r"""
  bool brainOwns(uint32_t) { return owned; }
  Json observeBrain(BotState&) { return current; }
  uint32_t brainPotions(const std::shared_ptr<Player>&) { return 40; }
- uint32_t findNearestTown(Position) { return 8; }
+ uint32_t findNearestTown(Position p) { return p.z==4 && p.x>=33072 && p.x<=33073 ? 9 : 8; }
  void finishBrain(BotState&,const char*,const char*) {}
  bool zPlanNextHop(BotState&,const Position&,ZPlannedHop&) { return false; }
  void startFloorChange(BotState&,bool,const Position&);
@@ -274,7 +275,16 @@ void reset() {
 int main(int argc,char** argv) {
  assert(argc==2);std::string scenario=argv[1];reset();BotEngine engine;
  auto observation=offer(engine);auto& session=engine.brain_->sessions[1];
- if(scenario=="cave378" || scenario=="cave20") {
+ if(scenario=="venore_summit") {
+  for(const Position at:std::array<Position,7>{{{33072,32170,4},{33072,32171,4},{33072,32172,4},
+                                               {33073,32170,4},{33073,32171,4},{33073,32172,4},{33073,32173,4}}}) {
+   BotEngine probe;auto& state=probe.runtime.sessions[1];
+   probe.bot.player->position=at;state.lastHuntScript=403;
+   probe.accept({intent(offer(probe),"retreat")});
+   assert(probe.runtime.channel->sent.back().at("status")=="accepted");
+   assert(state.summit.active && state.summit.step==0 && !state.patrolRope);
+  }
+ } else if(scenario=="cave378" || scenario=="cave20") {
   const auto script=cave(scenario=="cave378" ? 378 : 20);
   huntScripts_={script};zGraphReady_=true;
   size_t lower=0,upper=0;
@@ -285,6 +295,7 @@ int main(int argc,char** argv) {
    probe.accept({intent(o,"retreat")});
    assert(state.home[0]==32594 && state.home[1]==32745 && state.home[2]==7);
    assert(state.retreatScript==script.id && state.retreatWaypoint<state.retreatLimit);
+   assert(!state.summit.active);
    assert(state.patrolRope.has_value()==(step.pos.z==10));
    if(step.pos.z==10) ++lower;else ++upper;
   }
@@ -416,6 +427,7 @@ def cave_data(sid):
 source = source.replace("/* CAVE_DATA */", cave_data(378) + cave_data(20))
 
 scenarios = (
+    "venore_summit",
     "cave378",
     "cave20",
     "cave_guards",

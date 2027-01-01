@@ -13,8 +13,11 @@ root = Path(__file__).resolve().parents[2]
 brain = (root / "src/creatures/players/bot/bot_brain.cpp").read_text()
 nav = (root / "src/creatures/players/bot/bot_nav.cpp").read_text()
 header = (root / "src/creatures/players/bot/bot_engine_impl.hpp").read_text()
-movement = brain[brain.index("bool BotEngine::brainPartyMove("):]
+movement = brain[brain.index("bool BotEngine::hasPlainSummitEntry("):]
 movement = movement[:movement.index('\n\tif (session.action == "resupply")')] + "\nreturn false;\n}\n"
+tick = (root / "src/creatures/players/bot/bot_tick.cpp").read_text()
+start = tick.index("// A pending descent owns")
+pending = tick[start:tick.index("// Handle floor change state machine", start)]
 detector = nav[nav.index("bool BotEngine::plannerWalkBlocked("):]
 detector = detector[:detector.index('// Throw away every cached routing decision')]
 threshold = re.search(r"PLANNER_STUCK_MS\s*=\s*(\d+)", header)[1]
@@ -22,6 +25,10 @@ protocol = (root / "src/creatures/players/bot/bot_brain_protocol.hpp").read_text
 routes = protocol[protocol.index("struct RetreatWaypoint {"):protocol.index("struct RetreatRouteCandidate {")]
 source = r'''
 #include <algorithm>
+#include <array>
+#include <queue>
+#include <limits>
+#include <functional>
 #include <optional>
 #include <vector>
 #include <cassert>
@@ -32,6 +39,9 @@ source = r'''
 #include <string>
 #include <unordered_map>
 ''' + "namespace botbrain {\n" + routes + "}\n" + r'''
+namespace fmt {
+ template<class... Args> std::string format(const char* message, Args&&...) {return message;}
+}
 static int64_t nowMs=1000;
 int64_t botMonoMs(){ return nowMs; }
 int64_t OTSYS_TIME(){ return nowMs; }
@@ -58,16 +68,19 @@ struct Player {
  void setChaseMode(bool){} void setFollowCreature(std::nullptr_t){} void stopEventWalk(){}
  std::shared_ptr<Party> getParty(){return nullptr;}
 };
-struct BotState {uint32_t guid=1,pendingWalkPauseEventId=0;Position currentPos;
+enum class FloorChangeState { NONE, PENDING };
+struct BotState {FloorChangeState fcState=FloorChangeState::NONE; uint32_t guid=1,pendingWalkPauseEventId=0;Position currentPos;
  std::shared_ptr<Player> player=std::make_shared<Player>();
  auto getPlayer(){return player;}
 };
 struct Session {
+ std::array<uint16_t,3> home{32957,32076,7};
  std::string action="retreat",actionId="goal";int64_t started=0,lastMove=0;
  uint32_t retreatScript=0,skipped=0;size_t retreatWaypoint=0,retreatLimit=0;
  std::optional<botbrain::RetreatWaypoint> alternateHome,failedArrival;
- uint32_t lastHuntScript=0;
+ uint32_t lastHuntScript=0,script=0;size_t waypoint=0;
  botbrain::FarmineReturn farmine;
+ botbrain::SummitReturn summit;
  botbrain::RetreatExit retreatExit;
  botbrain::RetreatProgress retreatProgress;
  std::optional<botbrain::PatrolRope> patrolRope;
@@ -75,7 +88,7 @@ struct Session {
 enum class WaypointType { NODE, ROPE };
 struct Waypoint { Position pos; bool isWalkOnFc=false; WaypointType type=WaypointType::NODE;
  uint32_t itemId=0; std::string extraData; };
-struct HuntScript { uint32_t id; std::vector<Waypoint> travelFromWaypoints; };
+struct HuntScript { uint32_t id; std::vector<Waypoint> travelFromWaypoints,travelToWaypoints; };
 struct WaypointFollowConfig { std::string logPrefix; bool trackMovementProgress=false; };
 struct FollowResult { bool inProgress; };
 bool isWalkOnFcTile(Position) { return false; }
@@ -95,6 +108,7 @@ public:
  Runtime runtime;Runtime* brain_=&runtime;int plans=0,replans=0,completed=0;
  std::vector<HuntScript> huntScripts_;
  size_t exposedSteps=0;int blockedPlans=0;Position destination;std::string reason;
+ void resetFloorChange(BotState&){++resets;} int resets=0;
  void clearPlannerWalk(uint32_t){}
  int travelSteps=0,resumes=0,actions=0,radius=-1;
  Waypoint action;std::string status;
@@ -113,11 +127,24 @@ public:
  bool brainOwns(uint32_t){return true;} bool brainSafetyPause(BotState&){return false;}
  void finishBrain(BotState&,const char* result,const char* why){status=result;reason=why;completed++;runtime.sessions[1].actionId.clear();}
  bool planScopedWalk(BotState&,const Position& at,int range){radius=range;destination=at;plans++;return plans>blockedPlans;}
+ int probes=0,attacks=0;
+ bool searched=false;
+ bool goTo(BotState&,const Position& pos,int range){destination=pos;radius=range;return true;}
+ bool goToWide(BotState&,const Position&,int,const char*,bool* ran,botbrain::RetreatPath* status){
+  ++probes;*ran=searched;*status=botbrain::RetreatPath::Blocked;return false;
+ }
+ bool tryAttackBlockingMonster(BotState&,const Position*){++attacks;return true;}
+ bool tryUseLadder(BotState&,const Position& p,bool){destination=p;return true;}
  bool goToWithDoors(BotState&,const Position&,int){plans++;return true;}
  bool tryFollowLeaderTrail(BotState&,std::shared_ptr<Player>){return false;}
  void castLog(BotState&,const std::string&){}
  bool plannerWalkBlocked(BotState&,const std::shared_ptr<Player>&);
  void plannerReplan(BotState&,const std::shared_ptr<Player>& p){replans++;p->listWalkDir.clear();}
+ void pendingDescent(BotState& bot) {
+  auto player=bot.getPlayer();
+''' + pending + r'''
+ }
+ bool hasPlainSummitEntry(uint32_t) const;
  bool brainPartyMove(BotState&,const Position&);
 };
 '''
@@ -198,6 +225,73 @@ void testPatrolRope(){
  }
 }
 int main(){
+ // A displaced solo hunt must recover its first node, not become a retreat.
+ {
+  BotEngine e;BotState b;auto& s=e.runtime.sessions.at(1);
+  constexpr Position home{32957,32076,7},entry{33009,32100,7};
+  s.action="hunt";s.script=403;nowMs=6000;s_plannerStuck.clear();
+  e.huntScripts_={{403,{},{{entry}}}};
+  b.currentPos=b.player->position={33072,32171,4};
+  auto tick=[&]{nowMs+=600;return e.brainPartyMove(b,home);};
+  s.waypoint=1;tick();assert(!s.summit.active);s.waypoint=0;
+  e.runtime.autonomous=0;tick();assert(!s.summit.active);e.runtime.autonomous=1;
+  auto &first=e.huntScripts_[0].travelToWaypoints[0];
+  b.fcState=FloorChangeState::PENDING;
+  first.itemId=123;e.pendingDescent(b);assert(!e.resets && !e.replans);
+  tick();assert(!s.summit.active);first.itemId=0;
+  first.type=WaypointType::ROPE;e.pendingDescent(b);assert(!e.resets);first.type=WaypointType::NODE;
+  first.isWalkOnFc=true;e.pendingDescent(b);assert(!e.resets);first.isWalkOnFc=false;
+  first.extraData="use";e.pendingDescent(b);assert(!e.resets);first.extraData.clear();
+  e.pendingDescent(b);assert(e.resets==1 && e.replans==1);
+  b.fcState=FloorChangeState::NONE;e.resets=e.replans=0;
+  first.pos.x++;tick();assert(!s.summit.active);first.pos=entry;
+  b.player->listWalkDir={1,1};tick();
+  assert(s.summit.active && !s.summit.step && e.resets==1 && b.player->listWalkDir.empty());
+  assert(e.destination==Position(33074,32169,4));
+  b.currentPos={33075,32169,3};tick();assert(!s.summit.step);
+  for(Position at : std::vector<Position>{{33075,32169,3},{33075,32166,4},{33076,32166,5},
+      {33075,32166,6},{33074,32167,7},{33061,32167,6},{33076,32155,7},{33098,32137,6},
+      {33099,32134,7},{33101,32120,6},{33098,32108,7},{33100,32104,6},{33099,32084,7},
+      {33032,32097,6}}){
+   b.currentPos=b.player->position=at;assert(tick() && s.summit.active && !s.waypoint);
+  }
+  tick();assert(e.destination==Position(33009,32100,6));
+  b.currentPos=b.player->position=entry;tick();
+  assert(!s.summit.active && s.summit.step==15 && !s.waypoint && s.actionId=="goal" && !e.completed);
+ }
+
+ // The eighth Venore crossing can stall with a nonempty walk queue.
+ // A script picked downstairs must be discarded if the player appears
+ // at origin seven before the next movement tick.
+ {
+  BotEngine e;BotState b;auto& s=e.runtime.sessions.at(1);
+  constexpr Position home{32957,32076,7};
+  nowMs=6000;s.started=nowMs;s.retreatScript=402;s.retreatLimit=1;s_plannerStuck.clear();
+  b.currentPos={33067,32167,7};b.player->position={33073,32173,4};
+  assert(e.brainPartyMove(b,home));assert(!s.summit.active && s.retreatScript==402);
+  b.currentPos=b.player->position;
+  assert(e.brainPartyMove(b,home));
+  assert(s.summit.active && !s.summit.step && !s.retreatScript && !s.retreatLimit);
+  assert(e.destination.x==33074 && e.destination.y==32169 && e.replans==1);
+  nowMs+=600;assert(e.brainPartyMove(b,home));assert(e.replans==1);
+ }
+ // A deferred search grants no attack, and retries never renew the deadline.
+ {
+  BotEngine e;BotState b;auto& s=e.runtime.sessions.at(1);
+  constexpr Position home{32957,32076,7};
+  nowMs=6000;s.started=nowMs;s_plannerStuck.clear();
+  s.summit.active=true;s.summit.step=7;
+  b.currentPos=b.player->position={33084,32141,7};b.player->tile.protectedZone=false;
+  auto tick=[&](int delay){nowMs+=delay;assert(e.brainPartyMove(b,home));};
+  tick(0);b.player->listWalkDir={1,1};tick(2999);
+  assert(!e.probes && !e.attacks);
+  b.player->listWalkDir.pop_front();tick(1);
+  assert(e.probes==1 && !e.attacks && e.replans==1 && s.summit.step==7);
+  e.searched=true;tick(3000);
+  assert(e.probes==2 && e.attacks==1 && s.summit.step==7);
+  tick(34001);
+  assert(e.completed==1 && e.status=="failed" && e.reason=="return_route_unavailable");
+ }
  testPatrolRope();
  Position home{30,30,6};
  {BotEngine e;BotState b;b.player->listWalkDir={1,1};s_plannerStuck.clear();nowMs=1000;
@@ -240,7 +334,7 @@ int main(){
   const auto first=e.destination;assert(e.plans==2 && e.completed==0);
   nowMs+=500;e.brainPartyMove(b,home);
   assert(first!=e.destination && e.plans==3 && e.completed==1 && e.reason=="return_route_unavailable");}
- std::cout<<"PASS: patrol rope waits for verified landing, blocked walk recovers, progressing walk and pending pause wait, arrival stops movement\n";
+ std::cout<<"PASS: summit retry respects budget and expiry, patrol rope waits for verified landing, blocked walk recovers, progressing walk and pending pause wait, arrival stops movement\n";
 }
 '''
 with tempfile.TemporaryDirectory() as directory:

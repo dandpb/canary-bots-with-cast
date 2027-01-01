@@ -4655,6 +4655,7 @@ public:
 	bool tryRetreatExit(BotState &bot);
 	bool brainPartyMove(BotState &bot, const Position &leaderPosition);
 	bool brainOwns(uint32_t guid) const;
+	bool hasPlainSummitEntry(uint32_t scriptId) const;
 	bool brainCanStartSoloObjective(const BotState &bot) const;
 	bool brainHuntReachable(const HuntScript &script, const Position &position, uint32_t guid);
 	uint32_t brainAvailableHunts(BotState &bot);
@@ -4821,7 +4822,7 @@ private:
 	void castSpell(BotState& bot, const std::shared_ptr<Creature>& target);
 	const ResolvedSpell* selectAttackSpell(BotState& bot, const std::shared_ptr<Creature>& target,
 		double* outBestScore = nullptr);
-	void doHealing(BotState& bot);
+	void doHealing(BotState& bot, int32_t predictedPct = 100);
 
 	// AoE spell system
 	// Dynamic spell tables (built at init from server registry + Lua files)

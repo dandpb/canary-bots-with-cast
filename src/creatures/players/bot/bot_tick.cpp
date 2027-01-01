@@ -4392,8 +4392,27 @@ void BotEngine::tick() {
 		if ((bot.tickCounter % TICK_FREQ_HEAL) == 0 && !s_testNoDefense.contains(bot.guid)) {
 			// #187: a potion first (its own exhaust, like a second hotkey), so the heal spell
 			// below can pay with the mana it just gave.
-			maybeNeedPotion(bot);
-			doHealing(bot);
+			const auto healingPlayer = bot.getPlayer();
+			const int32_t hpBefore = healingPlayer ? healingPlayer->getHealth() : 0;
+			const bool drank = maybeNeedPotion(bot);
+			botbrain::RecoveryWindow::Plan plan;
+			if (healingPlayer && brainOwns(bot.guid) && bot.guid == brain_->autonomous) {
+				auto &session = brain_->sessions.at(bot.guid);
+				if (!healingPlayer->getParty() && !session.actionId.empty()
+				    && (session.action == "hunt" || session.action == "retreat")) {
+					const auto clock = OTSYS_TIME();
+					const auto it = s_nextNeedPotionMs.find(bot.guid);
+					const auto wait = std::max<int64_t>(
+					    it == s_nextNeedPotionMs.end() ? 0 : it->second - clock,
+					    healingPlayer->canDoPotionAction() ? 0 : healingPlayer->getNextPotionActionTime());
+					plan = session.recovery.observe(clock, hpBefore, healingPlayer->getHealth(),
+					    healingPlayer->getMaxHealth(), wait, drank, healingPlayer->hasCondition(CONDITION_PARALYZE));
+					if (plan.hold) castLog(bot, "HEAL: reserve spell during potion cooldown");
+				} else {
+					session.recovery = {};
+				}
+			}
+			if (!plan.hold) doHealing(bot, plan.predicted);
 
 			// BOT_SUPPLY_REALISM. Deliberately HERE and not in processBot: processBot
 			// early-returns on the death-pause window, on every floor change, and on the whole
@@ -5120,6 +5139,22 @@ void BotEngine::processBot(BotState& bot) {
 		auto nextTile = g_game().map.getTile(nextPos);
 		if (nextTile && nextTile->hasFlag(TILESTATE_BLOCKPATH)) {
 			Monster::pushItems(nextTile, nextDir);
+		}
+	}
+
+	// A pending descent owns the tick before Brain movement runs. Discard
+	// it on displacement to the western summit, where the exit goes UP.
+	if (bot.fcState != FloorChangeState::NONE && brainOwns(bot.guid)
+	    && brain_->isAutonomous(bot.guid) && !player->getParty()) {
+		const auto &goal = brain_->sessions.at(bot.guid);
+		const auto &at = player->getPosition();
+		if (goal.action == "hunt" && !goal.actionId.empty() && !goal.waypoint
+		    && !goal.summit.step && !goal.summit.active && bot.currentPos == at
+		    && botbrain::SummitReturn::admits({ at.x, at.y, at.z },
+		                                     { goal.home[0], goal.home[1], static_cast<uint8_t>(goal.home[2]) })
+		    && hasPlainSummitEntry(goal.script)) {
+			resetFloorChange(bot);
+			plannerReplan(bot, player);
 		}
 	}
 
