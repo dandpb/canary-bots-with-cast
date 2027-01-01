@@ -172,9 +172,21 @@ impl Routes {
         let Ok(request) = orders(snapshot, text) else {
             return Ok(None);
         };
+        // Use the existing worker event channel. Diagnostics cannot change routing.
+        let trace = |ctx: &mut Context<'_>, status: &str, candidate: Option<&str>| {
+            if !ctx.run_id.is_empty()
+                && let Some(record) = ctx.record.as_mut()
+            {
+                let _ = record(json!({"phase":"decision2","mode":mode,"status":status,
+                    "decision_id":ctx.decision_id,"candidate":candidate,"world":snapshot["world"],
+                    "observation_sequence":snapshot["sequence"]}));
+            }
+        };
+        trace(ctx, "requested", None);
         let data = match provider.send(ctx, request, self.run_cap) {
             Ok(data) => data,
             Err(e) if matches!(e.to_string().as_str(), "budget_exceeded" | "run_exceeded") => {
+                trace(ctx, "budget_exceeded", None);
                 if mode == "active" {
                     return Err(e);
                 }
@@ -182,11 +194,13 @@ impl Routes {
                 return Ok(None);
             }
             Err(_) => {
+                trace(ctx, "unavailable", None);
                 eprintln!("Decision 2 {mode} unavailable");
                 return Ok(None);
             }
         };
         let Some(route) = crate::dialogue::parse(snapshot, text, &data, true) else {
+            trace(ctx, "deferred", None);
             eprintln!("Decision 2 {mode} deferred");
             return Ok(None);
         };
@@ -196,9 +210,11 @@ impl Routes {
             } else {
                 "differ"
             };
+            trace(ctx, verdict, route["candidate_id"].as_str());
             eprintln!("Decision 2 shadow {verdict}");
             return Ok(None);
         }
+        trace(ctx, "proposed", route["candidate_id"].as_str());
         eprintln!("Decision 2 active proposal");
         Ok(Some(route))
     }

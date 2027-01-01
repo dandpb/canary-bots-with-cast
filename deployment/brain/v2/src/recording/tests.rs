@@ -399,3 +399,74 @@ fn storage_limit_and_oversized_payload_are_explicit_gaps() -> Result<()> {
     assert_eq!(r.failure(), Some("recording_gap"));
     Ok(())
 }
+
+#[test]
+fn focused_lifetime_keeps_decision_links_and_excludes_other_bots_and_chat() -> Result<()> {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("focus.db");
+    let cfg = crate::runtime_config::validate(json!({
+        "socket_directory":dir.path(),"state_file":dir.path().join("state.db"),
+        "bots":[7,8],"mode":"active","decision2":{"mode":"active"},
+        "awake_autonomy":true,"dynamic_human_party":true,
+        "recording":{"path":path,"namespace":"focus","focus_bot":7}
+    }))?;
+    let mut r = from_config(&cfg)?.unwrap();
+    let mut snapshot = sample(1, 50);
+    snapshot["nearby"] = json!([{"name":"private"}]);
+    r.observe(&snapshot);
+    snapshot["bot"]["id"] = json!(8);
+    r.observe(&snapshot);
+    assert!(!r.emit(8, "decision", json!({"phase":"foreign"}), None));
+    for (kind, mut data) in [
+        (
+            "decision",
+            json!({"phase":"decision2","mode":"active","status":"proposed","candidate":"hunt:1","decision_id":"d1"}),
+        ),
+        ("proposal", json!({"candidate":"hunt:1","decision_id":"d1"})),
+        (
+            "decision",
+            json!({"phase":"admission","candidate":"hunt:1","decision_id":"d1","action_id":"a1","status":"persisted_for_send"}),
+        ),
+        (
+            "intent",
+            json!({"candidate_id":"hunt:1","action_id":"a1","decision_id":"d1"}),
+        ),
+        (
+            "outcome",
+            json!({"action_id":"a1","status":"failed","reason":"blocked"}),
+        ),
+    ] {
+        data["world"] = json!("test");
+        data["memory"] = json!({"advice":"private"});
+        data["reply"] = json!("private");
+        data["lease"] = json!("private");
+        assert!(r.emit(7, kind, data, None));
+    }
+    assert!(r.close(WAIT));
+    let reader = ReplayReader::open(path)?;
+    let runs = reader.runs(10, None)?;
+    assert_eq!(runs.as_array().unwrap().len(), 1);
+    assert_eq!(runs[0]["manifest"]["participant"], "decision2-focus");
+    let events = reader.all_events("focus:7:life")?;
+    let raw = canonical(&json!(events));
+    for marker in [
+        "private",
+        "nearby",
+        "messages",
+        "lease",
+        "memory",
+        "foreign",
+        "Demonstra",
+    ] {
+        assert!(!raw.contains(marker), "{marker}");
+    }
+    let find = |kind: &str| &events.iter().find(|e| e["kind"] == kind).unwrap()["data"];
+    assert_eq!(find("sample")["mode"], "active");
+    assert_eq!(find("sample")["bot"]["id"], 7);
+    assert_eq!(find("sample")["bot"]["position"], json!([10, 20, 7]));
+    assert_eq!(find("decision")["decision_id"], "d1");
+    assert_eq!(find("intent")["decision_id"], "d1");
+    assert_eq!(find("intent")["action_id"], "a1");
+    assert_eq!(find("outcome")["action_id"], "a1");
+    Ok(())
+}

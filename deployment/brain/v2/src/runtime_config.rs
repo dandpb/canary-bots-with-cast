@@ -119,7 +119,7 @@ fn routes(c: &mut Value) -> Result<(), String> {
         choice(&d, "mode", &["shadow", "active"])?;
         let digest = &d["configuration_sha256"];
         if !(direct && digest.is_null() || decisions && pin(digest, 64))
-            || !c["recording"].is_null()
+            || (!c["recording"].is_null() && c["recording"]["focus_bot"].is_null())
             || c["benchmark_supervision"] == true
         {
             return Err(
@@ -171,10 +171,21 @@ fn check_recording(c: &mut Value, bots: &HashSet<u64>) -> Result<(), String> {
         }
         return Ok(());
     }
-    if c["awake_autonomy"] == true || c["dynamic_human_party"] == true {
+    let mut rec = crate::recording::configuration(&c["recording"])?;
+    if let Some(focus) = rec["focus_bot"].as_u64() {
+        if !bots.contains(&focus)
+            || supervised
+            || !c["run_seconds"].is_null()
+            || !c["run_cap_nanousd"].is_null()
+            || c["decision2"].is_null()
+        {
+            return Err(
+                "focused recording requires a pinned Decision 2 bot outside experiments".into(),
+            );
+        }
+    } else if c["awake_autonomy"] == true || c["dynamic_human_party"] == true {
         return Err("recording incompatible with rotating or dynamic roster".into());
     }
-    let mut rec = crate::recording::configuration(&c["recording"])?;
     normalize_path(&mut rec, "path", true)?;
     let destination = resolved(rec["path"].as_str().ok_or("recording path required")?)?;
     for k in ["state_file", "budget_file"] {

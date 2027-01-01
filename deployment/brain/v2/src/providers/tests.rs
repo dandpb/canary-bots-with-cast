@@ -673,9 +673,35 @@ fn order_shadow_cannot_override_and_active_needs_authority() {
                 .unwrap()
                 .is_none()
         );
+        let mut events = Vec::new();
+        let mut record = |event| {
+            events.push(event);
+            Ok(())
+        };
+        let mut ctx = context(&mut db);
+        ctx.run_id = "focused";
+        ctx.record = Some(&mut record);
         let result = routes
-            .orders_with_previous(&mut context(&mut db), &o, &message, true, Some("hold"))
+            .orders_with_previous(&mut ctx, &o, &message, true, Some("hold"))
             .unwrap();
+        let stages = events
+            .iter()
+            .filter(|e| e["phase"] == "decision2")
+            .collect::<Vec<_>>();
+        assert_eq!(stages.len(), 2);
+        assert_eq!(stages[0]["status"], "requested");
+        assert_eq!(stages[1]["mode"], mode);
+        assert_eq!(stages[1]["decision_id"], "id1");
+        assert_eq!(stages[1]["candidate"], "follow");
+        assert_eq!(
+            stages[1]["status"],
+            if mode == "active" {
+                "proposed"
+            } else {
+                "differ"
+            }
+        );
+        assert!(!json!(stages).to_string().contains("siga"));
         assert_eq!(result.is_some(), mode == "active");
     }
     assert_eq!(totals(&db)["spent"], 400);

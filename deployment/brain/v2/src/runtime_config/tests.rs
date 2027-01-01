@@ -512,3 +512,34 @@ fn bot_status_reads_live_wal_and_closed_state_without_migration() {
     assert_eq!(bytes, fs::read(&file).unwrap());
     assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 2);
 }
+
+#[test]
+fn decision2_focus_requires_a_fixed_bot_outside_benchmarks() {
+    for mode in ["active", "shadow"] {
+        let mut input = fixture();
+        input["decision2"] = json!({"mode":mode});
+        input["bots"] = json!([7, 8, 9]);
+        input["awake_autonomy"] = json!(true);
+        input["dynamic_human_party"] = json!(true);
+        input["recording"] = json!({"path":"/tmp/focus.db","namespace":"focus","focus_bot":7});
+        let normalized = validate(input.clone()).unwrap();
+        assert_eq!(validate(normalized.clone()).unwrap(), normalized);
+        for bad in [json!(10), json!("7"), json!(0), Value::Null] {
+            let mut c = input.clone();
+            c["recording"]["focus_bot"] = bad;
+            assert!(validate(c).is_err());
+        }
+        for (key, value) in [
+            ("run_seconds", json!(120)),
+            ("run_cap_nanousd", json!(100)),
+            ("benchmark_supervision", json!(true)),
+            ("decision2", Value::Null),
+        ] {
+            let mut c = input.clone();
+            c[key] = value;
+            assert!(validate(c).is_err());
+        }
+        input["recording"]["manifests"] = json!([{"bot_id":7,"run_id":"test","lineage":"test"}]);
+        assert!(validate(input).is_err());
+    }
+}
