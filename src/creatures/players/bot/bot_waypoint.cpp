@@ -930,40 +930,49 @@ bool BotEngine::tryAttackBlockingMonster(BotState& bot, const Position* toward) 
 	auto pos = bot.currentPos;
 	auto spectators = Spectators().find<Monster>(pos, false, 1, 1, 1, 1);
 
+	if (toward && (toward->z != pos.z || player->getPosition() != pos)) return false;
+	std::shared_ptr<Monster> lateral;
+	const auto attack = [&](const std::shared_ptr<Monster> &monster) {
+		const auto &step = monster->getPosition();
+		const auto creature = monster->getCreature();
+		player->setAttackedCreature(creature);
+		castLog(bot, fmt::format("BLOCKED: Attacking {} at ({},{},{})",
+			monster->getName(), step.x, step.y, step.z));
+		castSpell(bot, creature);
+		return true;
+	};
+
 	for (const auto& spec : spectators) {
 		auto monster = spec->getMonster();
 		if (!monster || monster->isRemoved() || monster->getHealth() <= 0) continue;
 
+		const auto &step = monster->getPosition();
+		if (step.z != pos.z || Position::getDiagonalDistance(step, pos) > 1) continue;
 		if (toward) {
-			// During a retreat, require a hostile occupying a forward step that
+			// During a retreat, require a hostile occupying a step that
 			// would be traversable if the creature alone were removed.
-			const auto &step = monster->getPosition();
-			if (step.z != pos.z || toward->z != pos.z || !monster->isHostile() || monster->isSummon()
-			    || Position::getDiagonalDistance(step, *toward) >= Position::getDiagonalDistance(pos, *toward)) continue;
+			if (!monster->isHostile() || monster->isSummon() || step == pos) continue;
 			const auto tile = monster->getTile();
 			constexpr uint32_t flags = FLAG_PATHFINDING | FLAG_IGNOREFIELDDAMAGE;
-			if (!tile || tile->hasFlag(TILESTATE_PROTECTIONZONE) || tile->getTopCreature() != monster
+			if (!tile || tile->getCreatureCount() != 1
+			    || tile->hasFlag(TILESTATE_PROTECTIONZONE | TILESTATE_FLOORCHANGE | TILESTATE_TELEPORT) || tile->getTopCreature() != monster
 			    || tile->queryAdd(0, player, 1, flags) == RETURNVALUE_NOERROR
 			    || tile->queryAdd(0, player, 1, flags | FLAG_IGNOREBLOCKCREATURE) != RETURNVALUE_NOERROR) continue;
+			if (Position::getDiagonalDistance(step, *toward) >= Position::getDiagonalDistance(pos, *toward)) {
+				if (!lateral && botbrain::opensRetreatExit(
+						{ pos.x, pos.y, pos.z }, { step.x, step.y, step.z }, { toward->x, toward->y, toward->z },
+						[&](const botbrain::RetreatWaypoint &p) {
+							const auto next = g_game().map.getTile(Position(p.x, p.y, p.z));
+							return next && !next->getCreatureCount()
+							    && !next->hasFlag(TILESTATE_TELEPORT | TILESTATE_FLOORCHANGE)
+							    && next->queryAdd(0, player, 1, FLAG_PATHFINDING) == RETURNVALUE_NOERROR;
+						})) lateral = monster;
+				continue;
+			}
 		}
-
-		// Found a blocking monster — attack it
-		int32_t dist = std::max(
-			std::abs(static_cast<int32_t>(pos.x) - static_cast<int32_t>(monster->getPosition().x)),
-			std::abs(static_cast<int32_t>(pos.y) - static_cast<int32_t>(monster->getPosition().y)));
-
-		if (dist <= 1 && pos.z == monster->getPosition().z) {
-			auto creature = monster->getCreature();
-			// Set as attacked creature so weapon auto-attacks work
-			player->setAttackedCreature(creature);
-			castLog(bot, fmt::format("BLOCKED: Attacking {} at ({},{},{})",
-				monster->getName(), monster->getPosition().x, monster->getPosition().y, monster->getPosition().z));
-			castSpell(bot, creature);
-			return true;
-		}
+		return attack(monster);
 	}
-
-	return false;
+	return lateral && attack(lateral);
 }
 
 // Step past an NPC standing in a narrow corridor when A* has found no route around it.

@@ -22,6 +22,7 @@ protocol = (root / "src/creatures/players/bot/bot_brain_protocol.hpp").read_text
 routes = protocol[protocol.index("struct RetreatWaypoint {"):protocol.index("struct RetreatRouteCandidate {")]
 source = r'''
 #include <algorithm>
+#include <array>
 #include <optional>
 #include <vector>
 #include <cassert>

@@ -308,6 +308,7 @@ namespace botbrain {
 		std::optional<RetreatWaypoint> failedArrival;
 		FarmineReturn farmine;
 		SummitReturn summit;
+		RecoveryWindow recovery;
 		RetreatExit retreatExit;
 		std::optional<PatrolRope> patrolRope;
 		RetreatProgress retreatProgress;

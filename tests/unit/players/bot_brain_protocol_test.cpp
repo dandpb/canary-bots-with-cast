@@ -833,3 +833,34 @@ TEST(BotBrainProtocol, SummitProbesCannotAdvanceOrExtendTheDeadline) {
 	EXPECT_FALSE(route.observe({ 33072, 32170, 4 }, { 33075, 32169, 3 }, 1000));
 	EXPECT_TRUE(route.expired(21001));
 }
+
+TEST(BotBrainProtocol, RecoveryPreservesAnAvailableSpellUntilDamageOrExpiry) {
+	botbrain::RecoveryWindow w;
+	EXPECT_TRUE(w.observe(1000, 48, 65, 100, 1000, true, false).hold);
+	EXPECT_TRUE(w.observe(1200, 65, 65, 100, 800, false, false).hold);
+	auto hit = w.observe(1400, 61, 61, 100, 600, false, false);
+	EXPECT_FALSE(hit.hold);
+	EXPECT_EQ(hit.predicted, 37);
+	EXPECT_FALSE(w.observe(1600, 61, 61, 100, 400, true, false).hold);
+	EXPECT_FALSE(w.observe(1800, 61, 78, 100, 1000, true, true).hold);
+	EXPECT_EQ(w.observe(2000, 76, 76, 100, 0, false, false).predicted, 66);
+	EXPECT_EQ(w.observe(3400, 60, 60, 100, 0, false, false).predicted, 60);
+	EXPECT_TRUE(w.observe(3600, 53, 55, 100, 2500, true, false).hold);
+	EXPECT_FALSE(w.observe(4600, 55, 55, 100, 1500, false, false).hold);
+	EXPECT_FALSE(w.observe(4800, 20, 54, 100, 1000, true, false).hold);
+	EXPECT_EQ(w.observe(5000, 50, 50, 80, 0, false, false).predicted, 62);
+}
+
+TEST(BotBrainProtocol, LateralBlockerMustOpenANewExit) {
+	using namespace botbrain;
+	const RetreatWaypoint at { 100, 100, 7 }, goal { 110, 100, 7 }, step { 100, 99, 7 };
+	const auto corridor = [](const RetreatWaypoint &p) {
+		return p.y == 98 && p.x >= 100 && p.x <= 102;
+	};
+	EXPECT_TRUE(opensRetreatExit(at, step, goal, corridor));
+	EXPECT_FALSE(opensRetreatExit(at, step, goal, [](auto) { return false; }));
+	EXPECT_FALSE(opensRetreatExit(at, step, goal, [](auto) { return true; }));
+	EXPECT_FALSE(opensRetreatExit(at, step, goal, [&](auto p) { return corridor(p) && p.x < 102; }));
+	EXPECT_FALSE(opensRetreatExit(at, { 100, 98, 7 }, goal, corridor));
+	EXPECT_FALSE(opensRetreatExit(at, step, { 110, 100, 8 }, corridor));
+}

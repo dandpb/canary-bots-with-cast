@@ -323,6 +323,86 @@ namespace botbrain {
 		return !paralyzed && hp > before && maximum > 0 && int64_t(hp) * 100 >= int64_t(maximum) * 55;
 	}
 
+	// Only a real HP gain can reserve the spell. Keep sampling during the
+	// potion lock. A fresh hit, paralysis or a gap releases the spell now.
+	struct RecoveryWindow {
+		int64_t sampled = 0, holdUntil = 0;
+		int32_t lastHp = 0, lastMax = 0;
+
+		struct Plan {
+			int32_t predicted = 100;
+			bool hold = false;
+		};
+
+		Plan observe(int64_t now, int32_t before, int32_t hp, int32_t maximum,
+		             int64_t potionWait, bool drank, bool paralyzed) {
+			if (hp <= 0 || maximum <= 0) {
+				*this = {};
+				return {};
+			}
+			const auto elapsed = now - sampled;
+			const bool valid = lastMax == maximum && elapsed >= 100 && elapsed <= 1000;
+			const int64_t loss = valid ? std::max<int64_t>(0, int64_t(lastHp) - before) : 0;
+			const auto wait = std::clamp<int64_t>(potionWait, 0, 1000);
+			if (!valid || loss || paralyzed || !wait || int64_t(hp) * 100 < int64_t(maximum) * 55) {
+				holdUntil = 0;
+			}
+			if (drank && holdHealAfterPotion(before, hp, maximum, paralyzed)) {
+				holdUntil = now + wait;
+			}
+			sampled = now;
+			lastHp = hp;
+			lastMax = maximum;
+			// Project through the next spell interval. Include one sampling
+			// slot while the independent potion action is still locked.
+			const auto horizon = 1000 + std::min<int64_t>(wait, 200);
+			const auto projectedLoss = loss ? (loss * horizon + elapsed - 1) / elapsed : 0;
+			const auto remaining = std::max<int64_t>(0, hp - projectedLoss);
+			const auto predicted = int32_t(std::min<int64_t>(100, remaining * 100 / maximum));
+			return { predicted, now < holdUntil };
+		}
+	};
+
+	// A sideways first step is useful only if removing this one blocker
+	// opens a new local exit. Never treat a queue drain as movement.
+	template <typename CanEnter>
+	bool opensRetreatExit(const RetreatWaypoint &at, const RetreatWaypoint &step,
+	                      const RetreatWaypoint &goal, CanEnter canEnter) {
+		if (at.z != goal.z || at.z != step.z || routeDistance(at, step) != 1) return false;
+		constexpr int radius = 4, width = 2 * radius + 1;
+		std::array<bool, width * width> seen {};
+		std::array<RetreatWaypoint, width * width> queue {};
+		const auto index = [&](int x, int y) {
+			return (y - at.y + radius) * width + x - at.x + radius;
+		};
+		const int distance = routeDistance(at, goal);
+		if (!distance) return false;
+		const int exitDistance = std::max(0, distance - 2);
+		seen[index(at.x, at.y)] = seen[index(step.x, step.y)] = true;
+		// First mark reachable free tiles, then search only the newly
+		// connected component beyond the hostile. At most 81 cells total.
+		for (const auto &seed : { at, step }) {
+			size_t count = 1;
+			queue[0] = seed;
+			for (size_t i = 0; i < count; ++i) {
+				const auto &p = queue[i];
+				if (routeDistance(p, goal) <= exitDistance) return seed.x == step.x && seed.y == step.y;
+				for (int x = p.x - 1; x <= p.x + 1; ++x) {
+					for (int y = p.y - 1; y <= p.y + 1; ++y) {
+						if (x <= 0 || y <= 0 || x > 65535 || y > 65535
+						    || std::abs(x - at.x) > radius || std::abs(y - at.y) > radius) continue;
+						auto &visited = seen[index(x, y)];
+						if (visited) continue;
+						visited = true;
+						const RetreatWaypoint next { uint16_t(x), uint16_t(y), at.z };
+						if (canEnter(next)) queue[count++] = next;
+					}
+				}
+			}
+		}
+		return false;
+	}
+
 	// A solo return from the western summit must climb before it can descend.
 	// Track confirmed landings, never elapsed waypoints or drained walk queues.
 	struct SummitReturn {

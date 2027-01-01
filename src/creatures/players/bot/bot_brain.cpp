@@ -753,6 +753,7 @@ void BotEngine::finishBrain(BotState &bot, const std::string &status, const std:
 	session.patrolRope.reset();
 	session.farmine = {};
 	session.summit = {};
+	session.recovery = {};
 	session.retreatProgress = {};
 	session.triedHuntDetour = false;
 	session.skipped = 0;

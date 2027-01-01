@@ -215,14 +215,21 @@ effect without rebuilding or restarting either process.
   bot discards a stale walk and asks the budgeted wide search for a route
   or a closer approach. A deferred search cannot justify attacking an
   obstacle. Only a confirmed obstruction can trigger a check for a hostile
-  occupying a forward square. Check `summit probe` for the search result.
+  occupying a forward square. If none qualifies, the bot can target an
+  adjacent hostile on a lateral or backward step only when its removal
+  opens a new exit at least two tiles closer (or reaches the target)
+  within a four-tile radius. It never walks through the creature. Check `summit probe` for the search result.
   An unexpected floor ends the attempt. The stationary timeout is 20 seconds
   for the first five crossings and 40 on the ridge, allowing two 15-second
   search cooldowns. A `stalled before crossing` index counts completed
   crossings from zero. Index 7 therefore identifies the eighth crossing.
   During solo explorer hunts and retreats a potion that raises health to
-  at least 55% health can save the healing spell for the next 200 ms slot. Paralysis
-  still gets immediate attention. Native spell and item restrictions apply.
+  at least 55% can save the healing spell until the next loss, paralysis
+  or potion unlock (one second maximum). The regular spell can fire up to
+  90% HP if recent damage projects HP at or below the usual threshold in
+  one second plus up to 200 ms while potions are locked. Look for
+  `HEAL: predictive` and `HEAL: reserve`. Mana and cooldowns still apply.
+  Damage faster than both recovery channels can still cross 10% HP.
   To replay in an isolated server with the matching map, pause an autonomous
   solo bot whose home is Venore, place it in the western pocket, verify its
   position and issue one `retreat` from the operator. With verbose logging,

@@ -37,7 +37,7 @@ fn danger(o: &Value) -> Option<usize> {
         || b["alive"] != true
         || b["objective"] != "hunt"
         || b["objective_running"] != true
-        || b["health"].as_u64()? > 55
+        || b["health"].as_u64()? > 75
         || !list(&o["messages"]).is_empty()
         || !list(&o["actions"])
             .iter()
@@ -69,11 +69,6 @@ impl Pressure {
         let exhausted = b["potions"].as_u64() == Some(0);
         let low_mana = b["mana"].as_u64().is_some_and(|m| m <= 5);
         let scarce = exhausted || low_mana;
-        let threshold = reserve(enemies, scarce);
-        if hp > threshold {
-            *self = Self::default();
-            return None;
-        }
         if self.observed && now <= self.last {
             return self.sent.map(|_| "pending");
         }
@@ -106,6 +101,16 @@ impl Pressure {
         if self.sent.is_some_and(|t| now.saturating_sub(t) < 1500) {
             return Some("pending");
         }
+        // Budget one spell cycle plus the next 200 ms sampling slot. Keep
+        // high observations for the slope, never assume a heal will land.
+        let elapsed = now - self.peak_at;
+        let projected = forecast(self.peak, hp, elapsed);
+        let dynamic = projected.map_or(0, |_| {
+            (10 + ((self.peak - hp) * 1200).div_ceil(elapsed)).min(75)
+        });
+        if hp > reserve(enemies, scarce).max(dynamic) {
+            return None;
+        }
         if hp <= 15 {
             return Some("critical");
         }
@@ -116,7 +121,6 @@ impl Pressure {
         if enemies >= 2 && scarce {
             return Some("reserve");
         }
-        let projected = forecast(self.peak, hp, now - self.peak_at);
         if projected.is_some_and(|next| next < 10) {
             return Some("forecast");
         }
@@ -278,6 +282,24 @@ mod tests {
             o["captured_ms"] = json!(t);
             o["bot"]["health"] = json!(hp);
             assert_eq!(state.update(&o, 2), expected);
+        }
+    }
+
+    #[test]
+    fn dynamic_reserve_requires_recent_uninterrupted_loss() {
+        let mut state = Pressure::default();
+        for (t, hp, expected) in [
+            (100, 75, None),
+            (200, 74, None),
+            (200, 55, None),
+            (400, 60, Some("reserve")),
+            (500, 64, None),
+            (600, 63, None),
+            (1700, 48, None),
+            (1900, 40, Some("forecast")),
+        ] {
+            let o = json!({"bot":{"health":hp,"mana":90,"potions":20},"captured_ms":t});
+            assert_eq!(state.update(&o, 1), expected, "at {t}");
         }
     }
 }

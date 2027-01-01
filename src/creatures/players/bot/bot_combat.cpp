@@ -4112,7 +4112,7 @@ bool BotEngine::gangTickSession(BotState& bot) {
 	return false;
 }
 
-void BotEngine::doHealing(BotState& bot) {
+void BotEngine::doHealing(BotState& bot, int32_t predictedPct) {
 	auto player = bot.getPlayer();
 	if (!player) return;
 
@@ -4132,9 +4132,12 @@ void BotEngine::doHealing(BotState& bot) {
 	//   routine     — HP <= HEAL_THRESHOLD_PCT: only short-CD heals (skip emergency spells).
 	bool paralyzed = player->hasCondition(CONDITION_PARALYZE) &&
 		bot.state != BotAIState::COMBAT && bot.state != BotAIState::PK_ATTACK;
-	int32_t hpPct = hp * 100 / maxHp;
-	bool needHeal  = hpPct <= HEAL_THRESHOLD_PCT;
-	bool emergency = hpPct <= HEAL_EMERGENCY_PCT;
+	const int32_t hpPct = int32_t(int64_t(hp) * 100 / maxHp);
+	// Anticipate the next cast window without overriding mana, spell or
+	// group cooldowns. Do not burn the long heal on a single large hit.
+	const bool anticipate = hpPct <= 90 && predictedPct <= HEAL_THRESHOLD_PCT;
+	const bool needHeal = hpPct <= HEAL_THRESHOLD_PCT || anticipate;
+	const bool emergency = hpPct <= HEAL_EMERGENCY_PCT;
 	if (!needHeal && !paralyzed) return;
 
 	int64_t now = OTSYS_TIME();
@@ -4202,6 +4205,9 @@ void BotEngine::doHealing(BotState& bot) {
 		auto result = g_spells().playerSaySpell(player, words);
 		if (result == TALKACTION_BREAK) {
 			bot.lastHealTime = now;
+			if (anticipate && hpPct > HEAL_THRESHOLD_PCT) {
+				castLog(bot, fmt::format("HEAL: predictive now={} forecast={}", hpPct, predictedPct));
+			}
 			player->saySpell(TALKTYPE_SAY, words, false);
 			const char* mode = dispelOnly ? " (paralysis cure)" : (emergency ? " (emergency)" : "");
 			// #125: log the HP the ladder DECIDED on, then the result. The old line printed only

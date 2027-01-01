@@ -21,9 +21,11 @@ Direct providers use Rust HTTP clients for OpenAI Decisions and Responses and Go
 The Rust worker evaluates each eligible game observation before model scheduling and duplicate suppression. This local check covers a living, configured solo explorer running a hunt with an offered retreat and at least one monster within four tiles on the same floor. It excludes ambient awake bots, human parties, manual holds and other objectives. It leaves normal tactical decisions in place when there is no emergency. The native provider has no worker decisions.
 
 The reserve starts at 40% HP. Add five percentage points for two or more
-nearby monsters and ten for zero potions or at most 5% mana. Above this
-reserve (at most 55%) the pressure history is cleared. Inside the reserve
-the following signals can preempt the hunt.
+nearby monsters and ten for zero potions or at most 5% mana. A measured
+loss of at least three points in 100–1000 ms can raise that reserve to
+10 plus the projected loss over 1200 ms rounded up, capped at 75%. A
+heal resets the slope. Above 75% the history is cleared. Inside the
+reserve the following signals can preempt the hunt.
 
 | Signal | Initial trigger |
 | --- | --- |

@@ -4411,17 +4411,24 @@ void BotEngine::tick() {
 			const auto healingPlayer = bot.getPlayer();
 			const int32_t hpBefore = healingPlayer ? healingPlayer->getHealth() : 0;
 			const bool drank = maybeNeedPotion(bot);
-			bool holdHeal = false;
-			if (drank && brainOwns(bot.guid) && bot.guid == brain_->autonomous) {
-				const auto &session = brain_->sessions.at(bot.guid);
-				const auto player = bot.getPlayer();
-				if (player && !player->getParty() && !session.actionId.empty()
+			botbrain::RecoveryWindow::Plan plan;
+			if (healingPlayer && brainOwns(bot.guid) && bot.guid == brain_->autonomous) {
+				auto &session = brain_->sessions.at(bot.guid);
+				if (!healingPlayer->getParty() && !session.actionId.empty()
 				    && (session.action == "hunt" || session.action == "retreat")) {
-					holdHeal = botbrain::holdHealAfterPotion(hpBefore, player->getHealth(), player->getMaxHealth(),
-					                                         player->hasCondition(CONDITION_PARALYZE));
+					const auto clock = OTSYS_TIME();
+					const auto it = s_nextNeedPotionMs.find(bot.guid);
+					const auto wait = std::max<int64_t>(
+					    it == s_nextNeedPotionMs.end() ? 0 : it->second - clock,
+					    healingPlayer->canDoPotionAction() ? 0 : healingPlayer->getNextPotionActionTime());
+					plan = session.recovery.observe(clock, hpBefore, healingPlayer->getHealth(),
+					    healingPlayer->getMaxHealth(), wait, drank, healingPlayer->hasCondition(CONDITION_PARALYZE));
+					if (plan.hold) castLog(bot, "HEAL: reserve spell during potion cooldown");
+				} else {
+					session.recovery = {};
 				}
 			}
-			if (!holdHeal) doHealing(bot);
+			if (!plan.hold) doHealing(bot, plan.predicted);
 
 			// BOT_SUPPLY_REALISM. Deliberately HERE and not in processBot: processBot
 			// early-returns on the death-pause window, on every floor change, and on the whole
