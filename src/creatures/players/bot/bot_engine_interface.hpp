@@ -62,6 +62,26 @@ enum class HuntPhase : uint8_t {
 	RESUPPLYING = 4,
 };
 
+// The leader walks home and resupplies after the party has disbanded.
+// Starting another hunt replaces the whole clock, including its original budget.
+struct BotHuntClock {
+	enum class Origin : uint8_t { Solo, Party };
+	int64_t startedAt = 0;
+	Origin origin = Origin::Solo;
+
+	static constexpr int32_t QUEST_SECONDS = 5400;
+	static constexpr int32_t SOLO_SECONDS = 5400;
+	static constexpr int32_t PARTY_SECONDS = 12600;
+
+	[[nodiscard]] constexpr int32_t timeoutSeconds(bool quest) const {
+		return origin == Origin::Party ? PARTY_SECONDS : (quest ? QUEST_SECONDS : SOLO_SECONDS);
+	}
+
+	[[nodiscard]] constexpr bool expired(int64_t now, bool quest) const {
+		return now - startedAt > timeoutSeconds(quest) * 1000LL;
+	}
+};
+
 // Floor change state machine
 enum class FloorChangeState : uint8_t {
 	NONE = 0,
@@ -411,7 +431,7 @@ struct BotState {
 	uint32_t huntScriptId = 0;
 	HuntPhase huntPhase = HuntPhase::PREPARING;
 	uint32_t huntTownId = 0;
-	int64_t huntStartTime = 0;
+	BotHuntClock huntClock;
 	int64_t huntEndTime = 0;
 	uint32_t huntKillCount = 0;
 	size_t huntWaypointIdx = 0;
@@ -487,6 +507,17 @@ struct BotState {
 	// multiple dispatcher windows instead of stacking 13 simultaneous AI ticks. Heal still runs.
 	uint8_t wakeQuietTicks = 0;
 
+	// A virtual return can wake into the live depot logic, which checks both timers.
+	void startResupply(int64_t now, int64_t waitUntil) {
+		huntResupplyStart = now;
+		huntResupplyPhase = 0;
+		resupplyRerolled = false;
+		prepareStartTime = now;
+		prepareStep = 0;
+		prepareWaitUntil = waitUntil;
+		prepareHasTarget = false;
+	}
+
 	// Helpers
 	std::shared_ptr<Player> getPlayer() const {
 		return playerRef.lock();
@@ -516,7 +547,8 @@ struct BotReloadEntry {
 	HuntPhase huntPhase = HuntPhase::PREPARING;
 	size_t waypoint = 0;
 	int64_t deathPause = 0, lastVirtualSave = 0;
-	int64_t huntStarted = 0, huntEnds = 0;
+	BotHuntClock huntClock;
+	int64_t huntEnds = 0;
 	int64_t dwellUntil = 0;
 	int64_t prepareStarted = 0, prepareWaitUntil = 0, resupplyStarted = 0;
 	uint8_t prepareStep = 0, resupplyPhase = 0;

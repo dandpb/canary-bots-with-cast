@@ -249,10 +249,10 @@ std::string BotEngine::buildStatusDetail(BotState& bot) {
 			}
 			// Time tracking: elapsed / max hunt duration
 			std::string timeStr;
-			if (bot.huntStartTime > 0) {
-				int32_t elapsed = static_cast<int32_t>((now - bot.huntStartTime) / 1000);
-				if (bot.huntEndTime > bot.huntStartTime) {
-					int32_t maxDur = static_cast<int32_t>((bot.huntEndTime - bot.huntStartTime) / 1000);
+			if (bot.huntClock.startedAt > 0) {
+				int32_t elapsed = static_cast<int32_t>((now - bot.huntClock.startedAt) / 1000);
+				if (bot.huntEndTime > bot.huntClock.startedAt) {
+					int32_t maxDur = static_cast<int32_t>((bot.huntEndTime - bot.huntClock.startedAt) / 1000);
 					timeStr = fmt::format(" ({}s / {}s)", elapsed, maxDur);
 				} else {
 					timeStr = fmt::format(" ({}s elapsed)", elapsed);

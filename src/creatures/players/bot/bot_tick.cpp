@@ -1207,24 +1207,11 @@ void BotEngine::virtualAdvanceHunting(BotState &bot, int64_t elapsed_ms) {
 		return;
 	}
 
-	// ---- Absolute ceiling, mirroring doHunting's ---------------------------------------------
-	// The virtual sim enforces NONE of the live per-phase budgets — it just walks the waypoint
-	// index at VIRTUAL_MS_PER_WAYPOINT — so a hibernated bot's hunt could run past the ceiling
-	// that doHunting applies unconditionally on every phase. huntStartTime is real wall-clock and
-	// wakeBot never resets it, so such a bot was aborted on its FIRST live tick after waking,
-	// whatever it happened to be doing: the virtual clock and the live clock had diverged, and the
-	// live one ambushed it. Joint worst case over the enabled non-quest scripts is 4030s (2081
-	// "Asura Palace Cave -2": 131 travel_to + 135 travel_from waypoints = 1330s of legs, plus a
-	// 2400s patrol clock and 300s of resupply); 8 of 220 scripts exceeded the old 3600s ceiling.
-	//
-	// Raising HUNT_SAFETY_TIMEOUT to 5400 buys margin, but only this check makes the two clocks
-	// agree. Same ceiling selection as bot_hunt.cpp's live site, so they cannot drift apart.
+	// The live tick checks this same clock after wake. Party membership may already be gone.
 	{
-		const int32_t vtSafetyTimeout = bot.isPartyHuntLeader
-			? PARTY_SAFETY_TIMEOUT
-			: (botScriptIsQuest(script) ? QUEST_SAFETY_TIMEOUT : HUNT_SAFETY_TIMEOUT);
-		if (bot.huntStartTime > 0
-		    && OTSYS_TIME() - bot.huntStartTime > vtSafetyTimeout * 1000LL) {
+		const bool quest = botScriptIsQuest(script);
+		if (bot.huntClock.startedAt > 0 && bot.huntClock.expired(OTSYS_TIME(), quest)) {
+			const int32_t vtSafetyTimeout = bot.huntClock.timeoutSeconds(quest);
 			g_logger().info("[HUNT:VT] guid={} name='{}' virtual safety timeout ({}s) in phase={} wpIdx={} — releasing hunt",
 				bot.guid, bot.name, vtSafetyTimeout, static_cast<int>(bot.huntPhase), bot.huntWaypointIdx);
 			if (bot.isPartyHuntLeader && bot.partyHuntId > 0) {
@@ -1451,10 +1438,7 @@ void BotEngine::virtualAdvanceHunting(BotState &bot, int64_t elapsed_ms) {
 			if (script->travelFromWaypoints.empty()) {
 				// No return route — skip straight to resupply at current position
 				bot.huntWaypointIdx = 0;
-				bot.huntResupplyStart = OTSYS_TIME();
-				bot.huntResupplyPhase = 0;
-				bot.prepareStep = 0;
-				bot.prepareWaitUntil = OTSYS_TIME() + uniform_random(30, 90) * 1000LL;
+				bot.startResupply(huntVt_now, huntVt_now + uniform_random(30, 90) * 1000LL);
 				bot.huntPhase = HuntPhase::RESUPPLYING;
 				break;
 			}
@@ -1479,10 +1463,7 @@ void BotEngine::virtualAdvanceHunting(BotState &bot, int64_t elapsed_ms) {
 				}
 				syncTownIdToPos(bot);
 				bot.huntWaypointIdx = 0;
-				bot.huntResupplyStart = OTSYS_TIME();
-				bot.huntResupplyPhase = 0;
-				bot.prepareStep = 0;
-				bot.prepareWaitUntil = OTSYS_TIME() + uniform_random(30, 90) * 1000LL;
+				bot.startResupply(huntVt_now, huntVt_now + uniform_random(30, 90) * 1000LL);
 				bot.huntPhase = HuntPhase::RESUPPLYING;
 			}
 			break;
@@ -1826,10 +1807,10 @@ bool BotEngine::virtualTryStartHunt(BotState &bot) {
 	bot.huntScriptId = selected->id;
 	logHuntAssign(bot, selected->id);
 	bot.huntTownId = selected->townId;
-	bot.huntStartTime = OTSYS_TIME();
+	bot.huntClock = { OTSYS_TIME() };
 	bot.huntEndTime = selectedIsQuest
-		? botQuestHuntEndTime(bot.huntStartTime)
-		: bot.huntStartTime + uniform_random(g_configManager().getNumber(BOT_HUNT_TIME_MIN_SEC), g_configManager().getNumber(BOT_HUNT_TIME_MAX_SEC)) * 1000LL;
+		? botQuestHuntEndTime(bot.huntClock.startedAt)
+		: bot.huntClock.startedAt + uniform_random(g_configManager().getNumber(BOT_HUNT_TIME_MIN_SEC), g_configManager().getNumber(BOT_HUNT_TIME_MAX_SEC)) * 1000LL;
 	bot.huntKillCount = 0;
 	bot.huntWaypointIdx = 0;
 	bot.huntPatrolCycles = 0;
@@ -1975,8 +1956,8 @@ bool BotEngine::virtualTryStartPartyHunt(BotState &bot, int32_t forceScriptId) {
 		// Setup EK (virtual leader) — virtualAdvanceHunting drives him through phases
 		leader.huntScriptId = script->id;
 		leader.huntTownId = script->townId;
-		leader.huntStartTime = OTSYS_TIME();
-		leader.huntEndTime = leader.huntStartTime + uniform_random(PARTY_HUNT_TIME_MIN, PARTY_HUNT_TIME_MAX) * 1000LL;
+		leader.huntClock = { OTSYS_TIME(), BotHuntClock::Origin::Party };
+		leader.huntEndTime = leader.huntClock.startedAt + uniform_random(PARTY_HUNT_TIME_MIN, PARTY_HUNT_TIME_MAX) * 1000LL;
 		leader.huntKillCount = 0;
 		leader.huntWaypointIdx = 0;
 		leader.huntPatrolCycles = 0;
@@ -3003,7 +2984,7 @@ bool BotEngine::findNearestRecoveryRoute(BotState& bot) {
 	const bool bestIsQuest = bestScript->isQuest || bestScript->scriptCategory == "quest";
 	bot.huntScriptId = bestScript->id;
 	logHuntAssign(bot, bestScript->id);
-	bot.huntStartTime = OTSYS_TIME(); // Reset safety timeout so doHunting() doesn't re-abort immediately
+	bot.huntClock = { OTSYS_TIME() }; // Reset safety timeout so doHunting() doesn't re-abort immediately
 	// Reserve the script for recovery — prevents another bot from hunting it while we navigate
 	// through. Quests are shared under a cooldown rather than reserved, so taking a
 	// reservation here would block every other bot's recovery search on that quest for the

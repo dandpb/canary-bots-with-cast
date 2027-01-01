@@ -158,7 +158,7 @@ BotReloadSnapshot BotEngine::captureReloadState() const {
 		entry.waypoint = bot.huntWaypointIdx; entry.kills = bot.huntKillCount;
 		entry.travelTown = bot.travelDestTownId; entry.deathPause = bot.deathPauseUntil;
 		entry.lastVirtualSave = bot.lastVirtualPosSave;
-		entry.huntStarted = bot.huntStartTime; entry.huntEnds = bot.huntEndTime;
+		entry.huntClock = bot.huntClock; entry.huntEnds = bot.huntEndTime;
 		entry.pendingHuntAfterTravel = bot.pendingHuntAfterTravel;
 		entry.dwellUntil = bot.dwellUntil;
 		entry.prepareStarted = bot.prepareStartTime; entry.prepareWaitUntil = bot.prepareWaitUntil;
@@ -227,7 +227,7 @@ void BotEngine::restoreReloadState(const BotReloadSnapshot& snapshot) {
 				const auto size = entry.huntPhase == HuntPhase::PATROLLING ? script->patrolWaypoints.size() :
 					(entry.huntPhase == HuntPhase::TRAVEL_TO ? script->travelToWaypoints.size() : script->travelFromWaypoints.size());
 				bot.huntWaypointIdx = size ? std::min(entry.waypoint, size - 1) : 0;
-				bot.huntKillCount = entry.kills; bot.huntStartTime = entry.huntStarted; bot.huntEndTime = entry.huntEnds;
+				bot.huntKillCount = entry.kills; bot.huntClock = entry.huntClock; bot.huntEndTime = entry.huntEnds;
 				if (!sharedQuest) {
 					activeHunts_[entry.huntId] = entry.guid;
 					if (!script->spawnGroup.empty()) activeSpawnGroups_[script->spawnGroup] = entry.guid;
@@ -1576,6 +1576,11 @@ bool BotEngine::wakeBot(uint32_t guid, BotWakeSource source) {
 	// Stoneguard's 95s-stuck case. Reset the timer to give the woken bot a fresh 5-min window.
 	if (bot.state == BotAIState::HUNTING && bot.huntPhase == HuntPhase::TRAVEL_TO) {
 		s_huntTravelStart[bot.guid] = OTSYS_TIME();
+	} else if (bot.state == BotAIState::HUNTING && bot.huntPhase == HuntPhase::LEAVING) {
+		// Virtual returns can start or advance while asleep. Refresh only the
+		// live navigation timers, keeping the route index and absolute hunt clock.
+		s_leavingPhaseStart[bot.guid] = OTSYS_TIME();
+		s_leavingWpTimer.erase(bot.guid);
 	}
 
 	bot.hibernated = false;
@@ -2866,12 +2871,12 @@ void BotEngine::restoreSingleBotState(BotState& bot, std::shared_ptr<DBResult> r
 		bot.huntPhase = savedPhase;
 		bot.huntWaypointIdx = savedWpIdx;
 		bot.huntKillCount = result->getNumber<uint32_t>("kill_count");
-		bot.huntStartTime = now;
+		bot.huntClock = { now };
 		// Quests get the quest budget here too. This writer was missed when the quest clock first
 		// shipped, so a quest bot that hibernated and woke reverted to the ordinary ~25-minute
 		// hunt clock and was cut off mid-walkthrough — on the DOMINANT (hibernated) path.
 		bot.huntEndTime = botScriptIsQuest(script)
-			? botQuestHuntEndTime(bot.huntStartTime)
+			? botQuestHuntEndTime(bot.huntClock.startedAt)
 			: now + static_cast<int64_t>(uniform_random(g_configManager().getNumber(BOT_HUNT_TIME_MIN_SEC), g_configManager().getNumber(BOT_HUNT_TIME_MAX_SEC))) * 1000LL;
 		bot.huntTargetId = 0;
 		bot.huntChaseFailCount = 0;
