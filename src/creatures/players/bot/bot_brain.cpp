@@ -23,6 +23,46 @@ namespace {
 		return { wp.pos.x, wp.pos.y, wp.pos.z, wp.type == WaypointType::TELEPORT };
 	}
 
+	// Some patrols end with the rope up to the first floor of travel_from.
+	// A retreat can start before that climb. Only bridge the last hunt's
+	// uninterrupted plain approach, never an arbitrary nearby floor change.
+	std::optional<botbrain::PatrolRope> patrolRopeExit(const HuntScript &hunt, const botbrain::RetreatWaypoint &at,
+	                                                  const botbrain::RetreatWaypoint &home, const botnav::ZPortalGraph *portals) {
+		const auto &back = hunt.travelFromWaypoints;
+		const auto &patrol = hunt.patrolWaypoints;
+		if (!portals || back.empty() || patrol.empty() || patrol.size() > botbrain::maxRouteSteps
+		    || back.front().pos.z + 1 != at.z || home.z >= at.z) return std::nullopt;
+		const auto limit = botbrain::returnPrefix(back, home, routePoint);
+		if (!limit) return std::nullopt;
+		const auto plain = [](const Waypoint &wp) {
+			return !wp.itemId && wp.extraData.empty() && !wp.isWalkOnFc;
+		};
+		size_t end = patrol.size();
+		while (end && patrol[end - 1].type == WaypointType::NODE && plain(patrol[end - 1])
+		       && patrol[end - 1].pos.z == back.front().pos.z) --end;
+		if (!end) return std::nullopt;
+		const auto &rope = patrol[end - 1];
+		if (rope.type != WaypointType::ROPE || !plain(rope) || rope.pos.z != at.z) return std::nullopt;
+		const auto spot = routePoint(rope);
+		bool nearby = botbrain::routeDistance(at, spot) <= 1;
+		for (size_t i = end - 1; i && !nearby; --i) {
+			const auto &node = patrol[i - 1];
+			if (node.type != WaypointType::NODE || node.pos.z != at.z || !plain(node)) break;
+			nearby = botbrain::routeDistance(at, routePoint(node)) <= 8;
+		}
+		if (!nearby) return std::nullopt;
+		std::optional<botbrain::PatrolRope> result;
+		portals->forEachOnFloorNear(at.z, rope.pos, 0, [&](uint32_t, const botnav::ZPortal &portal) {
+			const auto &to = portal.landing;
+			const botbrain::RetreatWaypoint landing { to.x, to.y, to.z };
+			if (portal.kind == botnav::ZPortalKind::ROPE_SPOT && to.z == back.front().pos.z
+			    && botbrain::routeDistance(landing, routePoint(back.front())) <= botbrain::returnAttachDistance) {
+				result = botbrain::PatrolRope { spot, landing, limit };
+			}
+		});
+		return result;
+	}
+
 	botbrain::HuntRouteCheck inspectHuntRoute(const HuntScript &script, const Position &from, const Position &home,
 	                                         const botnav::ZPortalGraph *portals) {
 		return botbrain::checkHuntRoute(
@@ -710,6 +750,7 @@ void BotEngine::finishBrain(BotState &bot, const std::string &status, const std:
 	session.alternateHome.reset();
 	session.failedArrival.reset();
 	session.retreatExit = {};
+	session.patrolRope.reset();
 	session.farmine = {};
 	session.retreatProgress = {};
 	session.triedHuntDetour = false;
@@ -1092,14 +1133,16 @@ void BotEngine::tickBrain() {
 			}
 			const auto at = bot->getPlayer()->getPosition();
 			auto town = g_game().map.towns.getTown(findNearestTown(at));
+			std::optional<botbrain::PatrolRope> rope;
 			if (action == "retreat" && session.lastHuntScript && !bot->getPlayer()->getParty() && brain_->isAutonomous(guid)) {
 				const auto hunt = std::ranges::find(huntScripts_, session.lastHuntScript, &HuntScript::id);
 				if (hunt != huntScripts_.end() && hunt->enabled && !hunt->isQuest && hunt->scriptCategory == "hunt") {
 					if (const auto origin = g_game().map.towns.getTown(hunt->townId)) {
 						const auto temple = origin->getTemplePosition();
-						if (botbrain::linkedHuntReturn({ at.x, at.y, at.z }, { temple.x, temple.y, temple.z }, hunt->travelFromWaypoints, routePoint)) {
-							town = origin;
-						}
+						const botbrain::RetreatWaypoint here { at.x, at.y, at.z }, goal { temple.x, temple.y, temple.z };
+						const bool linked = botbrain::linkedHuntReturn(here, goal, hunt->travelFromWaypoints, routePoint);
+						if (!linked) rope = patrolRopeExit(*hunt, here, goal, zGraphReady_ ? &zGraph_ : nullptr);
+						if (linked || rope) town = origin;
 					}
 				}
 			}
@@ -1153,8 +1196,12 @@ void BotEngine::tickBrain() {
 				const auto &pos = at;
 				session.farmine.stage = botbrain::FarmineReturn::entry(
 				    { pos.x, pos.y, pos.z }, { home.x, home.y, home.z }, bot->getPlayer()->getStorageValue(botbrain::FarmineReturn::quest));
-				if (session.farmine.stage == botbrain::FarmineReturn::Stage::None
-				    && (pos.z != home.z || Position::getDiagonalDistance(pos, home) > 8)) {
+				if (rope && session.farmine.stage == botbrain::FarmineReturn::Stage::None) {
+					session.patrolRope = rope;
+					session.retreatScript = session.lastHuntScript;
+					session.retreatLimit = rope->limit;
+				} else if (session.farmine.stage == botbrain::FarmineReturn::Stage::None
+				           && (pos.z != home.z || Position::getDiagonalDistance(pos, home) > 8)) {
 					std::vector<botbrain::RetreatRouteCandidate> candidates;
 					candidates.reserve(huntScripts_.size());
 					for (const auto &script : huntScripts_) {
@@ -1514,7 +1561,7 @@ bool BotEngine::brainPartyMove(BotState &bot, const Position &leaderPosition) {
 		                         !player->isRemoved() && player->getHealth() > 0,
 		                         arrivalTile && arrivalTile->hasFlag(TILESTATE_PROTECTIONZONE))
 		    : bot.currentPos.z == leaderPosition.z && Position::getDiagonalDistance(bot.currentPos, leaderPosition) <= 3;
-		if (arrived) {
+		if (arrived && !session.patrolRope) {
 			if (now - session.started >= 5000) {
 				finishBrain(bot, "completed", soloRetreat ? "temple_reached" : "party_rejoined");
 				return true;
@@ -1526,6 +1573,54 @@ bool BotEngine::brainPartyMove(BotState &bot, const Position &leaderPosition) {
 			if (!player->listWalkDir.empty() || bot.pendingWalkPauseEventId != 0 || now - session.lastMove < 500) return true;
 			session.lastMove = now;
 			if (!followFarmineReturn(bot, now)) finishBrain(bot, "failed", "return_route_unavailable");
+			return true;
+		}
+		if (session.patrolRope) {
+			auto &rope = *session.patrolRope;
+			const auto fail = [&] { finishBrain(bot, "failed", "return_route_unavailable"); };
+			if (!soloRetreat) {
+				finishBrain(bot, "cancelled", "authority_changed");
+				return true;
+			}
+			// The action dispatch does not prove the player actually climbed.
+			if (at.z != rope.spot.z) {
+				if (!rope.usedAt || at.z != rope.landing.z
+				    || botbrain::routeDistance({ at.x, at.y, at.z }, rope.landing) > 3) {
+					fail();
+				} else {
+					session.patrolRope.reset();
+					clearPlannerWalk(bot.guid);
+				}
+				return true;
+			}
+			if (rope.usedAt) {
+				if (now - rope.usedAt >= 3000) fail();
+				return true;
+			}
+			// A planner can accept work without moving the player. Observe real
+			// displacement even while a queued walk is still pending.
+			const auto progress = session.retreatProgress.observe({ at.x, at.y, at.z }, now);
+			if (progress == botbrain::RetreatProgress::Step::Exhausted) {
+				fail();
+				return true;
+			}
+			if (progress == botbrain::RetreatProgress::Step::Search) {
+				plannerReplan(bot, player);
+				session.retreatProgress.recordSearch();
+			}
+			if (at != bot.currentPos || !player->listWalkDir.empty() || bot.pendingWalkPauseEventId || now - session.lastMove < 500) return true;
+			session.lastMove = now;
+			const Position spot(rope.spot.x, rope.spot.y, rope.spot.z);
+			if (Position::getDiagonalDistance(at, spot) > 1) {
+				if (!planScopedWalk(bot, spot, 1)) fail();
+			} else {
+				clearPlannerWalk(bot.guid);
+				Waypoint wp;
+				wp.pos = spot;
+				wp.type = WaypointType::ROPE;
+				rope.usedAt = now;
+				handleActionWaypoint(bot, wp);
+			}
 			return true;
 		}
 		if (soloRetreat && !session.retreatExit.active() && !session.retreatExit.crossed()
