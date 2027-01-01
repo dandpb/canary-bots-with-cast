@@ -108,6 +108,11 @@ The arrival is connection-local and expires on worker restart. The Python
 reference retains its previous behavior. Failed routes use their separate
 displacement check.
 
+## Decision 2 recording
+
+[Focused recording](../REPLAY.md#focused-decision-2-diagnostics-in-the-rust-worker)
+captures a fixed bot in a rotating roster for local frame correlation.
+
 ## Learning and receipt replay
 
 `brain-replay` consumes one NDJSON event per line, with a 32 KiB cap. It defaults to an in-memory session. Use `--new FILE` to create a private SQLite replay and `--resume FILE` to reopen it. Use a dedicated private directory. One transaction covers each event. Invalid input returns an invalid verdict. Storage errors terminate the process.

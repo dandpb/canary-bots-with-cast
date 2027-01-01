@@ -25,6 +25,9 @@ fn now() -> f64 {
 fn uid() -> String {
     Uuid::new_v4().simple().to_string()
 }
+mod sample;
+pub(crate) use sample::{RecordedBot, focus_id, sample};
+
 fn kind_valid(kind: &str) -> bool {
     matches!(
         kind,
@@ -362,7 +365,7 @@ fn insert(db: &Connection, run: &str, e: &Value, dedup: bool) -> Result<usize> {
 
 pub fn configuration(input: &Value) -> Result<Value> {
     static NS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[\w.-]{1,64}$").unwrap());
-    let mut c = json!({"path":null,"namespace":null,"sample_ms":1000,"queue_size":2048,"max_bytes":536870912,"manifests":[]});
+    let mut c = json!({"path":null,"namespace":null,"focus_bot":null,"sample_ms":1000,"queue_size":2048,"max_bytes":536870912,"manifests":[]});
     for (k, v) in input.as_object().ok_or("invalid recording configuration")? {
         *c.get_mut(k).ok_or("unknown recording option")? = v.clone();
     }
@@ -370,6 +373,8 @@ pub fn configuration(input: &Value) -> Result<Value> {
         .as_str()
         .is_some_and(|p| !p.is_empty() && !p.contains('\0'))
         || !c["namespace"].as_str().is_some_and(|s| NS.is_match(s))
+        || (!c["focus_bot"].is_null()
+            && (c["focus_bot"].as_u64().unwrap_or(0) == 0 || c["manifests"] != json!([])))
         || !matches!(c["sample_ms"].as_u64(), Some(250..=60000))
         || !matches!(c["queue_size"].as_u64(), Some(16..=65536))
         || c["max_bytes"].as_u64().unwrap_or(0) < 1048576
@@ -532,12 +537,19 @@ pub fn from_config(cfg: &Value) -> Result<Option<Recorder>> {
         return Ok(None);
     }
     let rec = configuration(&cfg["recording"])?;
-    let bots = cfg["bots"]
+    let mut bots = cfg["bots"]
         .as_array()
         .ok_or("missing recording bots")?
         .iter()
         .map(|v| v.as_u64().ok_or("invalid recording bot"))
         .collect::<std::result::Result<Vec<_>, _>>()?;
+    let focus = rec["focus_bot"].as_u64();
+    if let Some(id) = focus {
+        bots.retain(|&bot| bot == id);
+        if bots.len() != 1 {
+            return Err("invalid recording focus".into());
+        }
+    }
     let mut manifests = rec["manifests"].as_array().unwrap().clone();
     let mut gateway = cfg["gateway"].clone();
     if let Some(fields) = gateway.as_object_mut() {
@@ -563,6 +575,7 @@ pub fn from_config(cfg: &Value) -> Result<Option<Recorder>> {
         for bot in &bots {
             manifests.push(json!({
                 "run_id":format!("{namespace}:{bot}:life"),"bot_id":bot,
+                "participant":if focus.is_some() {"decision2-focus"} else {"existing-controller"},
                 "lineage":format!("{namespace}:{bot}"),"sample_ms":rec["sample_ms"],
                 "provider":provider,"model":model,"memory_mode":cfg["memory_mode"],
                 "source_revision":cfg["native_source_revision"].as_str().unwrap_or("unknown")
@@ -576,6 +589,9 @@ pub fn from_config(cfg: &Value) -> Result<Option<Recorder>> {
         .remove("credential_file");
     let event = json!({"provider":cfg["provider"],"memory_mode":cfg["memory_mode"],"gateway":gateway,"configuration_sha256":digest(&fingerprint)});
     let mut recorder = Recorder::new(&rec, &manifests)?;
+    if focus.is_some() {
+        recorder.focus_mode = cfg["mode"].as_str().map(str::to_owned);
+    }
     for bot in bots {
         recorder.emit(bot, "configuration", event.clone(), None);
     }

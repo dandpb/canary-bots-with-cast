@@ -1,5 +1,5 @@
 use super::*;
-use crate::Bot;
+use crate::recording::{RecordedBot, focus_id, sample};
 use crate::recording::{ReplayReader, canonical, digest};
 use rusqlite::backup::{Backup, StepResult};
 use std::collections::VecDeque;
@@ -33,21 +33,6 @@ fn snapshot(source: &Path, path: &Path) -> Result<ReplayReader> {
         }
     }
     Ok(ReplayReader::open(path)?)
-}
-
-fn sample(event: &Value) -> std::result::Result<Bot, String> {
-    let bot: Bot =
-        serde_json::from_value(event["data"]["bot"].clone()).map_err(|e| e.to_string())?;
-    if bot.id == 0
-        || bot.level == 0
-        || bot.health > 100
-        || bot.mana > 100
-        || bot.name.chars().count() > 64
-        || bot.state.chars().count() > 32
-    {
-        return Err("invalid sampled bot".into());
-    }
-    Ok(bot)
 }
 
 fn rendered(event: &Value) -> Value {
@@ -98,7 +83,8 @@ impl Bounds {
 
 #[derive(Default)]
 struct Projection {
-    bot: Option<Bot>,
+    bot: Option<RecordedBot>,
+    focus: Option<u64>,
     sample_ms: u64,
     at: u64,
     uncertain: bool,
@@ -129,7 +115,7 @@ impl Projection {
         let data = &event["data"];
         let kind = &event["kind"];
         if kind == "sample" {
-            let bot = sample(event)?;
+            let bot = sample(event, self.focus)?;
             let at = event["t_ms"].as_u64().ok_or("invalid sample time")?;
             if self.stale(at)
                 || self
@@ -277,7 +263,12 @@ impl Projection {
         }
         let name = bot.map_or_else(
             || "No observed position".to_owned(),
-            |b| b.name.chars().take(25).collect(),
+            |b| {
+                b.details.as_ref().map_or_else(
+                    || "Name withheld".to_owned(),
+                    |d| d.name.chars().take(25).collect(),
+                )
+            },
         );
         svg += &text(930, 152, &name, 21, NORMAL);
         svg += &text(
@@ -287,13 +278,18 @@ impl Projection {
             17,
             GOLD,
         );
-        let stat = |f: fn(&Bot) -> u64| bot.map_or_else(|| "?".to_owned(), |b| f(b).to_string());
+        let stat =
+            |f: fn(&RecordedBot) -> u64| bot.map_or_else(|| "?".to_owned(), |b| f(b).to_string());
+        let detail = |f: fn(&crate::Bot) -> u64| {
+            bot.and_then(|b| b.details.as_ref())
+                .map_or_else(|| "?".to_owned(), |b| f(b).to_string())
+        };
         let rows = [
             format!("Level  {}", stat(|b| b.level as u64)),
             format!("XP  {}", stat(|b| b.xp)),
             format!("Health  {}%", stat(|b| b.health as u64)),
-            format!("Mana  {}%", stat(|b| b.mana as u64)),
-            format!("Potions  {}", stat(|b| b.potions as u64)),
+            format!("Mana  {}%", detail(|b| b.mana as u64)),
+            format!("Potions  {}", detail(|b| b.potions as u64)),
             format!("Settled  {}{:.6}", "$", self.spent as f64 / 1e9),
             format!("Reserved  {}{:.6}", "$", self.reserved as f64 / 1e9),
             format!("Operator events  {}", self.operators),
@@ -388,7 +384,7 @@ pub(super) fn export(
         visible.update(b"\n");
         n += 1;
         if event["kind"] == "sample" {
-            let bot = sample(&event)?;
+            let bot = sample(&event, focus_id(manifest))?;
             if event["t_ms"].as_u64().ok_or("invalid sample time")? < start {
                 prior = Some(bot.position);
             } else {
@@ -404,7 +400,10 @@ pub(super) fn export(
         return Err("video requires at least one actual recorded position".into());
     }
 
-    let mut projection = Projection::new(unsigned(&manifest["sample_ms"])?);
+    let mut projection = Projection {
+        focus: focus_id(manifest),
+        ..Projection::new(unsigned(&manifest["sample_ms"])?)
+    };
     let mut next = 0;
     // Flush frames strictly before this event. Equal timestamps include all
     // events in id order, including the final event at the right boundary.

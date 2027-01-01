@@ -2013,8 +2013,8 @@ bool BotEngine::formPartyWithLeader(BotState& leader, const std::shared_ptr<Play
 		leader.huntScriptId = script->id;
 		logHuntAssign(leader, script->id);
 		leader.huntTownId = script->townId;
-		leader.huntStartTime = OTSYS_TIME();
-		leader.huntEndTime = leader.huntStartTime + uniform_random(PARTY_HUNT_TIME_MIN, PARTY_HUNT_TIME_MAX) * 1000LL;
+		leader.huntClock = { OTSYS_TIME(), BotHuntClock::Origin::Party };
+		leader.huntEndTime = leader.huntClock.startedAt + uniform_random(PARTY_HUNT_TIME_MIN, PARTY_HUNT_TIME_MAX) * 1000LL;
 		leader.huntKillCount = 0;
 		leader.huntWaypointIdx = 0;
 		leader.huntPatrolCycles = 0;
@@ -2332,7 +2332,7 @@ bool BotEngine::formPartyWithLeader(BotState& leader, const std::shared_ptr<Play
 			leader.guid == initiatorGuid ? "INITIATOR" : (getBaseVocation(leader.vocationId) == 4 ? "EK" : "RP"),
 			initiatorGuid);
 		castLog(leader, fmt::format("PARTY_HUNT: Formed! script='{}' members=[{}] hunt={}min",
-			script->name, memberNames, (leader.huntEndTime - leader.huntStartTime) / 60000));
+			script->name, memberNames, (leader.huntEndTime - leader.huntClock.startedAt) / 60000));
 
 		return true;
 	}
@@ -2540,7 +2540,7 @@ void BotEngine::doPartyHunt(BotState& bot) {
 	// covers most paths; this is a belt-and-suspenders safety net.
 	if (!assembling && leaderBot->state == BotAIState::HUNTING &&
 		(leaderBot->huntPhase == HuntPhase::LEAVING || leaderBot->huntPhase == HuntPhase::RESUPPLYING)) {
-		int64_t partyAge = OTSYS_TIME() - leaderBot->huntStartTime;
+		int64_t partyAge = OTSYS_TIME() - leaderBot->huntClock.startedAt;
 		if (partyAge < 5000) {
 			g_logger().warn("[BotEngine] PARTYHUNT-STALE: party #{} fresh ({}ms) but leader phase={} — resetting to PREPARING instead of dissolving",
 				partyHuntId, partyAge, static_cast<int>(leaderBot->huntPhase));

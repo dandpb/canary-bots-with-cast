@@ -18,6 +18,47 @@ canary-brain replay serve --recording /tmp/replay-demo.sqlite3 --port 8092
 
 Open `http://127.0.0.1:8092/replay`. Both demonstration runs are explicitly synthetic. They verify the viewer, not model skill, actual character progress or real provider prices. Select the second run, jump to a level milestone, play at a different speed and inspect a recorded event. The standalone viewer has no game-command endpoint and makes no model requests.
 
+## Focused Decision 2 diagnostics in the Rust worker
+
+For one fixed bot in a rotating roster, keep the existing provider, credential
+file, Decision 2 route and roster. Add this recording object to the Rust worker
+configuration. Use a new namespace and a dedicated writable database.
+
+```json
+"recording": {
+  "path": "/var/lib/canary-brain/decision2.sqlite3",
+  "namespace": "grizzle-d2",
+  "focus_bot": 65001,
+  "sample_ms": 1000,
+  "max_bytes": 536870912
+}
+```
+
+The focus must be in `bots`. Both active and shadow Decision 2 routes work.
+Timed runs, run caps, supplied manifests and benchmark supervision are excluded.
+Only the chosen bot gets a `decision2-focus` lifetime manifest. Other bots
+keep their normal scheduling. The same storage ceiling and gap rules below
+apply. Removing the object on a subsequent worker start disables recording.
+This is a Rust worker option. The Python worker does not accept it.
+
+With the operator enabled and no separate `operator_replay_file`, read
+`/api/replays`, then `/api/replay/seek` and `/api/replay/events` locally.
+Match a frame by wall time, world, segment, position and objective. Discard
+ambiguous windows and gaps. The reduced samples omit names and nearby players.
+The focused stream excludes memory, dialogue and raw provider messages.
+It keeps numeric charges and open reservations by request ID for the replay
+summary. A boolean signals nearby activity without identifying creatures.
+ZIP import and sampled video export check the focused bot ID against the
+manifest. Video shows missing mana and potion counts as unknown and withholds
+the name. Regular recordings still require the full bot sample.
+
+Authorized immediate orders produce decision events with phase `decision2`.
+Shadow comparisons never authorize an action. Active proposals still pass
+through admission. Join proposals, selection, admission and intents by
+`decision_id`, then match native outcomes by `action_id`. Autonomous policy
+decisions follow their own stages. A proposal alone proves neither movement
+nor the cause of an obstruction.
+
 ## Record an existing bot
 
 Recording is disabled unless `recording` is present in the worker configuration. It also works with the existing direct OpenAI configuration; gateway migration is a separate explicit deployment change.

@@ -27,7 +27,15 @@ struct Publication {
     parent: PathBuf,
     prefix: String,
     names: [String; 2],
-    _lock: File,
+    lock: File,
+}
+
+impl Drop for Publication {
+    fn drop(&mut self) {
+        // A concurrent fork can keep the same open file description alive
+        // until exec. End our ownership now, including on recovery errors.
+        let _ = self.lock.unlock();
+    }
 }
 
 impl Publication {
@@ -59,7 +67,7 @@ impl Publication {
             parent,
             prefix: format!(".canary-video-{key}-"),
             names: [video.to_owned(), format!("{video}.json")],
-            _lock: lock,
+            lock,
         };
         publisher.recover()?;
         Ok(publisher)
@@ -208,6 +216,23 @@ pub(super) fn publish(encoded: &Path, output: &Path, evidence: &Value) -> Result
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn publication_releases_lock_even_with_an_inherited_descriptor() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let path = root.path().join("video.mp4");
+        let publisher = Publication::lock(&path)?;
+        // Same open file description as a child holds between fork and exec.
+        let inherited = publisher.lock.try_clone()?;
+        assert!(Publication::lock(&path).is_err());
+        drop(publisher);
+        let next = Publication::lock(&path)?;
+        drop(inherited);
+        assert!(Publication::lock(&path).is_err());
+        drop(next);
+        preflight(&path)
+    }
 
     #[test]
     fn active_lock_and_orphan_recovery_keep_foreign_names() -> Result<()> {
