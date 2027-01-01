@@ -183,3 +183,42 @@ fn survival_reserve_only_preempts_exposed_autonomous_hunts() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn survival_exits_before_the_last_potion_even_at_full_health() -> Result<()> {
+    for (mana, stock, expected) in [
+        (10, 1, true),
+        (0, 0, true),
+        (11, 0, false),
+        (9, 2, false),
+        (70, 0, false),
+    ] {
+        let root = tempfile::tempdir()?;
+        let mut w = fixture(root.path())?;
+        let peer = UnixDatagram::bind(&w.endpoint.peer)?;
+        peer.set_nonblocking(true)?;
+        let mut o = hunt();
+        o["nearby"].as_array_mut().unwrap().truncate(1);
+        o["bot"]["health"] = json!(100);
+        o["bot"]["mana"] = json!(mana);
+        o["bot"]["potions"] = json!(stock);
+        let mut buf = [0; MAX_PACKET];
+        for seq in 1..=2 {
+            o["sequence"] = json!(seq);
+            o["captured_ms"] = json!(1000 + seq * 200);
+            w.observe(o.clone())?;
+            if expected && seq == 1 {
+                let n = peer.recv(&mut buf)?;
+                let intent: Value = serde_json::from_slice(&buf[..n])?;
+                assert_eq!(intent["candidate_id"], "retreat");
+                assert_eq!(intent["observation_sequence"], 1);
+            } else {
+                assert_eq!(
+                    peer.recv(&mut buf).unwrap_err().kind(),
+                    std::io::ErrorKind::WouldBlock
+                );
+            }
+        }
+    }
+    Ok(())
+}

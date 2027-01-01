@@ -26,13 +26,19 @@ loss of at least three points in 100–1000 ms can raise that reserve to
 10 plus the projected loss over 1200 ms rounded up, capped at 75%. A
 heal resets the slope. When the peak ages past 1000 ms, the last two
 observations can still establish a loss within the same time limits.
-Samples above 75% can inform the next observation but cannot start a retreat. Inside the
-reserve the following signals can preempt the hunt.
+The HP forecast alone cannot trigger a retreat above 75%. A separate supply
+check can interrupt the same exposed solo hunt even at full health. With 10%
+mana or less and at most one usable potion left, the worker requests retreat
+before the last dose is spent. Both readings must be present. The count
+combines potion types and cannot guarantee a heal. A fresh start with no
+remaining resources under lethal damage can still end in death.
+The following signals can preempt the hunt.
 
 | Signal | Initial trigger |
 | --- | --- |
 | `critical` | HP at or below 15% |
-| `mana` | Mana at or below 5% and either no potions, or HP at or below 30% with multiple threats |
+| `depletion` | Above 15% HP, mana at or below 10% and zero or one potion, regardless of the HP reserve |
+| `mana` | Mana at or below 5% and HP at or below 30% with multiple threats, after the supply check |
 | `reserve` | Multiple threats and no potions or very low mana. Also applies between 40% and the reserve if the one-second forecast drops below 40% |
 | `forecast` | A fall of at least three percentage points over 100–1,000 ms projects HP below 10% 1.2 seconds later |
 | `damage` | Loss of at least 8 percentage points with multiple threats or 12 with one, from a recent low-health peak within 1.2 seconds |
