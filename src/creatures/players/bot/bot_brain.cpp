@@ -1526,6 +1526,19 @@ bool BotEngine::tryRetreatExit(BotState &bot) {
 	}
 }
 
+// Both the early floor-change tick and the movement planner must preserve
+// any interaction at the first node when the Coryms route is customized.
+bool BotEngine::hasPlainSummitEntry(uint32_t scriptId) const {
+	if (scriptId != 403) return false;
+	for (const auto &script : huntScripts_) {
+		if (script.id != scriptId || script.travelToWaypoints.empty()) continue;
+		const auto &first = script.travelToWaypoints.front();
+		return first.pos == Position(33009, 32100, 7) && first.type == WaypointType::NODE
+		    && !first.itemId && !first.isWalkOnFc && first.extraData.empty();
+	}
+	return false;
+}
+
 bool BotEngine::brainPartyMove(BotState &bot, const Position &leaderPosition) {
 	if (!brainOwns(bot.guid)) {
 		return false;
@@ -1657,11 +1670,7 @@ bool BotEngine::brainPartyMove(BotState &bot, const Position &leaderPosition) {
 		if (!route.step && botbrain::SummitReturn::admits({ at.x, at.y, at.z },
 		                                                { leaderPosition.x, leaderPosition.y, leaderPosition.z })) {
 			if (bot.currentPos != at) return true;
-			for (const auto &script : huntScripts_) {
-				if (script.id != session.script || script.travelToWaypoints.empty()) continue;
-				const auto &first = script.travelToWaypoints.front();
-				if (first.pos != Position(33009, 32100, 7) || first.type != WaypointType::NODE
-				    || first.itemId || first.isWalkOnFc || !first.extraData.empty()) break;
+			if (hasPlainSummitEntry(session.script)) {
 				resetFloorChange(bot);
 				plannerReplan(bot, player);
 				session.skipped = 0;

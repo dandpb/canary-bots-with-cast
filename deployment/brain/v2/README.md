@@ -24,7 +24,9 @@ The reserve starts at 40% HP. Add five percentage points for two or more
 nearby monsters and ten for zero potions or at most 5% mana. A measured
 loss of at least three points in 100–1000 ms can raise that reserve to
 10 plus the projected loss over 1200 ms rounded up, capped at 75%. A
-heal resets the slope. Samples above 75% can inform the next observation but cannot start a retreat. Inside the
+heal resets the slope. When the peak ages past 1000 ms, the last two
+observations can still establish a loss within the same time limits.
+Samples above 75% can inform the next observation but cannot start a retreat. Inside the
 reserve the following signals can preempt the hunt.
 
 | Signal | Initial trigger |

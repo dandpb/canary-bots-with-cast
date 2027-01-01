@@ -13,8 +13,11 @@ root = Path(__file__).resolve().parents[2]
 brain = (root / "src/creatures/players/bot/bot_brain.cpp").read_text()
 nav = (root / "src/creatures/players/bot/bot_nav.cpp").read_text()
 header = (root / "src/creatures/players/bot/bot_engine_impl.hpp").read_text()
-movement = brain[brain.index("bool BotEngine::brainPartyMove("):]
+movement = brain[brain.index("bool BotEngine::hasPlainSummitEntry("):]
 movement = movement[:movement.index('\n\tif (session.action == "resupply")')] + "\nreturn false;\n}\n"
+tick = (root / "src/creatures/players/bot/bot_tick.cpp").read_text()
+start = tick.index("// A pending descent owns")
+pending = tick[start:tick.index("// Handle floor change state machine", start)]
 detector = nav[nav.index("bool BotEngine::plannerWalkBlocked("):]
 detector = detector[:detector.index('// Throw away every cached routing decision')]
 threshold = re.search(r"PLANNER_STUCK_MS\s*=\s*(\d+)", header)[1]
@@ -65,11 +68,13 @@ struct Player {
  void setChaseMode(bool){} void setFollowCreature(std::nullptr_t){} void stopEventWalk(){}
  std::shared_ptr<Party> getParty(){return nullptr;}
 };
-struct BotState {uint32_t guid=1,pendingWalkPauseEventId=0;Position currentPos;
+enum class FloorChangeState { NONE, PENDING };
+struct BotState {FloorChangeState fcState=FloorChangeState::NONE; uint32_t guid=1,pendingWalkPauseEventId=0;Position currentPos;
  std::shared_ptr<Player> player=std::make_shared<Player>();
  auto getPlayer(){return player;}
 };
 struct Session {
+ std::array<uint16_t,3> home{32957,32076,7};
  std::string action="retreat",actionId="goal";int64_t started=0,lastMove=0;
  uint32_t retreatScript=0,skipped=0;size_t retreatWaypoint=0,retreatLimit=0;
  std::optional<botbrain::RetreatWaypoint> alternateHome,failedArrival;
@@ -135,6 +140,11 @@ public:
  void castLog(BotState&,const std::string&){}
  bool plannerWalkBlocked(BotState&,const std::shared_ptr<Player>&);
  void plannerReplan(BotState&,const std::shared_ptr<Player>& p){replans++;p->listWalkDir.clear();}
+ void pendingDescent(BotState& bot) {
+  auto player=bot.getPlayer();
+''' + pending + r'''
+ }
+ bool hasPlainSummitEntry(uint32_t) const;
  bool brainPartyMove(BotState&,const Position&);
 };
 '''
@@ -226,7 +236,14 @@ int main(){
   s.waypoint=1;tick();assert(!s.summit.active);s.waypoint=0;
   e.runtime.autonomous=0;tick();assert(!s.summit.active);e.runtime.autonomous=1;
   auto &first=e.huntScripts_[0].travelToWaypoints[0];
-  first.itemId=123;tick();assert(!s.summit.active);first.itemId=0;
+  b.fcState=FloorChangeState::PENDING;
+  first.itemId=123;e.pendingDescent(b);assert(!e.resets && !e.replans);
+  tick();assert(!s.summit.active);first.itemId=0;
+  first.type=WaypointType::ROPE;e.pendingDescent(b);assert(!e.resets);first.type=WaypointType::NODE;
+  first.isWalkOnFc=true;e.pendingDescent(b);assert(!e.resets);first.isWalkOnFc=false;
+  first.extraData="use";e.pendingDescent(b);assert(!e.resets);first.extraData.clear();
+  e.pendingDescent(b);assert(e.resets==1 && e.replans==1);
+  b.fcState=FloorChangeState::NONE;e.resets=e.replans=0;
   first.pos.x++;tick();assert(!s.summit.active);first.pos=entry;
   b.player->listWalkDir={1,1};tick();
   assert(s.summit.active && !s.summit.step && e.resets==1 && b.player->listWalkDir.empty());

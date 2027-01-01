@@ -92,9 +92,13 @@ impl Pressure {
             self.low_peak_at = now;
         }
         // A partial heal cancels the old slope, but cannot hide sustained low HP.
-        if hp >= self.peak || hp > self.previous || now - self.peak_at > 1200 {
+        if hp >= self.peak || hp > self.previous {
             self.peak = hp;
             self.peak_at = now;
+        } else if now - self.peak_at > 1000 {
+            // The peak expired, but the last pair can still span a valid hit.
+            self.peak = self.previous;
+            self.peak_at = self.last;
         }
         self.last = now;
         self.previous = hp;
@@ -298,6 +302,21 @@ mod tests {
         ] {
             let o = json!({"bot":{"health":hp,"mana":90,"potions":20},"captured_ms":t});
             assert_eq!(state.update(&o, 1), expected, "at {t}");
+        }
+    }
+
+    #[test]
+    fn expired_peak_does_not_mask_a_recent_hit() {
+        for end in [1101, 1200, 1300, 1301] {
+            let mut state = Pressure::default();
+            for (t, hp, expected) in [
+                (100, 70, None),
+                (900, 69, None),
+                (end, 45, Some("forecast")),
+            ] {
+                let o = json!({"bot":{"health":hp,"mana":90,"potions":20},"captured_ms":t});
+                assert_eq!(state.update(&o, 1), expected, "at {t}");
+            }
         }
     }
 

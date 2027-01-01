@@ -4655,6 +4655,7 @@ public:
 	bool tryRetreatExit(BotState &bot);
 	bool brainPartyMove(BotState &bot, const Position &leaderPosition);
 	bool brainOwns(uint32_t guid) const;
+	bool hasPlainSummitEntry(uint32_t scriptId) const;
 	bool brainCanStartSoloObjective(const BotState &bot) const;
 	bool brainHuntReachable(const HuntScript &script, const Position &position, uint32_t guid);
 	uint32_t brainAvailableHunts(BotState &bot);

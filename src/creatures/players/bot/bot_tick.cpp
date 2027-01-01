@@ -5145,10 +5145,11 @@ void BotEngine::processBot(BotState& bot) {
 	    && brain_->isAutonomous(bot.guid) && !player->getParty()) {
 		const auto &goal = brain_->sessions.at(bot.guid);
 		const auto &at = player->getPosition();
-		if (goal.action == "hunt" && !goal.actionId.empty() && goal.script == 403 && !goal.waypoint
+		if (goal.action == "hunt" && !goal.actionId.empty() && !goal.waypoint
 		    && !goal.summit.step && !goal.summit.active && bot.currentPos == at
 		    && botbrain::SummitReturn::admits({ at.x, at.y, at.z },
-		                                     { goal.home[0], goal.home[1], static_cast<uint8_t>(goal.home[2]) })) {
+		                                     { goal.home[0], goal.home[1], static_cast<uint8_t>(goal.home[2]) })
+		    && hasPlainSummitEntry(goal.script)) {
 			resetFloorChange(bot);
 			plannerReplan(bot, player);
 		}
