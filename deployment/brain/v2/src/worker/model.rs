@@ -318,6 +318,10 @@ fn invoke(routes: &Routes, ctx: &mut Context<'_>, job: &Job) -> Result<Value> {
 impl Worker {
     pub(super) fn record_requests(&mut self) {
         while let Ok((b, event)) = self.models.events.try_recv() {
+            if event["phase"] == "decision2" {
+                self.emit(b, "decision", event, None);
+                continue;
+            }
             let key = format!(
                 "request:{}:{}",
                 text(&event["request_id"]),

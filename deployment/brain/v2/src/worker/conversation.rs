@@ -218,6 +218,11 @@ impl Worker {
             _ => false,
         };
         if stale_order(o, m, live) || invalid {
+            if answer["source"] == "gemini_decision_2" {
+                self.emit(b,"decision",json!({"phase":"admission","status":"vetoed",
+                    "source":"dialogue","decision_id":job.token,"world":o["world"],
+                    "candidate":candidate,"reason":if invalid {"candidate_no_longer_eligible"} else {"stale_order"}}),None);
+            }
             self.reply(o, m, "");
             return Ok(());
         }

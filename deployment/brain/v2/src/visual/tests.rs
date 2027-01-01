@@ -140,6 +140,47 @@ fn available(svg: bool) -> bool {
 }
 
 #[test]
+fn focused_video_preserves_reduced_samples() -> Result<()> {
+    if !available(true) {
+        return Ok(());
+    }
+    let tmp = tempfile::tempdir()?;
+    let db = tmp.path().join("source.db");
+    let output = tmp.path().join("focused.mp4");
+    recording(&db)?;
+    let reduced =
+        json!({"bot":{"id":7,"position":[100,100,7],"level":3,"xp":1000,"health":90,"alive":true}});
+    let conn = rusqlite::Connection::open(&db)?;
+    conn.execute(
+        "UPDATE replay_events SET data=? WHERE kind='sample'",
+        [reduced.to_string()],
+    )?;
+    let export = || {
+        execute(&[
+            "video".into(),
+            "--recording".into(),
+            db.display().to_string(),
+            "--output".into(),
+            output.display().to_string(),
+            "--run=test".into(),
+            "--speed=5".into(),
+            "--fps=2".into(),
+        ])
+    };
+    assert!(export().is_err());
+    conn.execute("UPDATE replay_runs SET manifest=json_set(manifest,'$.participant','decision2-focus','$.bot_id',8)",[])?;
+    assert!(export().is_err());
+    conn.execute(
+        "UPDATE replay_runs SET manifest=json_set(manifest,'$.bot_id',7)",
+        [],
+    )?;
+    let result = export()?;
+    assert_eq!(result["frames"], 4);
+    assert_eq!(sha(fs::read(&output)?), result["video_sha256"]);
+    Ok(())
+}
+
+#[test]
 fn sampled_real_codec_and_recomputable_provenance() -> Result<()> {
     if !available(true) {
         return Ok(());

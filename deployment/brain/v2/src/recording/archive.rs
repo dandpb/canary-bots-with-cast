@@ -110,7 +110,7 @@ fn bounded_text(v: &Value, max: usize) -> bool {
     v.as_str()
         .is_some_and(|s| !s.is_empty() && s.chars().count() <= max)
 }
-fn valid_event(event: &Value) -> Result<()> {
+fn valid_event(event: &Value, focus: Option<u64>) -> Result<()> {
     if !event.as_object().is_some_and(|o| o.len() == 7)
         || event["id"].as_u64().unwrap_or(0) == 0
         || !bounded_text(&event["key"], 256)
@@ -124,16 +124,7 @@ fn valid_event(event: &Value) -> Result<()> {
     }
     let d = &event["data"];
     if event["kind"] == "sample" {
-        let b: crate::Bot = serde_json::from_value(d["bot"].clone()).map_err(err)?;
-        if b.id == 0
-            || b.level == 0
-            || b.name.chars().count() > 64
-            || b.state.chars().count() > 32
-            || b.health > 100
-            || b.mana > 100
-        {
-            return Err("invalid archived sample".into());
-        }
+        sample(event, focus)?;
     }
     if event["kind"] == "lifecycle"
         && d.get("deaths").is_some()
@@ -204,7 +195,7 @@ pub fn import_archive(path: &Path, destination: &Path) -> Result<String> {
     for key in &batches {
         let batch = member(&mut archive, key, Some(&hashes[*key]))?;
         for e in batch.as_array().ok_or("invalid event batch")? {
-            valid_event(e)?;
+            valid_event(e, focus_id(&m))?;
             if !keys.insert(e["key"].as_str().unwrap().to_owned()) {
                 return Err("archive repeats events".into());
             }
