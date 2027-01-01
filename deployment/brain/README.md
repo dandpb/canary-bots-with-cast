@@ -218,14 +218,14 @@ effect without rebuilding or restarting either process.
   occupying a forward square. If none qualifies, the bot can target an
   adjacent hostile on a lateral or backward step only when its removal
   opens a new exit at least two tiles closer (or reaches the target)
-  within a four-tile radius. It never walks through the creature. Check `summit probe` for the search result.
+  within a four-tile radius. Look for `BLOCKED: verified lateral exit`. It never walks through the creature. Check `summit probe` for the search result.
   An unexpected floor ends the attempt. The stationary timeout is 20 seconds
   for the first five crossings and 40 on the ridge, allowing two 15-second
   search cooldowns. A `stalled before crossing` index counts completed
   crossings from zero. Index 7 therefore identifies the eighth crossing.
   During solo explorer hunts and retreats a potion that raises health to
   at least 55% can save the healing spell until the next loss, paralysis
-  or potion unlock (one second maximum). The regular spell can fire up to
+  or potion unlock (one second maximum). A hit projected to leave less than 10% at the next sample overrides that hold. The regular spell can fire up to
   90% HP if recent damage projects HP at or below the usual threshold in
   one second plus up to 200 ms while potions are locked. Look for
   `HEAL: predictive` and `HEAL: reserve`. Mana and cooldowns still apply.

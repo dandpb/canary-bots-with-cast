@@ -972,7 +972,9 @@ bool BotEngine::tryAttackBlockingMonster(BotState& bot, const Position* toward) 
 		}
 		return attack(monster);
 	}
-	return lateral && attack(lateral);
+	if (!lateral) return false;
+	castLog(bot, "BLOCKED: verified lateral exit");
+	return attack(lateral);
 }
 
 // Step past an NPC standing in a narrow corridor when A* has found no route around it.

@@ -347,7 +347,10 @@ namespace botbrain {
 			if (!valid || loss || paralyzed || !wait || int64_t(hp) * 100 < int64_t(maximum) * 55) {
 				holdUntil = 0;
 			}
-			if (drank && holdHealAfterPotion(before, hp, maximum, paralyzed)) {
+			// Never spend the last safe slot waiting for another sample.
+			const auto nextHit = loss ? (loss * 200 + elapsed - 1) / elapsed : 0;
+			if (drank && (hp - nextHit) * 100 >= int64_t(maximum) * 10
+			    && holdHealAfterPotion(before, hp, maximum, paralyzed)) {
 				holdUntil = now + wait;
 			}
 			sampled = now;

@@ -37,7 +37,7 @@ fn danger(o: &Value) -> Option<usize> {
         || b["alive"] != true
         || b["objective"] != "hunt"
         || b["objective_running"] != true
-        || b["health"].as_u64()? > 75
+        || b["health"].as_u64()? > 100
         || !list(&o["messages"]).is_empty()
         || !list(&o["actions"])
             .iter()
@@ -105,10 +105,8 @@ impl Pressure {
         // high observations for the slope, never assume a heal will land.
         let elapsed = now - self.peak_at;
         let projected = forecast(self.peak, hp, elapsed);
-        let dynamic = projected.map_or(0, |_| {
-            (10 + ((self.peak - hp) * 1200).div_ceil(elapsed)).min(75)
-        });
-        if hp > reserve(enemies, scarce).max(dynamic) {
+        let dynamic = projected.map_or(0, |_| 10 + ((self.peak - hp) * 1200).div_ceil(elapsed));
+        if hp > reserve(enemies, scarce).max(dynamic).min(75) {
             return None;
         }
         if hp <= 15 {
@@ -121,7 +119,7 @@ impl Pressure {
         if enemies >= 2 && scarce {
             return Some("reserve");
         }
-        if projected.is_some_and(|next| next < 10) {
+        if hp < dynamic {
             return Some("forecast");
         }
         if hp >= 40 {
@@ -292,7 +290,7 @@ mod tests {
             (100, 75, None),
             (200, 74, None),
             (200, 55, None),
-            (400, 60, Some("reserve")),
+            (400, 60, Some("forecast")),
             (500, 64, None),
             (600, 63, None),
             (1700, 48, None),
@@ -300,6 +298,31 @@ mod tests {
         ] {
             let o = json!({"bot":{"health":hp,"mana":90,"potions":20},"captured_ms":t});
             assert_eq!(state.update(&o, 1), expected, "at {t}");
+        }
+    }
+
+    #[test]
+    fn survival_one_more_sample_can_cross_nine() {
+        let mut state = Pressure::default();
+        let mut o = json!({"bot":{"health":29,"mana":90,"potions":20},"captured_ms":100});
+        assert_eq!(state.update(&o, 1), None);
+        o["captured_ms"] = json!(500);
+        o["bot"]["health"] = json!(24);
+        assert_eq!(state.update(&o, 1), Some("forecast"));
+    }
+
+    #[test]
+    fn survival_observes_high_health_without_preempting() {
+        let mut state = Pressure::default();
+        for (t, hp, expected) in [
+            (100, 100, None),
+            (300, 80, None),
+            (500, 60, Some("forecast")),
+            (600, 64, None),
+            (800, 63, None),
+        ] {
+            let o = json!({"bot":{"health":hp,"mana":90,"potions":20},"captured_ms":t});
+            assert_eq!(state.update(&o, 1), expected);
         }
     }
 }

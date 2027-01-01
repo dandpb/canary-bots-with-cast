@@ -864,3 +864,12 @@ TEST(BotBrainProtocol, LateralBlockerMustOpenANewExit) {
 	EXPECT_FALSE(opensRetreatExit(at, { 100, 98, 7 }, goal, corridor));
 	EXPECT_FALSE(opensRetreatExit(at, step, { 110, 100, 8 }, corridor));
 }
+
+TEST(BotBrainProtocol, PotionMustNotDelayAnUrgentSpell) {
+	botbrain::RecoveryWindow w;
+	w.observe(1000, 85, 85, 100, 0, false, false);
+	auto danger = w.observe(1200, 35, 55, 100, 1000, true, false);
+	EXPECT_EQ(danger.predicted, 0);
+	EXPECT_FALSE(danger.hold);
+	EXPECT_TRUE(w.observe(1400, 52, 60, 100, 1000, true, false).hold);
+}
