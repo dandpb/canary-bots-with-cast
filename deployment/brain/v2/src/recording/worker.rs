@@ -443,7 +443,32 @@ fn focused_data(kind: &str, data: &Value) -> Value {
             "elapsed_ms",
         ],
     );
+    // Keep the typed inputs used by replay summaries, never raw provider
+    // usage, operator notes or the identities of nearby creatures.
+    if kind == "request" {
+        for key in ["spent_nanousd", "reserved_nanousd"] {
+            if let Some(amount) = data[key].as_i64().filter(|v| *v >= 0) {
+                out[key] = json!(amount);
+            }
+        }
+    }
+    if kind == "lifecycle" && data["deaths"].is_u64() {
+        out["deaths"] = data["deaths"].clone();
+        if let Some(owned) = data["model_owned"].as_bool() {
+            out["model_owned"] = json!(owned);
+        }
+    }
+    if kind == "operator" {
+        out["operation"] = fields(data, &["operation"])["operation"].clone();
+        out["automatic"] = json!(data["automatic"] == true);
+    }
+    if kind == "outcome"
+        && let Some(delta) = data["metrics"]["defeats_delta"].as_u64()
+    {
+        out["metrics"] = json!({"defeats_delta":delta});
+    }
     if kind == "sample" {
+        out["occupied"] = json!(data["nearby"].as_array().is_some_and(|v| !v.is_empty()));
         let bot = &data["bot"];
         out["bot"] = fields(
             bot,

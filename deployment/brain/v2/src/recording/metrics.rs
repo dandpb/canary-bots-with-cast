@@ -70,6 +70,7 @@ impl Metrics {
                     b["objective"].as_str(),
                     Some("hunt" | "resupply" | "retreat")
                 )
+                && d["occupied"] != true
                 && d["nearby"].as_array().is_none_or(Vec::is_empty)
                 && number(&b["health"]) >= 80;
             if dt > 5000 || !same_goal || progress || !working {

@@ -46,6 +46,8 @@ With the operator enabled and no separate `operator_replay_file`, read
 Match a frame by wall time, world, segment, position and objective. Discard
 ambiguous windows and gaps. The reduced samples omit names and nearby players.
 The focused stream excludes memory, dialogue and raw provider messages.
+It keeps numeric charges and open reservations by request ID for the replay
+summary. A boolean signals nearby activity without identifying creatures.
 
 Authorized immediate orders produce decision events with phase `decision2`.
 Shadow comparisons never authorize an action. Active proposals still pass
