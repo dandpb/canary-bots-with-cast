@@ -911,3 +911,72 @@ fn rapid_return_breaks_the_idle_loop_beyond_the_stairs() {
     sup.at += 42.;
     assert!(offered(&sup.offers(&s, false).unwrap(), "retreat"));
 }
+
+#[test]
+fn thais_idle_walk_after_a_long_return_is_not_an_emergency() {
+    let db = database();
+    let (mut sup, mut s) = fixture(&db);
+    s["bot"]["town_id"] = json!(8);
+    s["bot"]["objective"] = json!("retreat");
+    s["bot"]["state"] = json!("IDLE");
+    s["nearby"] = json!([]);
+    s["actions"] = json!([{"id":"continue","action":"continue"},{"id":"hold","action":"hold"},{"id":"retreat","action":"retreat"}]);
+    sup.observe(&s).unwrap();
+    pending_retreat(&db, "thais");
+    receipt(
+        &sup,
+        "thais",
+        "completed",
+        "temple_reached",
+        json!({
+            "elapsed_seconds":13.512, "retreat_arrived":1, "retreat_protected":1,
+            "retreat_x":32367,"retreat_y":32238,"retreat_z":7,
+            "temple_x":32369,"temple_y":32241,"temple_z":7
+        }),
+    );
+    s["bot"]["objective_running"] = json!(false);
+    s["bot"]["objective"] = json!("follow");
+    for (delay, state, position) in [
+        (43.553, "IDLE", [32354, 32235, 6]),
+        (75., "DWELLING", [32348, 32238, 7]),
+        (300., "IDLE", [32309, 32241, 8]),
+    ] {
+        sup.at = 10_000. + delay;
+        s["bot"]["state"] = json!(state);
+        s["bot"]["position"] = json!(position);
+        sup.observe(&s).unwrap();
+        let auto = sup.offers(&s, false).unwrap();
+        assert!(!offered(&auto, "retreat"), "idle recall at {delay}s");
+        assert!(offered(&auto, "continue"));
+        assert!(offered(&sup.view().unwrap()["bots"][0], "retreat"));
+        assert!(request(sup.command(7, "retreat", &Value::Null).unwrap()).retry_retreat);
+    }
+    for (ptr, value) in [
+        ("/bot/health", json!(79)),
+        ("/bot/potions", json!(19)),
+        ("/nearby", json!([{"id":9}])),
+        ("/bot/state", json!("COMBAT")),
+        ("/bot/objective_running", json!(true)),
+        ("/bot/objective", json!("hunt")),
+        ("/party", json!({"leader_id":4})),
+        ("/bot/town_id", json!(9)),
+        ("/bot/town_id", Value::Null),
+        ("/world", json!("other")),
+        ("/objective_generation", json!(3)),
+        ("/bot/position", json!([32308, 32241, 7])),
+        ("/bot/position", json!([32369, 32241, 10])),
+    ] {
+        let mut changed = s.clone();
+        changed["party"] = Value::Null;
+        *changed.pointer_mut(ptr).unwrap() = value;
+        assert!(
+            offered(&sup.offers(&changed, false).unwrap(), "retreat"),
+            "{ptr}"
+        );
+    }
+    s["actions"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"action":"target","id":"target:9"}));
+    assert!(offered(&sup.offers(&s, false).unwrap(), "retreat"));
+}
