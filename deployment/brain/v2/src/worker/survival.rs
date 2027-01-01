@@ -110,13 +110,20 @@ impl Pressure {
         let elapsed = now - self.peak_at;
         let projected = forecast(self.peak, hp, elapsed);
         let dynamic = projected.map_or(0, |_| 10 + ((self.peak - hp) * 1200).div_ceil(elapsed));
-        if hp > reserve(enemies, scarce).max(dynamic).min(75) {
-            return None;
-        }
         if hp <= 15 {
             return Some("critical");
         }
-        if low_mana && (exhausted || (hp <= 30 && enemies >= 2)) {
+        // The last potion may restore only mana. Leave while escape is still
+        // possible, even if a recent heal obscured damage in the HP samples.
+        let depleted = b["potions"].as_u64().is_some_and(|n| n <= 1)
+            && b["mana"].as_u64().is_some_and(|m| m <= 10);
+        if depleted {
+            return Some("depletion");
+        }
+        if hp > reserve(enemies, scarce).max(dynamic).min(75) {
+            return None;
+        }
+        if low_mana && hp <= 30 && enemies >= 2 {
             return Some("mana");
         }
         // Do not wait for a second hit when outnumbered without a recovery resource.
@@ -219,8 +226,41 @@ mod tests {
     }
 
     #[test]
+    fn survival_last_potion_requires_both_readings_and_proximity() {
+        let mut o = json!({"bot":{"alive":true,"health":96,"position":[1,2,3],
+            "objective":"hunt","objective_running":true,"mana":8,"potions":1},"party":null,"messages":[],"autonomous":true,
+            "actions":[{"id":"retreat","action":"retreat"}],"captured_ms":100,
+            "nearby":[{"position":[5,2,3]}]});
+        assert_eq!(danger(&o), Some(1));
+        assert_eq!(Pressure::default().update(&o, 1), Some("depletion"));
+        for (path, value) in [
+            ("/nearby", json!([])),
+            ("/nearby/0/position", json!([6, 2, 3])),
+            ("/nearby/0/position", json!([1, 2, 4])),
+            ("/bot/objective", json!("travel")),
+            ("/bot/objective_running", json!(false)),
+            ("/bot/alive", json!(false)),
+            ("/actions", json!([])),
+            ("/autonomous", json!(false)),
+            ("/messages", json!([{}])),
+            ("/party", json!({"leader":3})),
+        ] {
+            let mut protected = o.clone();
+            *protected.pointer_mut(path).expect("fixture field") = value;
+            assert_eq!(danger(&protected), None, "{path}");
+        }
+        for field in ["mana", "potions"] {
+            let mut incomplete = o.clone();
+            incomplete["bot"][field] = Value::Null;
+            assert_eq!(Pressure::default().update(&incomplete, 1), None);
+        }
+        o["bot"]["health"] = json!(10);
+        assert_eq!(Pressure::default().update(&o, 1), Some("critical"));
+    }
+
+    #[test]
     fn survival_risk_boundaries() {
-        let mut o = json!({"bot":{"health":30,"mana":6,"potions":1},"captured_ms":1000});
+        let mut o = json!({"bot":{"health":30,"mana":6,"potions":2},"captured_ms":1000});
         let mut state = Pressure::default();
         assert_eq!(state.update(&o, 2), None);
         o["captured_ms"] = json!(1600);
@@ -235,7 +275,7 @@ mod tests {
         assert_eq!(state.update(&o, 2), Some("mana"));
         o["bot"]["potions"] = json!(0);
         o["captured_ms"] = json!(3200);
-        assert_eq!(state.update(&o, 1), Some("mana"));
+        assert_eq!(state.update(&o, 1), Some("depletion"));
         o["bot"]["mana"] = json!(80);
         o["captured_ms"] = json!(3900);
         assert_eq!(state.update(&o, 1), Some("sustained"));
