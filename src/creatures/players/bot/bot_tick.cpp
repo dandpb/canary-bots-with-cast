@@ -1177,22 +1177,21 @@ void BotEngine::maybeQueueVirtualPositionSave(BotState &bot) {
 // Mirrors live doHunting → doHuntPrepare/Travel/Patrol/Leaving/Resupply but skips depot/shop
 // item simulation, monster scans, spell casts, etc. Time-based hunt completion.
 void BotEngine::virtualAdvanceHunting(BotState &bot, int64_t elapsed_ms) {
-	// HUNT_VT diagnostic (2026-06-10): capture phase at entry so end-of-fn can detect
-	// transitions, and emit a [HUNT:STUCK] warn if this bot has been frozen in the
-	// same phase > 30min (warn rate-limited per-bot to 1 per 5min).
 	const int64_t huntVt_now = OTSYS_TIME();
 	const HuntPhase huntVt_prevPhase = bot.huntPhase;
 	auto &watch = virtualHuntWatch_[bot.guid];
 	watch.observe(bot, huntVt_now);
 	const int64_t huntVt_inPhaseMs = huntVt_now - watch.entered;
-	if (huntVt_inPhaseMs > 1800 * 1000LL) {
-		int64_t &huntVt_lastWarn = watch.warned;
-		if (huntVt_now - huntVt_lastWarn > 300000) {
-			huntVt_lastWarn = huntVt_now;
+	const auto warnIfStuck = [&] {
+		if (watch.shouldWarn(huntVt_now)) {
 			g_logger().warn("[HUNT:STUCK] bot guid={} name='{}' huntPhase={} huntScriptId={} wpIdx={} prepStep={} in_phase_ms={}",
 				bot.guid, bot.name, static_cast<int>(bot.huntPhase),
 				bot.huntScriptId, bot.huntWaypointIdx, bot.prepareStep, huntVt_inPhaseMs);
 		}
+	};
+	// Other phases can return early while walking. Patrols decide after this tick's move.
+	if (huntVt_prevPhase != HuntPhase::PATROLLING) {
+		warnIfStuck();
 	}
 
 	// Look up the active hunt script. If gone (reload, etc.), abort to IDLE.
@@ -1394,13 +1393,15 @@ void BotEngine::virtualAdvanceHunting(BotState &bot, int64_t elapsed_ms) {
 				break;
 			}
 			// Phase 6: index-based, 1 waypoint per 5s.
-			size_t newIdx = advanceWaypointIdx(bot.guid, bot.huntWaypointIdx, script->patrolWaypoints.size(), elapsed_ms);
+			const size_t previousIdx = bot.huntWaypointIdx;
+			size_t newIdx = advanceWaypointIdx(bot.guid, previousIdx, script->patrolWaypoints.size(), elapsed_ms);
 			newIdx = dangerSkipPatrolIdx(bot, *script, newIdx, true);   // #96 virtual twin of the live skip
 			bot.huntWaypointIdx = newIdx;
 			if (newIdx < script->patrolWaypoints.size()) {
 				bot.currentPos = script->patrolWaypoints[newIdx].pos;
 			}
-			if (bot.huntWaypointIdx >= script->patrolWaypoints.size()) {
+			const bool completedLap = bot.huntWaypointIdx >= script->patrolWaypoints.size();
+			if (completedLap) {
 				if (script->isQuest || script->scriptCategory == "quest") {
 					// Quest patrol done — walk the authored return leg, mirroring the live
 					// path. This used to drop straight to IDLE, skipping travel_from entirely.
@@ -1431,6 +1432,8 @@ void BotEngine::virtualAdvanceHunting(BotState &bot, int64_t elapsed_ms) {
 				bot.huntPatrolCycles++;
 				bot.huntWaypointIdx = 0;
 			}
+			watch.observePatrol(previousIdx, bot.huntWaypointIdx, completedLap, huntVt_now);
+			warnIfStuck();
 			break;
 		}
 

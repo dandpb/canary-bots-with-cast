@@ -109,6 +109,47 @@ int main() {
     watch.observe(b, 500);
     assert(watch.entered == 500);
 
+    // The phase age still matters for non-patrol warnings and transition logs.
+    constexpr int64_t limit = 1800000;
+    assert(!watch.shouldWarn(500 + limit));
+    assert(watch.shouldWarn(501 + limit));
+    assert(!watch.shouldWarn(501 + limit + 300000));
+    assert(watch.shouldWarn(502 + limit + 300000));
+
+    // A long patrol can reach the same waypoint on a new lap, even on
+    // one-point routes where the bot's uint8_t lap counter wraps.
+    for (size_t length : {1, 60, 70, 81}) {
+        VirtualHuntWatch patrol{.entered = 1000};
+        size_t index = length / 2;
+        for (int step = 1; step <= 720; ++step) {
+            const auto now = 1000 + step * 5000;
+            const auto next = (index + 1) % length;
+            patrol.observePatrol(index, next, next == 0, now);
+            assert(!patrol.shouldWarn(now));
+            index = next;
+        }
+        assert(patrol.entered == 1000);
+        const auto deadline = 1000 + 720 * 5000 + limit;
+        assert(!patrol.shouldWarn(deadline));
+        assert(patrol.shouldWarn(deadline + 1));
+    }
+
+    // Starting mid-lap, backtracking and revisiting the same high are a stall.
+    VirtualHuntWatch patrol{.entered = 1000};
+    patrol.observePatrol(42, 41, false, 901000);
+    patrol.observePatrol(41, 42, false, 1701000);
+    assert(patrol.shouldWarn(1001 + limit));
+    patrol.observePatrol(42, 43, false, 1002 + 2 * limit);
+    assert(!patrol.shouldWarn(1002 + 2 * limit));
+    assert(patrol.entered == 1000);
+
+    // Changing only the phase clears all diagnostic state.
+    watch.lastProgress = watch.warned;
+    watch.furthestWaypoint = 43;
+    b.huntPhase = HuntPhase::LEAVING;
+    watch.observe(b, 1003 + 2 * limit);
+    assert(!watch.lastProgress && !watch.furthestWaypoint && !watch.warned);
+
     SaveManager s;
     std::promise<bool> pending;
     const auto future = pending.get_future().share();
