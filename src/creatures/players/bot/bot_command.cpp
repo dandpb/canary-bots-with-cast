@@ -2629,7 +2629,7 @@ std::string BotEngine::executeCommand(const std::string& botName, const std::str
 				if (!script->spawnGroup.empty()) activeSpawnGroups_[script->spawnGroup] = bot.guid;
 				bot.huntScriptId = script->id;
 				bot.huntTownId = script->townId;
-				bot.huntStartTime = OTSYS_TIME();
+				bot.huntClock = { OTSYS_TIME() };
 				bot.huntPhase = HuntPhase::PREPARING;
 				bot.state = BotAIState::HUNTING;
 				const bool hadStreak = s_huntAbortLoop.count(bot.guid) > 0;
@@ -3150,10 +3150,10 @@ std::string BotEngine::executeCommand(const std::string& botName, const std::str
 			bot.huntScriptId = target->id;
 			logHuntAssign(bot, target->id);
 			bot.huntTownId = target->townId;
-			bot.huntStartTime = OTSYS_TIME();
+			bot.huntClock = { OTSYS_TIME() };
 			bot.huntEndTime = targetIsQuest
-				? botQuestHuntEndTime(bot.huntStartTime)
-				: bot.huntStartTime + uniform_random(g_configManager().getNumber(BOT_HUNT_TIME_MIN_SEC), g_configManager().getNumber(BOT_HUNT_TIME_MAX_SEC)) * 1000LL;
+				? botQuestHuntEndTime(bot.huntClock.startedAt)
+				: bot.huntClock.startedAt + uniform_random(g_configManager().getNumber(BOT_HUNT_TIME_MIN_SEC), g_configManager().getNumber(BOT_HUNT_TIME_MAX_SEC)) * 1000LL;
 			bot.huntKillCount = 0;
 			bot.huntWaypointIdx = 0;
 			bot.huntPatrolCycles = 0;

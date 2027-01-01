@@ -115,14 +115,14 @@ bool BotEngine::tryStartHunt(BotState& bot) {
 	bot.huntScriptId = selected->id;
 	logHuntAssign(bot, selected->id);
 	bot.huntTownId = selected->townId;
-	bot.huntStartTime = OTSYS_TIME();
+	bot.huntClock = { OTSYS_TIME() };
 	// A quest must not be cut mid-route by the ordinary hunt clock — it runs its three
 	// phases once and is bounded by the quest safety ceiling, with QUEST_END_MARGIN_SEC
 	// reserved so travel_to and travel_from actually fit. See the budget table in
 	// bot_engine_impl.hpp.
 	bot.huntEndTime = selectedIsQuest
-		? botQuestHuntEndTime(bot.huntStartTime)
-		: bot.huntStartTime + uniform_random(g_configManager().getNumber(BOT_HUNT_TIME_MIN_SEC), g_configManager().getNumber(BOT_HUNT_TIME_MAX_SEC)) * 1000LL;
+		? botQuestHuntEndTime(bot.huntClock.startedAt)
+		: bot.huntClock.startedAt + uniform_random(g_configManager().getNumber(BOT_HUNT_TIME_MIN_SEC), g_configManager().getNumber(BOT_HUNT_TIME_MAX_SEC)) * 1000LL;
 	bot.huntKillCount = 0;
 	bot.huntWaypointIdx = 0;
 	bot.huntPatrolCycles = 0;
@@ -185,8 +185,8 @@ bool BotEngine::tryStartCityWalk(BotState& bot) {
 	bot.huntScriptId = selected->id;
 	logHuntAssign(bot, selected->id);
 	bot.huntTownId = selected->townId;
-	bot.huntStartTime = OTSYS_TIME();
-	bot.huntEndTime = bot.huntStartTime + 30 * 60 * 1000LL; // 30 min timeout
+	bot.huntClock = { OTSYS_TIME() };
+	bot.huntEndTime = bot.huntClock.startedAt + 30 * 60 * 1000LL; // 30 min timeout
 	bot.huntKillCount = 0;
 	bot.huntWaypointIdx = 0;
 	bot.huntPatrolCycles = 0;
@@ -381,13 +381,7 @@ void BotEngine::beginHuntPhase(BotState& bot, HuntPhase phase, size_t preChosenP
 			// caller is the one that needed it.
 			syncTownIdToPos(bot);
 			// Initialize resupply with preparation state machine (depot + shop)
-			bot.huntResupplyStart = OTSYS_TIME();
-			bot.huntResupplyPhase = 0;
-			bot.resupplyRerolled = false;
-			bot.prepareStartTime = OTSYS_TIME();
-			bot.prepareStep = 0;  // 0=walk_depot
-			bot.prepareWaitUntil = 0;
-			bot.prepareHasTarget = false;
+			bot.startResupply(OTSYS_TIME(), 0);
 			castLog(bot, "RESUPPLY: Starting resupply (depot + shop)");
 			break;
 	}
@@ -407,18 +401,7 @@ void BotEngine::doHunting(BotState& bot) {
 		for (const auto& s : huntScripts_) {
 			if (s.id == bot.huntScriptId) { safetyScript = &s; break; }
 		}
-		// Three ceilings, one reader. A party hunt's own clock (PARTY_HUNT_TIME_MIN/MAX, 7200-10800s)
-		// is LONGER than the ordinary hunt ceiling, so before 2026-08-05 every party hunt was cut at
-		// exactly 3600s here and never reached its own huntEndTime — those two constants were dead
-		// config. isPartyHuntLeader is the right predicate and not partyHuntId > 0: the latter is
-		// equally true for support bots, and the pair is always cleared atomically (dissolvePartyHunt
-		// / exitPartyHuntMode), with no leadership hand-off path — a dying leader dissolves the whole
-		// party rather than promoting anyone. Followers never reach here at all; they carry state
-		// PARTY, which dispatches to doParty/doPartyHunt, not doHunting.
-		const int32_t safetyTimeout = bot.isPartyHuntLeader
-			? PARTY_SAFETY_TIMEOUT
-			: (botScriptIsQuest(safetyScript) ? QUEST_SAFETY_TIMEOUT : HUNT_SAFETY_TIMEOUT);
-		if (OTSYS_TIME() - bot.huntStartTime > safetyTimeout * 1000LL) {
+		if (bot.huntClock.expired(OTSYS_TIME(), botScriptIsQuest(safetyScript))) {
 			abortHunt(bot, "safety timeout");
 			return;
 		}
@@ -1585,10 +1568,9 @@ void BotEngine::doHuntPatrol(BotState& bot) {
 	// NOT for the debug kill limit (`/cavebot killlimit` must stay prompt) and NOT when
 	// we are near the absolute safety ceiling — a party hunt only reserves ~600s there.
 	if (endNow && !killLimitReached && script && lureCfg_.enable) {
-		const int64_t ceilingMs = static_cast<int64_t>(
-			bot.partyHuntId > 0 ? PARTY_SAFETY_TIMEOUT : HUNT_SAFETY_TIMEOUT) * 1000LL;
-		const bool nearCeiling = bot.huntStartTime > 0
-			&& OTSYS_TIME() > bot.huntStartTime + ceilingMs - 120000LL;
+		const int64_t ceilingMs = bot.huntClock.timeoutSeconds(botScriptIsQuest(script)) * 1000LL;
+		const bool nearCeiling = bot.huntClock.startedAt > 0
+			&& OTSYS_TIME() > bot.huntClock.startedAt + ceilingMs - 120000LL;
 		auto lureIt = s_lure.find(bot.guid);
 		if (!nearCeiling && lureIt != s_lure.end() && lureIt->second.phase != LurePhase::Off) {
 			auto& run = lureIt->second;
@@ -1604,7 +1586,7 @@ void BotEngine::doHuntPatrol(BotState& bot) {
 
 	if (endNow) {
 		g_logger().info("[BotEngine] {} hunt ended (kills={}, elapsed={}s, reason={}, pos={},{},{})",
-			player->getName(), bot.huntKillCount, (OTSYS_TIME() - bot.huntStartTime) / 1000,
+			player->getName(), bot.huntKillCount, (OTSYS_TIME() - bot.huntClock.startedAt) / 1000,
 			killLimitReached ? "kill_limit" : "time",
 			bot.currentPos.x, bot.currentPos.y, bot.currentPos.z);
 		// Track successful hunt in DB (only if bot actually killed something).

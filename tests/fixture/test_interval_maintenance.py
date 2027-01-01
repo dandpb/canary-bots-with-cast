@@ -45,7 +45,8 @@ STUBS = r"""
 #include <string>
 #include <vector>
 enum class HuntPhase { PREPARING, TRAVEL_TO, LEAVING };
-struct BotState { uint32_t huntScriptId; int64_t huntStartTime; HuntPhase huntPhase; };
+struct BotHuntClock { int64_t startedAt; };
+struct BotState { uint32_t huntScriptId; BotHuntClock huntClock; HuntPhase huntPhase; };
 constexpr int GAME_STATE_NORMAL = 1;
 struct SaveManager {
     struct Rotation { using Clock = std::chrono::steady_clock; };
@@ -93,7 +94,7 @@ struct LuaEnvironment {
 CASES = r"""
 int main() {
     VirtualHuntWatch watch;
-    BotState b{10, 1, HuntPhase::LEAVING};
+    BotState b{10, {1}, HuntPhase::LEAVING};
     watch.observe(b, 100);
     watch.observe(b, 200);
     assert(watch.entered == 100);
@@ -101,7 +102,7 @@ int main() {
     b.huntScriptId++;
     watch.observe(b, 300);
     assert(watch.entered == 300 && watch.warned == 0);
-    b.huntStartTime++;
+    b.huntClock.startedAt++;
     watch.observe(b, 400);
     assert(watch.entered == 400);
     b.huntPhase = HuntPhase::TRAVEL_TO;

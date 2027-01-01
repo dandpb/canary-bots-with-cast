@@ -850,8 +850,8 @@ std::string BotEngine::learningBotCommand(BotState& bot, const std::shared_ptr<P
 	bot.huntScriptId = target->id;
 	logHuntAssign(bot, target->id);
 	bot.huntTownId = target->townId;
-	bot.huntStartTime = OTSYS_TIME();
-	bot.huntEndTime = bot.huntStartTime + 3600 * 1000LL;
+	bot.huntClock = { OTSYS_TIME() };
+	bot.huntEndTime = bot.huntClock.startedAt + 3600 * 1000LL;
 	bot.huntKillCount = 0;
 	bot.huntWaypointIdx = 0;
 	bot.huntPatrolCycles = 0;
