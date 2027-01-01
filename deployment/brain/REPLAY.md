@@ -48,6 +48,9 @@ ambiguous windows and gaps. The reduced samples omit names and nearby players.
 The focused stream excludes memory, dialogue and raw provider messages.
 It keeps numeric charges and open reservations by request ID for the replay
 summary. A boolean signals nearby activity without identifying creatures.
+ZIP import and sampled video export check the focused bot ID against the
+manifest. Video shows missing mana and potion counts as unknown and withholds
+the name. Regular recordings still require the full bot sample.
 
 Authorized immediate orders produce decision events with phase `decision2`.
 Shadow comparisons never authorize an action. Active proposals still pass

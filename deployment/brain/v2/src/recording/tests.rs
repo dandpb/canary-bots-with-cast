@@ -462,6 +462,14 @@ fn focused_lifetime_keeps_decision_links_and_excludes_other_bots_and_chat() -> R
     assert_eq!(runs.as_array().unwrap().len(), 1);
     assert_eq!(runs[0]["manifest"]["participant"], "decision2-focus");
     let events = reader.all_events("focus:7:life")?;
+    let archive = dir.path().join("focused.zip");
+    let copy = dir.path().join("imported.db");
+    export_archive(&reader, "focus:7:life", &archive)?;
+    assert_eq!(import_archive(&archive, &copy)?, "focus:7:life");
+    assert_eq!(
+        ReplayReader::open(&copy)?.all_events("focus:7:life")?,
+        events
+    );
     let raw = canonical(&json!(events));
     for marker in [
         "private",

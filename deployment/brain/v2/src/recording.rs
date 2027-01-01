@@ -25,6 +25,9 @@ fn now() -> f64 {
 fn uid() -> String {
     Uuid::new_v4().simple().to_string()
 }
+mod sample;
+pub(crate) use sample::{RecordedBot, focus_id, sample};
+
 fn kind_valid(kind: &str) -> bool {
     matches!(
         kind,
