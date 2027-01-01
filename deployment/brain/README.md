@@ -501,3 +501,21 @@ with replacement at origin 4, stopped before crossing eight after 40 seconds
 without displacement. Six consecutive 104 HP hits from 776 HP without
 recovery leave 152 HP. Earlier retreat did not prevent this in four bursts
 and one stocked regular run. Timing and monster behavior varied across runs.
+
+### Recovering the western summit during a solo hunt
+
+An autonomous Venore Coryms hunt (403) displaced onto the western summit
+while approaching its plain first node must go up before descending.
+The server abandons the stale floor plan, follows the same 14 verified
+crossings as a retreat, then descends at the city ladder to rejoin the
+original node. The hunt keeps its action ID, deadline and waypoint. The
+normal follower must still execute the outbound ladder. Parties, later
+waypoints and other scripts do not opt in. Emergency retreat may preempt it.
+
+In an isolated pilot look for `hunt summit recovery`, consecutive observed
+landings 1 through 15, `hunt rejoined` and `hunt resumed` for the same
+action. A retreat or an active hunt alone does not establish recovery.
+Run `python3 tools/bot_brain/test_movement.py` for the movement regression.
+For the paired pressure test set `emptyMana=true` in the disposable fixture
+only. Verify zero mana at tick zero. Regeneration and configured potion
+use remain native. Keep all deaths and early terminations in the denominator.

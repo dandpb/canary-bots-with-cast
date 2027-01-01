@@ -3,6 +3,7 @@
 local pilotName,pilotGuid=nil,nil
 local rate,initial,empty,burst=4,30,true,false
 assert(pilotName and pilotGuid and (rate==2 or rate==3 or rate==4) and (initial==30 or initial==55))
+local emptyMana=false
 local boot=GlobalEvent("PressureSeven")
 local starts={{33072,32170},{33072,32171},{33072,32172},{33073,32170},{33073,32171},{33073,32172},{33073,32173}}
 local slots={{33073,32169,4},{33073,32170,4},{33074,32170,4},{33075,32168,3}}
@@ -96,7 +97,8 @@ function boot.onThink(interval)
     print("[EXT] prep="..seq.." n="..n.." stock="..stock(p,false))
     p:teleportTo(src)
     if at(p:getPosition())~=at(src) then print("[EXT] placement rejected "..seq) return true end
-    p:addMana(p:getMaxMana())
+    -- A single initial condition. Native regeneration and potions stay enabled.
+    p:addMana(emptyMana and -p:getMana() or p:getMaxMana())
     if empty then stock(p,true) end
     p:setHealth(math.ceil(initial*p:getMaxHealth()/100))
     started=systemTime()

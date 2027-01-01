@@ -1554,6 +1554,123 @@ bool BotEngine::brainPartyMove(BotState &bot, const Position &leaderPosition) {
 		stepBrainTravel(bot);
 		return true;
 	}
+	const auto followSummit = [&](bool hunting) {
+		const auto &at = player->getPosition();
+		using Point = botbrain::RetreatWaypoint;
+		struct Crossing {
+			Point entrance;
+			Point landing;
+			bool ladder = false;
+		};
+		// First leave the summit through its upper ramp. The second leg
+		// follows the ridge to the city approach, then uses normal routing.
+		static constexpr Crossing crossings[] = {
+			{ { 33074, 32169, 4 }, { 33075, 32169, 3 } },
+			{ { 33075, 32166, 3 }, { 33075, 32166, 4 } },
+			{ { 33076, 32166, 4 }, { 33076, 32166, 5 } },
+			{ { 33075, 32166, 5 }, { 33075, 32166, 6 } },
+			{ { 33074, 32167, 6 }, { 33074, 32167, 7 } },
+			{ { 33061, 32166, 7 }, { 33061, 32167, 6 }, true },
+			{ { 33076, 32155, 6 }, { 33076, 32155, 7 } },
+			{ { 33098, 32138, 7 }, { 33098, 32137, 6 } },
+			{ { 33099, 32135, 6 }, { 33099, 32134, 7 } },
+			{ { 33101, 32119, 7 }, { 33101, 32120, 6 }, true },
+			{ { 33098, 32108, 6 }, { 33098, 32108, 7 } },
+			{ { 33101, 32104, 7 }, { 33100, 32104, 6 } },
+			{ { 33099, 32085, 6 }, { 33099, 32084, 7 } },
+			{ { 33032, 32096, 7 }, { 33032, 32097, 6 }, true },
+		};
+		auto &route = session.summit;
+		if (bot.currentPos != at) return true;
+		// Hunt 403 starts below the city ladder. Descend to the
+		// original node so the follower still performs its ladder action.
+		static constexpr Crossing city { { 33009, 32100, 6 }, { 33009, 32100, 7 } };
+		const bool descending = hunting && route.step == std::size(crossings);
+		const auto &crossing = descending ? city : crossings[route.step];
+		if (route.observe({ at.x, at.y, at.z }, crossing.landing, now)) {
+			castLog(bot, fmt::format("BRAIN: summit landing {} stage {}", route.step, route.step >= botbrain::SummitReturn::exitSteps ? 2 : 1));
+			if (descending || (!hunting && route.step == std::size(crossings))) {
+				route.active = false;
+				if (descending) {
+					plannerReplan(bot, player);
+					castLog(bot, fmt::format("BRAIN: hunt rejoined action={} at=({},{},{})", session.actionId, at.x, at.y, at.z));
+				}
+			}
+			return true;
+		}
+		if (at.z != crossing.entrance.z || route.expired(now)) {
+			castLog(bot, fmt::format("BRAIN: summit stalled before crossing {}", route.step));
+			finishBrain(bot, "failed", hunting ? "floor_route_unavailable" : "return_route_unavailable");
+			return true;
+		}
+		if (bot.pendingWalkPauseEventId || now - session.lastMove < 500) return true;
+		const bool probe = route.needsProbe(now);
+		if (!player->listWalkDir.empty() && !probe) return true;
+		if (probe) {
+			// A shrinking queue can still leave the player on the same tile.
+			plannerReplan(bot, player);
+			route.recordProbe(now);
+		}
+		session.lastMove = now;
+		// Record the approach floor so resumeRetreat can validate a nearby
+		// return node as soon as the player lands above the city ladder.
+		if (!hunting) session.retreatProgress.observe({ at.x, at.y, at.z }, now);
+		Position next(crossing.entrance.x, crossing.entrance.y, crossing.entrance.z);
+		// Split the long westbound leg at the bends in the causeway.
+		if (route.step + 1 == std::size(crossings)) {
+			if (at.x > 33080) next = Position(33078, 32089, 7);
+			else if (at.x > 33056) next = Position(33054, 32095, 7);
+		}
+		const bool atLadder = crossing.ladder && next.x == crossing.entrance.x && next.y == crossing.entrance.y;
+		const auto distance = Position::getDiagonalDistance(at, next);
+		if (atLadder && distance <= 1) {
+			tryUseLadder(bot, next, false);
+		} else {
+			const int radius = crossing.ladder ? 1 : 0;
+			if (!probe && goTo(bot, next, radius)) return true;
+			bool searched = false;
+			auto path = botbrain::RetreatPath::Unavailable;
+			const bool walking = goToWide(bot, next, radius, "summit", &searched, &path);
+			if (probe || searched) {
+				castLog(bot, fmt::format("BRAIN: summit probe step={} idle_ms={} path={}", route.step,
+				                         now - route.lastProgress, !searched ? "deferred" : walking
+				                             ? (path == botbrain::RetreatPath::Complete ? "complete" : "approach")
+				                             : (path == botbrain::RetreatPath::Blocked ? "blocked" : "unavailable")));
+			}
+			// An approach never commits a crossing. Only the next observed
+			// landing can do that. A deferred search is no proof of a blocker.
+			if (!walking && searched && path == botbrain::RetreatPath::Blocked) {
+				tryAttackBlockingMonster(bot, &next);
+			} else if (!walking && probe) {
+				goTo(bot, next, radius);
+			}
+		}
+		return true;
+	};
+	// Only the first, plain approach of the solo Coryms hunt has this
+	// recovery. Never change the script cursor or skip an interaction.
+	if (session.action == "hunt" && session.script == 403 && session.waypoint == 0
+	    && !player->getParty() && brain_->isAutonomous(bot.guid)) {
+		auto &route = session.summit;
+		if (route.active) return followSummit(true);
+		const auto &at = player->getPosition();
+		if (!route.step && botbrain::SummitReturn::admits({ at.x, at.y, at.z },
+		                                                { leaderPosition.x, leaderPosition.y, leaderPosition.z })) {
+			if (bot.currentPos != at) return true;
+			for (const auto &script : huntScripts_) {
+				if (script.id != session.script || script.travelToWaypoints.empty()) continue;
+				const auto &first = script.travelToWaypoints.front();
+				if (first.pos != Position(33009, 32100, 7) || first.type != WaypointType::NODE
+				    || first.itemId || first.isWalkOnFc || !first.extraData.empty()) break;
+				resetFloorChange(bot);
+				plannerReplan(bot, player);
+				session.skipped = 0;
+				route.active = true;
+				castLog(bot, fmt::format("BRAIN: hunt summit recovery action={} at=({},{},{})", session.actionId, at.x, at.y, at.z));
+				return followSummit(true);
+			}
+		}
+	}
 	if (session.action == "follow" || session.action == "retreat") {
 		const bool solo = !player->getParty() && brain_->isAutonomous(bot.guid);
 		const bool soloRetreat = solo && session.action == "retreat";
@@ -1587,88 +1704,7 @@ bool BotEngine::brainPartyMove(BotState &bot, const Position &leaderPosition) {
 			session.summit.active = true;
 			castLog(bot, "BRAIN: summit reselected from live position");
 		}
-		if (soloRetreat && session.summit.active) {
-			using Point = botbrain::RetreatWaypoint;
-			struct Crossing {
-				Point entrance;
-				Point landing;
-				bool ladder = false;
-			};
-			// First leave the summit through its upper ramp. The second leg
-			// follows the ridge to the city approach, then uses normal routing.
-			static constexpr Crossing crossings[] = {
-				{ { 33074, 32169, 4 }, { 33075, 32169, 3 } },
-				{ { 33075, 32166, 3 }, { 33075, 32166, 4 } },
-				{ { 33076, 32166, 4 }, { 33076, 32166, 5 } },
-				{ { 33075, 32166, 5 }, { 33075, 32166, 6 } },
-				{ { 33074, 32167, 6 }, { 33074, 32167, 7 } },
-				{ { 33061, 32166, 7 }, { 33061, 32167, 6 }, true },
-				{ { 33076, 32155, 6 }, { 33076, 32155, 7 } },
-				{ { 33098, 32138, 7 }, { 33098, 32137, 6 } },
-				{ { 33099, 32135, 6 }, { 33099, 32134, 7 } },
-				{ { 33101, 32119, 7 }, { 33101, 32120, 6 }, true },
-				{ { 33098, 32108, 6 }, { 33098, 32108, 7 } },
-				{ { 33101, 32104, 7 }, { 33100, 32104, 6 } },
-				{ { 33099, 32085, 6 }, { 33099, 32084, 7 } },
-				{ { 33032, 32096, 7 }, { 33032, 32097, 6 }, true },
-			};
-			auto &route = session.summit;
-			if (bot.currentPos != at) return true;
-			const auto &crossing = crossings[route.step];
-			if (route.observe({ at.x, at.y, at.z }, crossing.landing, now)) {
-				castLog(bot, fmt::format("BRAIN: summit landing {} stage {}", route.step, route.step >= botbrain::SummitReturn::exitSteps ? 2 : 1));
-				if (route.step == std::size(crossings)) route.active = false;
-				return true;
-			}
-			if (at.z != crossing.entrance.z || route.expired(now)) {
-				castLog(bot, fmt::format("BRAIN: summit stalled before crossing {}", route.step));
-				finishBrain(bot, "failed", "return_route_unavailable");
-				return true;
-			}
-			if (bot.pendingWalkPauseEventId || now - session.lastMove < 500) return true;
-			const bool probe = route.needsProbe(now);
-			if (!player->listWalkDir.empty() && !probe) return true;
-			if (probe) {
-				// A shrinking queue can still leave the player on the same tile.
-				plannerReplan(bot, player);
-				route.recordProbe(now);
-			}
-			session.lastMove = now;
-			// Record the approach floor so resumeRetreat can validate a nearby
-			// return node as soon as the player lands above the city ladder.
-			session.retreatProgress.observe({ at.x, at.y, at.z }, now);
-			Position next(crossing.entrance.x, crossing.entrance.y, crossing.entrance.z);
-			// Split the long westbound leg at the bends in the causeway.
-			if (route.step + 1 == std::size(crossings)) {
-				if (at.x > 33080) next = Position(33078, 32089, 7);
-				else if (at.x > 33056) next = Position(33054, 32095, 7);
-			}
-			const bool atLadder = crossing.ladder && next.x == crossing.entrance.x && next.y == crossing.entrance.y;
-			const auto distance = Position::getDiagonalDistance(at, next);
-			if (atLadder && distance <= 1) {
-				tryUseLadder(bot, next, false);
-			} else {
-				const int radius = crossing.ladder ? 1 : 0;
-				if (!probe && goTo(bot, next, radius)) return true;
-				bool searched = false;
-				auto path = botbrain::RetreatPath::Unavailable;
-				const bool walking = goToWide(bot, next, radius, "summit", &searched, &path);
-				if (probe || searched) {
-					castLog(bot, fmt::format("BRAIN: summit probe step={} idle_ms={} path={}", route.step,
-					                         now - route.lastProgress, !searched ? "deferred" : walking
-					                             ? (path == botbrain::RetreatPath::Complete ? "complete" : "approach")
-					                             : (path == botbrain::RetreatPath::Blocked ? "blocked" : "unavailable")));
-				}
-				// An approach never commits a crossing. Only the next observed
-				// landing can do that. A deferred search is no proof of a blocker.
-				if (!walking && searched && path == botbrain::RetreatPath::Blocked) {
-					tryAttackBlockingMonster(bot, &next);
-				} else if (!walking && probe) {
-					goTo(bot, next, radius);
-				}
-			}
-			return true;
-		}
+		if (soloRetreat && session.summit.active) return followSummit(false);
 		if (soloRetreat && session.farmine.stage != botbrain::FarmineReturn::Stage::None) {
 			if (!player->listWalkDir.empty() || bot.pendingWalkPauseEventId != 0 || now - session.lastMove < 500) return true;
 			session.lastMove = now;
@@ -1975,6 +2011,9 @@ bool BotEngine::brainPartyMove(BotState &bot, const Position &leaderPosition) {
 		config.wideSearchOnFail = autonomous;
 		config.logPrefix = "BRAIN";
 		auto result = followWaypoints(bot, waypoints, index, session.skipped, config);
+		if (outbound && session.waypoint == 0 && index > 0 && session.summit.step && !result.aborted) {
+			castLog(bot, fmt::format("BRAIN: hunt resumed action={} next={}", session.actionId, index));
+		}
 		session.waypoint = outbound ? index : script.travelToWaypoints.size() + index;
 		if (result.aborted) {
 			finishBrain(bot, "failed", "route_unavailable");

@@ -73,7 +73,7 @@ struct Session {
  std::string action="retreat",actionId="goal";int64_t started=0,lastMove=0;
  uint32_t retreatScript=0,skipped=0;size_t retreatWaypoint=0,retreatLimit=0;
  std::optional<botbrain::RetreatWaypoint> alternateHome,failedArrival;
- uint32_t lastHuntScript=0;
+ uint32_t lastHuntScript=0,script=0;size_t waypoint=0;
  botbrain::FarmineReturn farmine;
  botbrain::SummitReturn summit;
  botbrain::RetreatExit retreatExit;
@@ -83,7 +83,7 @@ struct Session {
 enum class WaypointType { NODE, ROPE };
 struct Waypoint { Position pos; bool isWalkOnFc=false; WaypointType type=WaypointType::NODE;
  uint32_t itemId=0; std::string extraData; };
-struct HuntScript { uint32_t id; std::vector<Waypoint> travelFromWaypoints; };
+struct HuntScript { uint32_t id; std::vector<Waypoint> travelFromWaypoints,travelToWaypoints; };
 struct WaypointFollowConfig { std::string logPrefix; bool trackMovementProgress=false; };
 struct FollowResult { bool inProgress; };
 bool isWalkOnFcTile(Position) { return false; }
@@ -103,6 +103,7 @@ public:
  Runtime runtime;Runtime* brain_=&runtime;int plans=0,replans=0,completed=0;
  std::vector<HuntScript> huntScripts_;
  size_t exposedSteps=0;int blockedPlans=0;Position destination;std::string reason;
+ void resetFloorChange(BotState&){++resets;} int resets=0;
  void clearPlannerWalk(uint32_t){}
  int travelSteps=0,resumes=0,actions=0,radius=-1;
  Waypoint action;std::string status;
@@ -128,7 +129,7 @@ public:
   ++probes;*ran=searched;*status=botbrain::RetreatPath::Blocked;return false;
  }
  bool tryAttackBlockingMonster(BotState&,const Position*){++attacks;return true;}
- bool tryUseLadder(BotState&,const Position&,bool){assert(false);return false;}
+ bool tryUseLadder(BotState&,const Position& p,bool){destination=p;return true;}
  bool goToWithDoors(BotState&,const Position&,int){plans++;return true;}
  bool tryFollowLeaderTrail(BotState&,std::shared_ptr<Player>){return false;}
  void castLog(BotState&,const std::string&){}
@@ -214,6 +215,34 @@ void testPatrolRope(){
  }
 }
 int main(){
+ // A displaced solo hunt must recover its first node, not become a retreat.
+ {
+  BotEngine e;BotState b;auto& s=e.runtime.sessions.at(1);
+  constexpr Position home{32957,32076,7},entry{33009,32100,7};
+  s.action="hunt";s.script=403;nowMs=6000;s_plannerStuck.clear();
+  e.huntScripts_={{403,{},{{entry}}}};
+  b.currentPos=b.player->position={33072,32171,4};
+  auto tick=[&]{nowMs+=600;return e.brainPartyMove(b,home);};
+  s.waypoint=1;tick();assert(!s.summit.active);s.waypoint=0;
+  e.runtime.autonomous=0;tick();assert(!s.summit.active);e.runtime.autonomous=1;
+  auto &first=e.huntScripts_[0].travelToWaypoints[0];
+  first.itemId=123;tick();assert(!s.summit.active);first.itemId=0;
+  first.pos.x++;tick();assert(!s.summit.active);first.pos=entry;
+  b.player->listWalkDir={1,1};tick();
+  assert(s.summit.active && !s.summit.step && e.resets==1 && b.player->listWalkDir.empty());
+  assert(e.destination==Position(33074,32169,4));
+  b.currentPos={33075,32169,3};tick();assert(!s.summit.step);
+  for(Position at : std::vector<Position>{{33075,32169,3},{33075,32166,4},{33076,32166,5},
+      {33075,32166,6},{33074,32167,7},{33061,32167,6},{33076,32155,7},{33098,32137,6},
+      {33099,32134,7},{33101,32120,6},{33098,32108,7},{33100,32104,6},{33099,32084,7},
+      {33032,32097,6}}){
+   b.currentPos=b.player->position=at;assert(tick() && s.summit.active && !s.waypoint);
+  }
+  tick();assert(e.destination==Position(33009,32100,6));
+  b.currentPos=b.player->position=entry;tick();
+  assert(!s.summit.active && s.summit.step==15 && !s.waypoint && s.actionId=="goal" && !e.completed);
+ }
+
  // The eighth Venore crossing can stall with a nonempty walk queue.
  // A script picked downstairs must be discarded if the player appears
  // at origin seven before the next movement tick.

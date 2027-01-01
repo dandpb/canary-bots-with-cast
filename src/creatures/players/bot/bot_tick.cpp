@@ -5158,6 +5158,21 @@ void BotEngine::processBot(BotState& bot) {
 		}
 	}
 
+	// A pending descent owns the tick before Brain movement runs. Discard
+	// it on displacement to the western summit, where the exit goes UP.
+	if (bot.fcState != FloorChangeState::NONE && brainOwns(bot.guid)
+	    && brain_->isAutonomous(bot.guid) && !player->getParty()) {
+		const auto &goal = brain_->sessions.at(bot.guid);
+		const auto &at = player->getPosition();
+		if (goal.action == "hunt" && !goal.actionId.empty() && goal.script == 403 && !goal.waypoint
+		    && !goal.summit.step && !goal.summit.active && bot.currentPos == at
+		    && botbrain::SummitReturn::admits({ at.x, at.y, at.z },
+		                                     { goal.home[0], goal.home[1], static_cast<uint8_t>(goal.home[2]) })) {
+			resetFloorChange(bot);
+			plannerReplan(bot, player);
+		}
+	}
+
 	// Handle floor change state machine (needed for z-transitions during navigation)
 	if (bot.fcState != FloorChangeState::NONE) {
 		handleFloorChange(bot);
