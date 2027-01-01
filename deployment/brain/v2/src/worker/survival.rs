@@ -228,7 +228,7 @@ mod tests {
     #[test]
     fn survival_last_potion_requires_both_readings_and_proximity() {
         let mut o = json!({"bot":{"alive":true,"health":96,"position":[1,2,3],
-            "objective":"hunt","objective_running":true,"mana":8,"potions":1},"party":null,"autonomous":true,
+            "objective":"hunt","objective_running":true,"mana":8,"potions":1},"party":null,"messages":[],"autonomous":true,
             "actions":[{"id":"retreat","action":"retreat"}],"captured_ms":100,
             "nearby":[{"position":[5,2,3]}]});
         assert_eq!(danger(&o), Some(1));
@@ -246,7 +246,7 @@ mod tests {
             ("/party", json!({"leader":3})),
         ] {
             let mut protected = o.clone();
-            *protected.pointer_mut(path).unwrap() = value;
+            *protected.pointer_mut(path).expect("fixture field") = value;
             assert_eq!(danger(&protected), None, "{path}");
         }
         for field in ["mana", "potions"] {
