@@ -219,7 +219,24 @@ impl Worker {
             }
         }
         let decision_id = id();
-        if self.recorder.is_some() || self.supervised() {
+        if self
+            .recorder
+            .as_ref()
+            .is_some_and(|r| r.manifests.contains_key(&b) && !r.config["focus_bot"].is_null())
+        {
+            self.emit(
+                b,
+                "decision",
+                json!({"decision_id":decision_id,"phase":"requested",
+                "world":o["world"],"observation_sequence":o["sequence"]}),
+                None,
+            );
+        } else if self
+            .recorder
+            .as_ref()
+            .is_some_and(|r| r.manifests.contains_key(&b))
+            || self.supervised()
+        {
             let mut observation = o.clone();
             let public = observation.as_object_mut().ok_or("invalid observation")?;
             public.remove("lease");

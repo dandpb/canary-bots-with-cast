@@ -399,3 +399,128 @@ fn storage_limit_and_oversized_payload_are_explicit_gaps() -> Result<()> {
     assert_eq!(r.failure(), Some("recording_gap"));
     Ok(())
 }
+
+#[test]
+fn focused_lifetime_keeps_decision_links_and_excludes_other_bots_and_chat() -> Result<()> {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("focus.db");
+    let cfg = crate::runtime_config::validate(json!({
+        "socket_directory":dir.path(),"state_file":dir.path().join("state.db"),
+        "bots":[7,8],"mode":"active","decision2":{"mode":"active"},
+        "awake_autonomy":true,"dynamic_human_party":true,
+        "recording":{"path":path,"namespace":"focus","focus_bot":7}
+    }))?;
+    let mut r = from_config(&cfg)?.unwrap();
+    let mut snapshot = sample(1, 50);
+    snapshot["nearby"] = json!([{"name":"private"}]);
+    r.observe(&snapshot);
+    assert!(r.emit(
+        7,
+        "operator",
+        json!({"operation":"pause","automatic":false,"note":"private"}),
+        None
+    ));
+    for deaths in [2, 3] {
+        assert!(r.emit(
+            7,
+            "lifecycle",
+            json!({"world":"test","phase":"alive","deaths":deaths,"model_owned":false}),
+            None
+        ));
+    }
+    snapshot["bot"]["id"] = json!(8);
+    r.observe(&snapshot);
+    assert!(!r.emit(8, "decision", json!({"phase":"foreign"}), None));
+    for (kind, mut data) in [
+        (
+            "decision",
+            json!({"phase":"decision2","mode":"active","status":"proposed","candidate":"hunt:1","decision_id":"d1"}),
+        ),
+        ("proposal", json!({"candidate":"hunt:1","decision_id":"d1"})),
+        (
+            "decision",
+            json!({"phase":"admission","candidate":"hunt:1","decision_id":"d1","action_id":"a1","status":"persisted_for_send"}),
+        ),
+        (
+            "intent",
+            json!({"candidate_id":"hunt:1","action_id":"a1","decision_id":"d1"}),
+        ),
+        (
+            "outcome",
+            json!({"action_id":"a1","status":"failed","reason":"blocked"}),
+        ),
+    ] {
+        data["world"] = json!("test");
+        data["memory"] = json!({"advice":"private"});
+        data["reply"] = json!("private");
+        data["lease"] = json!("private");
+        assert!(r.emit(7, kind, data, None));
+    }
+    assert!(r.close(WAIT));
+    let reader = ReplayReader::open(path)?;
+    let runs = reader.runs(10, None)?;
+    assert_eq!(runs.as_array().unwrap().len(), 1);
+    assert_eq!(runs[0]["manifest"]["participant"], "decision2-focus");
+    let events = reader.all_events("focus:7:life")?;
+    let archive = dir.path().join("focused.zip");
+    let copy = dir.path().join("imported.db");
+    export_archive(&reader, "focus:7:life", &archive)?;
+    assert_eq!(import_archive(&archive, &copy)?, "focus:7:life");
+    assert_eq!(
+        ReplayReader::open(&copy)?.all_events("focus:7:life")?,
+        events
+    );
+    let raw = canonical(&json!(events));
+    for marker in [
+        "private",
+        "nearby",
+        "messages",
+        "lease",
+        "memory",
+        "foreign",
+        "Demonstra",
+    ] {
+        assert!(!raw.contains(marker), "{marker}");
+    }
+    let find = |kind: &str| &events.iter().find(|e| e["kind"] == kind).unwrap()["data"];
+    let metrics = &reader.summary("focus:7:life")?["metrics"];
+    assert_eq!(metrics["interventions"], 1);
+    assert_eq!(metrics["deaths"], 1);
+    assert_eq!(find("sample")["occupied"], true);
+    assert_eq!(find("sample")["mode"], "active");
+    assert_eq!(find("sample")["bot"]["id"], 7);
+    assert_eq!(find("sample")["bot"]["position"], json!([10, 20, 7]));
+    assert_eq!(find("decision")["decision_id"], "d1");
+    assert_eq!(find("intent")["decision_id"], "d1");
+    assert_eq!(find("intent")["action_id"], "a1");
+    assert_eq!(find("outcome")["action_id"], "a1");
+    Ok(())
+}
+
+#[test]
+fn focused_request_summary_distinguishes_charges_and_open_reservations() -> Result<()> {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("requests.db");
+    let cfg = crate::runtime_config::validate(json!({
+        "socket_directory":dir.path(),"state_file":dir.path().join("state.db"),
+        "bots":[7,8],"decision2":{"mode":"active"},
+        "recording":{"path":path,"namespace":"focus","focus_bot":7}
+    }))?;
+    let mut recorder = from_config(&cfg)?.unwrap();
+    for event in [
+        json!({"request_id":"paid","phase":"reserved","reserved_nanousd":500}),
+        json!({"request_id":"paid","phase":"finished","spent_nanousd":230,"reserved_nanousd":0,"usage":{"text":"private"}}),
+        json!({"request_id":"pending","phase":"reserved","reserved_nanousd":800}),
+        json!({"request_id":"pending","phase":"failed","reserved_nanousd":800,"spent_nanousd":"private"}),
+    ] {
+        assert!(!recorder.emit(8, "request", event.clone(), None));
+        assert!(recorder.emit(7, "request", event, None));
+    }
+    assert!(recorder.close(WAIT));
+    let reader = ReplayReader::open(path)?;
+    let metrics = &reader.summary("focus:7:life")?["metrics"];
+    assert_eq!(metrics["spent_nanousd"], 230);
+    assert_eq!(metrics["reserved_nanousd"], 800);
+    assert!(!canonical(&json!(reader.all_events("focus:7:life")?)).contains("private"));
+    Ok(())
+}

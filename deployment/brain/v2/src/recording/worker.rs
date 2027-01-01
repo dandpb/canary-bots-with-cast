@@ -51,6 +51,7 @@ struct Sample {
 
 pub struct Recorder {
     pub config: Value,
+    pub(super) focus_mode: Option<String>,
     pub manifests: HashMap<u64, Value>,
     pub native: HashMap<u64, (String, u64)>,
     pub delivery: HashMap<u64, Value>,
@@ -73,6 +74,11 @@ impl Recorder {
             {
                 return Err("duplicate recording bot or run".into());
             }
+        }
+        if let Some(id) = config["focus_bot"].as_u64()
+            && (by_bot.len() != 1 || !by_bot.contains_key(&id))
+        {
+            return Err("unexpected focused manifest".into());
         }
         let path = PathBuf::from(config["path"].as_str().unwrap());
         let store = RecordingStore::open(&path)?;
@@ -112,6 +118,7 @@ impl Recorder {
             horizons: HashMap::new(),
             samples: HashMap::new(),
             signals: signals.clone(),
+            focus_mode: None,
             clock: clock.clone(),
             tx: Some(tx),
         };
@@ -145,7 +152,15 @@ impl Recorder {
         if !self.clock.runs.contains_key(&bot) || !kind_valid(kind) || !data.is_object() {
             return false;
         }
-        let mut cleaned = public_data(&data);
+        let mut cleaned = if self.config["focus_bot"].is_null() {
+            public_data(&data)
+        } else {
+            let mut event = focused_data(kind, &data);
+            if kind == "sample" {
+                event["mode"] = json!(self.focus_mode);
+            }
+            event
+        };
         let kind = if self.horizons.contains_key(&bot)
             && matches!(kind, "sample" | "level" | "outcome")
         {
@@ -375,6 +390,107 @@ fn write_loop(
     let mut p = signals.state.lock().unwrap();
     p.stopped = true;
     signals.changed.notify_all();
+}
+
+// Focused live diagnostics never copy dialogue, memory, provider payloads,
+// credentials, nearby players or whole snapshots into the replay queue.
+fn focused_data(kind: &str, data: &Value) -> Value {
+    fn fields(data: &Value, names: &[&str]) -> Value {
+        let mut out = json!({});
+        for &name in names {
+            if let Some(v) = data.get(name)
+                && (v.is_number()
+                    || v.is_boolean()
+                    || v.as_str().is_some_and(|s| {
+                        s.len() <= 128
+                            && s.bytes()
+                                .all(|c| c.is_ascii_alphanumeric() || b":_-.".contains(&c))
+                    }))
+            {
+                out[name] = v.clone();
+            }
+        }
+        out
+    }
+    let mut out = fields(
+        data,
+        &[
+            "world",
+            "sequence",
+            "captured_ms",
+            "objective_generation",
+            "phase",
+            "mode",
+            "decision_id",
+            "action_id",
+            "request_id",
+            "source",
+            "status",
+            "reason",
+            "candidate_id",
+            "candidate",
+            "proposed",
+            "selected",
+            "observation_sequence",
+            "latest_sequence",
+            "bot_id",
+            "provider",
+            "configuration_sha256",
+            "from",
+            "to",
+            "xp",
+            "missing",
+            "elapsed_ms",
+        ],
+    );
+    // Keep the typed inputs used by replay summaries, never raw provider
+    // usage, operator notes or the identities of nearby creatures.
+    if kind == "request" {
+        for key in ["spent_nanousd", "reserved_nanousd"] {
+            if let Some(amount) = data[key].as_i64().filter(|v| *v >= 0) {
+                out[key] = json!(amount);
+            }
+        }
+    }
+    if kind == "lifecycle" && data["deaths"].is_u64() {
+        out["deaths"] = data["deaths"].clone();
+        if let Some(owned) = data["model_owned"].as_bool() {
+            out["model_owned"] = json!(owned);
+        }
+    }
+    if kind == "operator" {
+        out["operation"] = fields(data, &["operation"])["operation"].clone();
+        out["automatic"] = json!(data["automatic"] == true);
+    }
+    if kind == "outcome"
+        && let Some(delta) = data["metrics"]["defeats_delta"].as_u64()
+    {
+        out["metrics"] = json!({"defeats_delta":delta});
+    }
+    if kind == "sample" {
+        out["occupied"] = json!(data["nearby"].as_array().is_some_and(|v| !v.is_empty()));
+        let bot = &data["bot"];
+        out["bot"] = fields(
+            bot,
+            &[
+                "id",
+                "level",
+                "xp",
+                "alive",
+                "health",
+                "objective",
+                "objective_running",
+                "objective_defeats",
+            ],
+        );
+        if let Some(pos) = bot["position"].as_array()
+            && pos.len() == 3
+            && pos.iter().all(Value::is_u64)
+        {
+            out["bot"]["position"] = bot["position"].clone();
+        }
+    }
+    out
 }
 
 fn checkpoint(o: &Value) -> Value {

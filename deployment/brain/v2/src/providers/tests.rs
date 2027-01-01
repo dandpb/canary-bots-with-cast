@@ -639,6 +639,33 @@ fn routes_validate_offered_candidates_and_advisory_guard() {
 }
 
 #[test]
+fn focused_runtime_constructs_the_actual_decision2_router_without_dispatch() {
+    let dir = tempfile::tempdir().unwrap();
+    let credentials = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
+    std::fs::write(
+        credentials.path(),
+        "OPENAI_API_KEY=sk-offline-dummy\nGEMINI_API_KEY=offline-dummy\n",
+    )
+    .unwrap();
+    for mode in ["active", "shadow"] {
+        let mut cfg = crate::runtime_config::validate(json!({
+            "socket_directory":dir.path(),"state_file":dir.path().join("state.db"),
+            "credential_file":credentials.path(),"bots":[7,8],"decision2":{"mode":mode},
+            "awake_autonomy":true,"dynamic_human_party":true,
+            "recording":{"path":dir.path().join("focus.db"),"namespace":"focus","focus_bot":7}
+        }))
+        .unwrap();
+        let build = |config: &Value| Routes::new(config, dir.path(), 1, 1);
+        assert_eq!(build(&cfg).unwrap().orders_mode(), Some(mode));
+        cfg["benchmark_supervision"] = json!(true);
+        assert!(build(&cfg).is_err());
+        cfg["benchmark_supervision"] = json!(false);
+        cfg["recording"]["focus_bot"] = Value::Null;
+        assert!(build(&cfg).is_err());
+    }
+}
+
+#[test]
 fn order_shadow_cannot_override_and_active_needs_authority() {
     let mut db = database();
     let o = snapshot();
@@ -673,9 +700,35 @@ fn order_shadow_cannot_override_and_active_needs_authority() {
                 .unwrap()
                 .is_none()
         );
+        let mut events = Vec::new();
+        let mut record = |event| {
+            events.push(event);
+            Ok(())
+        };
+        let mut ctx = context(&mut db);
+        ctx.run_id = "focused";
+        ctx.record = Some(&mut record);
         let result = routes
-            .orders_with_previous(&mut context(&mut db), &o, &message, true, Some("hold"))
+            .orders_with_previous(&mut ctx, &o, &message, true, Some("hold"))
             .unwrap();
+        let stages = events
+            .iter()
+            .filter(|e| e["phase"] == "decision2")
+            .collect::<Vec<_>>();
+        assert_eq!(stages.len(), 2);
+        assert_eq!(stages[0]["status"], "requested");
+        assert_eq!(stages[1]["mode"], mode);
+        assert_eq!(stages[1]["decision_id"], "id1");
+        assert_eq!(stages[1]["candidate"], "follow");
+        assert_eq!(
+            stages[1]["status"],
+            if mode == "active" {
+                "proposed"
+            } else {
+                "differ"
+            }
+        );
+        assert!(!json!(stages).to_string().contains("siga"));
         assert_eq!(result.is_some(), mode == "active");
     }
     assert_eq!(totals(&db)["spent"], 400);
