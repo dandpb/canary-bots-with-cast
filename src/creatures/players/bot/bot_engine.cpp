@@ -1576,6 +1576,11 @@ bool BotEngine::wakeBot(uint32_t guid, BotWakeSource source) {
 	// Stoneguard's 95s-stuck case. Reset the timer to give the woken bot a fresh 5-min window.
 	if (bot.state == BotAIState::HUNTING && bot.huntPhase == HuntPhase::TRAVEL_TO) {
 		s_huntTravelStart[bot.guid] = OTSYS_TIME();
+	} else if (bot.state == BotAIState::HUNTING && bot.huntPhase == HuntPhase::LEAVING) {
+		// Virtual returns can start or advance while asleep. Refresh only the
+		// live navigation timers, keeping the route index and absolute hunt clock.
+		s_leavingPhaseStart[bot.guid] = OTSYS_TIME();
+		s_leavingWpTimer.erase(bot.guid);
 	}
 
 	bot.hibernated = false;

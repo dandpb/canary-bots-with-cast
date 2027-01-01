@@ -148,6 +148,8 @@ protected:
 			s_rvMember.erase(id);
 			s_reclaimToInactive.erase(id);
 			s_travelStartTime.erase(id);
+			s_leavingPhaseStart.erase(id);
+			s_leavingWpTimer.erase(id);
 			s_travelDestPOI.erase(id);
 			s_travelSrcPOI.erase(id);
 			s_travelArriveTarget.erase(id);
@@ -634,6 +636,20 @@ TEST_F(BotHibernation, DisbandedLeaderKeepsOriginalClockThroughReturnAndWake) {
 	ASSERT_EQ(chief.partyHuntId, 0u);
 	((*engine).*accessMember(AdvanceHunt {}))(chief, 5000);
 	ASSERT_EQ(chief.huntWaypointIdx, 1u);
+
+	// A previous live leg can leave a stale local timeout behind. Waking
+	// midway through the virtual return must keep the absolute party clock.
+	s_leavingPhaseStart[leader] = OTSYS_TIME() - LEAVING_PHASE_MAX_MS - 1;
+	s_leavingWpTimer[leader] = { 1, start };
+	const auto wakeTime = OTSYS_TIME();
+	ASSERT_TRUE(engine->wakeBot(leader));
+	ASSERT_TRUE(s_leavingPhaseStart.contains(leader));
+	EXPECT_GE(s_leavingPhaseStart.at(leader), wakeTime);
+	EXPECT_FALSE(s_leavingWpTimer.contains(leader));
+	EXPECT_EQ(chief.huntClock.startedAt, start);
+	EXPECT_EQ(chief.huntClock.origin, BotHuntClock::Origin::Party);
+	ASSERT_EQ(chief.huntWaypointIdx, 1u);
+	ASSERT_TRUE(engine->hibernateBot(leader));
 	((*engine).*accessMember(AdvanceHunt {}))(chief, 54 * 5000);
 	ASSERT_EQ(chief.huntPhase, HuntPhase::RESUPPLYING);
 	ASSERT_EQ(chief.prepareStartTime, chief.huntResupplyStart);
